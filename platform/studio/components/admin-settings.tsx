@@ -31,7 +31,7 @@ export function SettingsTabs({ tab, onTab }: { tab: SettingsTabId; onTab: (t: Se
 
 export function SettingsTab({ tab = "keys", onTab = () => undefined }: { tab?: SettingsTabId; onTab?: (t: SettingsTabId) => void }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3" data-admin-settings data-view={tab}>
+    <div className="flex flex-1 flex-col gap-3" data-admin-settings data-view={tab}>
       <SettingsTabs tab={tab} onTab={onTab} />
       {tab === "keys" && <KeyVaultTab />}
       {tab === "operational" && <OperationalSettingsTab />}

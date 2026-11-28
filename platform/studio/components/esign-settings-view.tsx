@@ -1,25 +1,29 @@
 "use client"
 
 // Platform admin → Platform settings → E-signature, for Mynt admins (lib/esign-settings.ts; GET and POST
-// /api/admin/esign): where e-signature stands, as ONE table filling the page under one toolbar. Its rows are the
-// settings themselves (Setting, Value, Action): the service, its API key, the mode, the webhook and the last event
-// received. Every change is a labelled button opening a sheet: Set key or Replace key (a password field; sent once,
-// never shown again; Mynt checks it with the service before keeping it), Remove key (typed out to confirm), Change
-// mode (test or live, with what each means) and Re-register webhook. The key is a row of the Key vault too: setting
-// it there or here does the same. Never a key or a webhook id on the page.
+// /api/admin/esign): where e-signature stands, as ONE table under one toolbar. Its rows are the settings themselves
+// (Setting, Value, and the row's actions menu): the service, its API key, the mode, the webhook and the last event
+// received, each value on one line. A click on a row opens its details (the value in full, where the service sends
+// its events, why a row is read-only). Every change is in the row's actions menu and at the foot of its details, and
+// opens a sheet: Set key or Replace key (a password field; sent once, never shown again; Mynt checks it with the
+// service before keeping it), Remove key (typed out to confirm), Change mode (test or live, with what each means) and
+// Re-register webhook. The key is a row of the Key vault too: setting it there or here does the same. Never a key or
+// a webhook id on the page.
 import { useCallback, useEffect, useState } from "react"
-import { FlaskConical, KeyRound, RefreshCw, Trash2 } from "lucide-react"
 
-import { AdminList, AdminSheet, AdminTable, Field, fieldClass } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, RowActions, type RowAction } from "@/components/admin-kit"
 import { matches, usePaged } from "@/components/list-layout"
 import { Button } from "@/components/ui/button"
 import { keyLine, providerLabel, TEST_MODE_WORDS, webhookLine, type EsignAction, type EsignStatus } from "@/lib/esign-settings"
 
 const when = (iso: string | null) => (iso ? iso.slice(0, 16).replace("T", " ") : "Never")
-export const ESIGN_HEAD = ["Setting", "Value", "Action"] as const
+export const ESIGN_HEAD = ["Setting", "Value", ACTIONS] as const
+const ESIGN_COLS = ["w-56", null, null] as const
 export const REMOVE_WORD = "remove"
 export type EsignSheet = "key" | "remove" | "mode" | "webhook"
-type Row = { id: string; setting: string; value: React.ReactNode; text: string; action: React.ReactNode }
+// A row: its value on one line (text, with the cell's own data attribute), what its menu can do, why it can't be
+// changed here (readOnly), and anything more its details say (more).
+type Row = { id: string; setting: string; text: string; attrs: Record<`data-${string}`, string | boolean>; actions: RowAction[]; readOnly?: string; more?: string | null }
 
 export function EsignSettingsView({
   status,
@@ -49,83 +53,53 @@ export function EsignSettingsView({
   const envKey = status.key.source === "environment"
   const envMode = status.testMode.source === "environment"
   const stored = status.key.set && !envKey
-  const readOnly = (words: string) => (
-    <span className="block min-w-40 text-xs whitespace-normal text-muted-foreground" data-esign-read-only>
-      {words}
-    </span>
-  )
+  const [peek, setPeek] = useState<string | null>(null)
   const all: Row[] = [
     {
       id: "service",
       setting: "Service",
       text: status.configured ? `On, with ${providerLabel(status.provider)}` : "Off: program agreements are signed by hand",
-      value: <span data-esign-configured={status.configured}>{status.configured ? `On, with ${providerLabel(status.provider)}` : "Off: program agreements are signed by hand"}</span>,
-      action: readOnly("Follows the API key"),
+      attrs: { "data-esign-configured": status.configured },
+      actions: [],
+      readOnly: "Follows the API key",
     },
     {
       id: "key",
       setting: "API key",
       text: keyLine(status),
-      value: <span data-esign-key>{keyLine(status)}</span>,
-      action: envKey ? (
-        readOnly("Set on the server; overrides the vault")
-      ) : (
-        <span className="flex flex-wrap justify-end gap-2">
-          <Button size="sm" variant="outline" disabled={busy || !status.vaultReady} onClick={() => show("key")} data-esign-set-key>
-            <KeyRound /> {stored ? "Replace key" : "Set key"}
-          </Button>
-          {stored && (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => show("remove")} data-esign-remove-key>
-              <Trash2 /> Remove key
-            </Button>
-          )}
-        </span>
-      ),
+      attrs: { "data-esign-key": "" },
+      actions: envKey
+        ? []
+        : [
+            { label: stored ? "Replace key" : "Set key", onSelect: () => show("key"), disabled: busy || !status.vaultReady, why: status.vaultReady ? undefined : "This server can't seal keys yet", attrs: { "data-esign-set-key": "" } },
+            ...(stored ? [{ label: "Remove key", onSelect: () => show("remove"), disabled: busy, destructive: true, attrs: { "data-esign-remove-key": "" } } satisfies RowAction] : []),
+          ],
+      readOnly: envKey ? "Set on the server; overrides the vault" : undefined,
     },
     {
       id: "mode",
       setting: "Mode",
       text: status.testMode.on ? TEST_MODE_WORDS.on : TEST_MODE_WORDS.off,
-      value: (
-        <span className="block min-w-56 whitespace-normal" data-esign-mode={status.testMode.on ? "test" : "live"}>
-          {status.testMode.on ? TEST_MODE_WORDS.on : TEST_MODE_WORDS.off}
-        </span>
-      ),
-      action: envMode ? (
-        readOnly("Set on the server (ESIGN_TEST_MODE)")
-      ) : (
-        <span className="flex justify-end">
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => show("mode")} data-esign-change-mode>
-            <FlaskConical /> Change mode
-          </Button>
-        </span>
-      ),
+      attrs: { "data-esign-mode": status.testMode.on ? "test" : "live" },
+      actions: envMode ? [] : [{ label: "Change mode", onSelect: () => show("mode"), disabled: busy, attrs: { "data-esign-change-mode": "" } }],
+      readOnly: envMode ? "Set on the server (ESIGN_TEST_MODE)" : undefined,
     },
     {
       id: "webhook",
       setting: "Webhook",
       text: webhookLine(status),
-      value: (
-        <span className="block min-w-56 whitespace-normal" data-esign-webhook>
-          {webhookLine(status)}
-          {status.webhook.callbackUrl ? <span className="block text-xs text-muted-foreground">The service sends its events to {status.webhook.callbackUrl}</span> : null}
-        </span>
-      ),
-      action: (
-        <span className="flex justify-end">
-          <Button size="sm" variant="outline" disabled={busy || !status.key.set || !status.webhook.canRegister} onClick={() => show("webhook")} data-esign-register-webhook>
-            <RefreshCw /> Re-register webhook
-          </Button>
-        </span>
-      ),
+      attrs: { "data-esign-webhook": "" },
+      actions: [{ label: "Re-register webhook", onSelect: () => show("webhook"), disabled: busy || !status.key.set || !status.webhook.canRegister, why: status.key.set ? "This Mynt can't register a webhook" : "Set the API key first", attrs: { "data-esign-register-webhook": "" } }],
+      more: status.webhook.callbackUrl ? `The service sends its events to ${status.webhook.callbackUrl}` : null,
     },
-    { id: "last-event", setting: "Last event received", text: when(status.lastEventAt), value: when(status.lastEventAt), action: readOnly("Recorded by Mynt") },
+    { id: "last-event", setting: "Last event received", text: when(status.lastEventAt), attrs: { "data-esign-last-event": "" }, actions: [], readOnly: "Recorded by Mynt" },
   ]
+  const peeked = all.find((r) => r.id === peek) ?? null
   const rows = all.filter((r) => matches(query, r.setting, r.text))
   const paged = usePaged(rows)
   const done = message !== null
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-esign-settings>
+    <div className="flex min-w-0 flex-1 flex-col" data-esign-settings>
       <AdminList
         id="esign-settings"
         search={query}
@@ -139,8 +113,36 @@ export function EsignSettingsView({
         total={rows.length}
         onPage={paged.setPage}
       >
-        <AdminTable head={ESIGN_HEAD} rowKeys={paged.shown.map((r) => r.id)} rows={paged.shown.map((r) => [r.setting, r.value, r.action])} empty="No setting matches." />
+        <AdminTable
+          head={ESIGN_HEAD}
+          cols={ESIGN_COLS}
+          rowKeys={paged.shown.map((r) => r.id)}
+          onRow={(i) => setPeek(paged.shown[i].id)}
+          rows={paged.shown.map((r) => [
+            r.setting,
+            <Clip key="v" text={r.readOnly ? `${r.text}. Read-only: ${r.readOnly}` : r.text} {...r.attrs}>
+              {r.text}
+              {r.readOnly && (
+                <span className="text-xs text-muted-foreground" data-esign-read-only>
+                  {" · Read-only"}
+                </span>
+              )}
+            </Clip>,
+            <RowActions key="a" name={r.setting} actions={[{ label: "View details", onSelect: () => setPeek(r.id), attrs: { "data-esign-view": r.id } }, ...r.actions]} />,
+          ])}
+          empty="No setting matches."
+        />
       </AdminList>
+      <AdminPeek
+        open={peeked !== null}
+        id="esign"
+        title={peeked?.setting ?? ""}
+        status={peeked ? (peeked.readOnly ? "Read-only" : "Can be changed here") : ""}
+        facts={peeked ? [["Setting", peeked.setting]] : []}
+        notes={peeked ? [["Value", peeked.text], ["More", peeked.more], ["Why it's read-only", peeked.readOnly]] : []}
+        actions={peeked?.actions ?? []}
+        onClose={() => setPeek(null)}
+      />
 
       <AdminSheet
         open={open === "key"}

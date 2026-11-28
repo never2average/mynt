@@ -5,8 +5,8 @@ import type { Session } from "@/lib/session-store";
 import { ADMIN_TOOLS, parseAdminCall, parseStudioCall } from "@/lib/studio-tools";
 
 // Platform admin → Platform settings: four tabs (Key vault, Operational settings, E-signature, Risk grading), each
-// ONE table filling the page under one toolbar, with no cards or stacked sections; every change a labelled button
-// opening a sheet. The key vault's flows end to end (the sheet → the route → Mynt's tool): Set key, Replace key and
+// ONE table under one toolbar, laid out to fit the page (short rows; the long text in the row's details), with no
+// cards or stacked sections; every change an item of the row's actions menu (or a toolbar button) opening a sheet. The key vault's flows end to end (the sheet → the route → Mynt's tool): Set key, Replace key and
 // Remove key; a key's value is in the request once and never in the page's markup or any answer; keys the server's
 // environment sets are read-only rows. Every key here is an obvious fake.
 
@@ -43,6 +43,7 @@ const { OperationalSettingsView, SETTINGS_HEAD } = await import("@/components/ad
 const { EsignSettingsView, EsignSettingsPanel } = await import("@/components/esign-settings-view");
 const { RiskGradingView } = await import("@/components/admin-risk-grading");
 const lib = await import("@/lib/platform-settings");
+const { clickAction, closeRowMenu, openRowMenu, rowMenuItems } = await import("./row-menu");
 const { esignStatusFrom } = await import("@/lib/esign-settings");
 const { gradingFrom } = await import("@/lib/risk-grading");
 
@@ -151,7 +152,8 @@ const throughRoutes = (async (url: string, init?: RequestInit) => {
   return route.GET();
 }) as unknown as typeof fetch;
 
-const click = async (sel: string) => act(async () => void fireEvent.click(document.querySelector(sel)!));
+// A click on what the selector names: on the page, or the item of a row's actions menu (test/row-menu.ts).
+const click = clickAction;
 const submit = (sel: string) => act(async () => void fireEvent.submit(document.querySelector(sel)!));
 const change = (sel: string, value: string) => fireEvent.change(document.querySelector(sel)!, { target: { value } });
 const escape = () => act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }));
@@ -160,22 +162,30 @@ const cells = (root: string) => [...document.querySelectorAll(`${root} tbody tr`
 const rowOf = (type: string) => document.querySelector(`[data-key-vault] tr[data-row="${type}"]`)!;
 const vault = () => lib.keyVaultFrom(KEYS)!;
 
-// One toolbar row over ONE table that fills the area, with a sticky head and a pager; nothing card-like around it.
+// One toolbar row over ONE table that fits the page (fixed layout, nothing in it scrolling down: the page scrolls),
+// with a pager; nothing card-like around it.
 function expectOneTable(root: string) {
   const el = document.querySelector(root)!;
   expect(el, root).not.toBeNull();
   expect(el.querySelectorAll("table"), `${root}: one table`).toHaveLength(1);
   expect(el.querySelectorAll("[data-toolbar]"), `${root}: one toolbar`).toHaveLength(1);
   expect(el.querySelectorAll("section, form, dl, h2, h3, [data-metadata-card], [data-slot=card], [data-admin-list] [data-admin-list]"), `${root}: no card sections or forms on the page`).toHaveLength(0);
-  expect(el.className).toMatch(/\bmin-h-0\b/);
   expect(el.className).toMatch(/\bflex-1\b/);
+  // Nothing between the page and the table is a scroll area of its own.
   const list = el.querySelector("[data-admin-list]")!;
-  expect(list.className).toMatch(/\bmin-h-0\b.*\bflex-1\b/);
-  expect(el.querySelector("[data-table-view]")!.className).toMatch(/\bflex-1\b.*\boverflow-auto\b/);
-  expect(el.querySelector("thead")!.className).toContain("sticky");
+  for (const box of [el, list, el.querySelector("[data-table-view]")!]) expect(box.className, `${root}: one scroll, the page's`).not.toMatch(/\bmin-h-0\b|overflow-(y-)?(auto|scroll)/);
+  expect(el.querySelector("[data-table-view]")!.className).toMatch(/\bshrink-0\b.*\bgrow\b/);
+  // The table fits the page: a fixed layout, and no cell that asks for a minimum width or wraps.
+  expect(el.querySelector("table")!.className).toContain("table-fixed");
+  for (const cell of el.querySelectorAll("tbody td, tbody td *")) expect(String(cell.getAttribute("class") ?? ""), `${root}: one-line cells`).not.toMatch(/min-w-(?!0)|whitespace-normal/);
   expect(el.querySelectorAll("[data-pager]")).toHaveLength(1);
-  // No icon-only buttons.
-  for (const b of el.querySelectorAll("button")) expect(b.textContent!.trim(), `${root}: every button is labelled`).not.toBe("");
+  // Every button is labelled, but a row's actions menu, which is named for its row.
+  for (const b of el.querySelectorAll("button")) {
+    if (b.matches("[data-row-actions]")) expect(b.getAttribute("aria-label"), `${root}: a row's menu is named`).toMatch(/^Actions for .+/);
+    else expect(b.textContent!.trim(), `${root}: every button is labelled`).not.toBe("");
+  }
+  // A row has no button but its menu.
+  expect(el.querySelectorAll("tbody button:not([data-row-actions])"), `${root}: a row's actions are its menu`).toHaveLength(0);
 }
 
 beforeEach(() => {
@@ -201,7 +211,7 @@ describe("the page", () => {
     expect([lib.settingsTabOf("esign"), lib.settingsTabOf(null), lib.settingsTabOf("nonsense")]).toEqual(["esign", "keys", "keys"]);
   });
 
-  it("each tab is exactly one table under one toolbar, filling the page: no cards, no stacked sections, no forms beside it", () => {
+  it("each tab is exactly one table under one toolbar, fitting the page: no cards, no stacked sections, no forms beside it", () => {
     render(<KeyVaultView vault={vault()} />);
     expectOneTable("[data-key-vault]");
     cleanup();
@@ -237,18 +247,45 @@ describe("the page", () => {
 });
 
 describe("Key vault", () => {
-  it("one row per key: what it is, who uses it, where it comes from, who set it and when, its fingerprint, when a change takes effect", () => {
+  it("one short row per key: its name, type, where it comes from, when it was set and its fingerprint; the rest is in its details", async () => {
     render(<KeyVaultView vault={vault()} />);
     expect(head("[data-key-vault]")).toEqual([...KEY_VAULT_HEAD]);
-    expect(head("[data-key-vault]")).toEqual(["Key", "Used by", "Source", "Set on", "Set by", "Fingerprint", "Takes effect", "Action"]);
+    expect(head("[data-key-vault]")).toEqual(["Key", "Type", "Source", "Set on", "Fingerprint", "Actions"]);
     expect(cells("[data-key-vault]")).toEqual([
-      ["Model provider key (Anthropic API)ANTHROPIC_API_KEYWhat it's for", "Every agent, through the agent proxy", "Not set", "Never", "Nobody", "None", "After a restart", "Set key"],
-      ["Sign-in provider webhook secret (Clerk)CLERK_WEBHOOK_SECRETWhat it's for", "Workspace sync", "Key vault", "2026-11-25 09:30", "Ada", "0a1b2c3d", "At once", "Replace key Remove key"],
-      ["Hosting and sandbox provider key (Freestyle)FREESTYLE_API_KEYWhat it's for", "Hosting and agent sandboxes", "Server environment", "On the server", "Whoever runs the server", "None", "After a restart", "Set on the server; overrides the vault"],
-      ["GitHub App private keyGITHUB_APP_PRIVATE_KEYWhat it's for", "Builds, the product desk and hosting", "Not set", "Never", "Nobody", "None", "After a restart", "Set key"],
-      ["Database connection stringDATABASE_URLWhat it's for", "Everything", "Server environment", "On the server", "Whoever runs the server", "None", "After a restart (set on the server)", "Set on the server only. Mynt needs it to open the database the key vault is kept in"],
-      ["Vault keyMYNT_VAULT_KEYWhat it's for", "The key vault and every sealed value", "Not set", "Never", "Nobody", "None", "After a restart (set on the server)", "Set on the server only. It's the key the vault is sealed with, so it can't be kept inside it"],
+      ["Model provider key (Anthropic API)", "ANTHROPIC_API_KEY", "Not set", "Never", "None", ""],
+      ["Sign-in provider webhook secret (Clerk)", "CLERK_WEBHOOK_SECRET", "Key vault", "2026-11-25 09:30", "0a1b2c3d", ""],
+      ["Hosting and sandbox provider key (Freestyle)", "FREESTYLE_API_KEY", "Server environment · Read-only", "On the server", "None", ""],
+      ["GitHub App private key", "GITHUB_APP_PRIVATE_KEY", "Not set", "Never", "None", ""],
+      ["Database connection string", "DATABASE_URL", "Server environment · Read-only", "On the server", "None", ""],
+      ["Vault key", "MYNT_VAULT_KEY", "Not set · Read-only", "Never", "None", ""],
     ]);
+    // No prose in a row: what a key is for, who uses it and why it's read-only aren't in the table.
+    const table = document.querySelector("[data-key-vault] table")!.textContent!;
+    for (const moved of ["What it's for", "Every agent, through the agent proxy", "Whoever runs the server", "After a restart", "Set on the server; overrides the vault"]) expect(table, moved).not.toContain(moved);
+    // A cell cut short has its whole text in its title; the fingerprint is eight characters, the type in monospace.
+    expect(rowOf("ANTHROPIC_API_KEY").querySelector("[data-key-name]")!.getAttribute("title")).toBe("Model provider key (Anthropic API)");
+    expect(rowOf("FREESTYLE_API_KEY").querySelector("[data-key-source]")!.getAttribute("title")).toBe("Server environment. Read-only: Set on the server; overrides the vault");
+    expect(rowOf("CLERK_WEBHOOK_SECRET").querySelector("[data-key-fingerprint]")!.textContent).toHaveLength(8);
+    expect(rowOf("CLERK_WEBHOOK_SECRET").querySelectorAll("td")[1].querySelector(".font-mono")!.textContent).toBe("CLERK_WEBHOOK_SECRET");
+    // Each row's actions are its one menu, named for the key: the destructive Remove key last.
+    expect(rowOf("ANTHROPIC_API_KEY").querySelector("[data-row-actions]")!.getAttribute("aria-label")).toBe("Actions for Model provider key (Anthropic API)");
+    expect(await rowMenuItems(rowOf("ANTHROPIC_API_KEY"))).toEqual(["View details", "Set key"]);
+    expect(await rowMenuItems(rowOf("CLERK_WEBHOOK_SECRET"))).toEqual(["View details", "Replace key", "Remove key"]);
+    // A click on a row opens its details: everything that left the row, and its actions as labelled buttons.
+    expect(document.querySelector("[data-admin-peek]")).toBeNull();
+    await act(async () => void fireEvent.click(rowOf("CLERK_WEBHOOK_SECRET").querySelector("td")!));
+    const peek = document.querySelector('[data-admin-peek="key"]')!;
+    expect(peek.querySelector("h2")!.textContent).toBe("Sign-in provider webhook secret (Clerk)");
+    expect(peek.querySelector("[data-peek-status]")!.textContent).toBe("Key vault");
+    expect([...peek.querySelectorAll("[data-peek-facts] dt")].map((d) => d.textContent)).toEqual(["Type", "Source", "Set on", "Set by", "Fingerprint", "Takes effect", "Used by", "Checked"]);
+    expect([...peek.querySelectorAll("[data-peek-facts] dd")].map((d) => d.textContent)).toEqual(["CLERK_WEBHOOK_SECRET", "Key vault", "2026-11-25 09:30", "Ada", "0a1b2c3d", "At once", "Workspace sync", "One line"]);
+    expect(peek.querySelector('[data-peek-note="What it\'s for"] p')!.textContent).toBe("What it's for");
+    expect([...peek.querySelectorAll("[data-peek-actions] button")].map((b) => b.textContent)).toEqual(["Replace key", "Remove key"]);
+    // Replace key from the details closes them and opens the same sheet the menu does.
+    await act(async () => void fireEvent.click(peek.querySelector('[data-peek-action="Replace key"]')!));
+    expect(document.querySelector("[data-admin-peek]")).toBeNull();
+    expect(document.querySelector('[data-admin-sheet="set-key"]')!.textContent).toContain("Replace key");
+    await escape();
     // The toolbar: search, Filters and Export CSV; no Import (a key is typed in once, never loaded from a file).
     expect([...document.querySelectorAll("[data-key-vault] [data-toolbar] button")].map((b) => b.textContent!.trim())).toEqual(["Filters", "Export CSV"]);
     expect(document.querySelector("[data-key-vault] [data-import]")).toBeNull();
@@ -256,20 +293,31 @@ describe("Key vault", () => {
     expect(document.querySelectorAll('[data-key-vault] input[type="checkbox"], [data-key-vault] [role="switch"]')).toHaveLength(0);
   });
 
-  it("a key the server's environment sets, and the keys that only live on the server, are read-only rows that say so", () => {
+  it("a key the server's environment sets, and the keys that only live on the server, are read-only: a word in the row, why in its details, nothing to do in its menu", async () => {
     render(<KeyVaultView vault={vault()} />);
     for (const type of ["FREESTYLE_API_KEY", "DATABASE_URL", "MYNT_VAULT_KEY"]) {
-      expect(rowOf(type).querySelectorAll("button"), type).toHaveLength(0);
-      expect(rowOf(type).querySelector("[data-key-read-only]"), type).not.toBeNull();
+      expect(await rowMenuItems(rowOf(type)), type).toEqual(["View details"]);
+      expect(rowOf(type).querySelector("[data-key-read-only]")!.textContent!.trim(), type).toBe("· Read-only");
     }
-    expect(rowOf("FREESTYLE_API_KEY").querySelector("[data-key-read-only]")!.textContent).toBe("Set on the server; overrides the vault");
+    // Why, in full, in the key's details (opened from its menu, as the keyboard does), with no action buttons.
+    await click('[data-view-key="DATABASE_URL"]');
+    const peek = document.querySelector('[data-admin-peek="key"]')!;
+    expect(peek.querySelector("[data-peek-status]")!.textContent).toBe("Server environment · Read-only");
+    expect(peek.querySelector('[data-peek-note="Why it\'s read-only"] p')!.textContent).toBe("Set on the server only. Mynt needs it to open the database the key vault is kept in");
+    expect(peek.querySelector('[data-peek-fact="Takes effect"]')!.textContent).toBe("After a restart (set on the server)");
+    expect(peek.querySelector("[data-peek-actions]")).toBeNull();
+    await escape();
+    expect(lib.keyActions(vault().keys[2]).readOnly).toBe("Set on the server; overrides the vault");
     expect(lib.keyActions(vault().keys[2])).toEqual({ set: null, remove: false, readOnly: "Set on the server; overrides the vault" });
     expect(lib.keyActions(vault().keys[0])).toEqual({ set: "Set key", remove: false, readOnly: null });
     expect(lib.keyActions(vault().keys[1])).toEqual({ set: "Replace key", remove: true, readOnly: null });
     // Without a vault key on the server, nothing can be set from here, and the page says why.
     cleanup();
     render(<KeyVaultView vault={lib.keyVaultFrom({ ...KEYS, vault_ready: false })!} />);
-    expect((document.querySelector('[data-set-key="ANTHROPIC_API_KEY"]') as HTMLButtonElement).disabled).toBe(true);
+    await openRowMenu(rowOf("ANTHROPIC_API_KEY"));
+    const setKey = document.querySelector('[data-row-menu] [data-set-key="ANTHROPIC_API_KEY"]')!;
+    expect([setKey.getAttribute("aria-disabled"), setKey.getAttribute("aria-description")]).toEqual(["true", "This server can't seal keys yet"]);
+    await closeRowMenu();
     expect(document.querySelector("[data-list-note]")!.textContent).toContain("can't seal keys yet");
   });
 
@@ -439,24 +487,52 @@ describe("the key vault's route", () => {
 });
 
 describe("Operational settings", () => {
-  it("one row per setting: its value, default, where it comes from and what it's for; a setting the server sets is read-only", () => {
+  it("one short row per setting: its name, value, default and where it comes from; what it's for is in its details; a setting the server sets is read-only", async () => {
     render(<OperationalSettingsView settings={lib.settingsFrom(SETTINGS)!} />);
+    const row = (key: string) => document.querySelector(`[data-operational-settings] tr[data-row="${key}"]`)!;
     expect(head("[data-operational-settings]")).toEqual([...SETTINGS_HEAD]);
-    expect(head("[data-operational-settings]")).toEqual(["Setting", "Value", "Default", "Source", "Description", "Action"]);
+    expect(head("[data-operational-settings]")).toEqual(["Setting", "Value", "Default", "Source", "Actions"]);
     expect(cells("[data-operational-settings]")).toEqual([
-      ["BUILD_CAP_USD", "10", "10", "Mynt's default", "Spend cap for one coding-agent buildUsed by: Coding-agent builds", "Change setting"],
-      ["BUILD_MONTHLY_CAP_USD", "250", "100", "Set in Mynt by Ada on 2026-11-24 08:00", "Each developer's build budget per calendar monthUsed by: Coding-agent builds", "Change setting"],
-      ["BUILD_AUDIT", "none", "none", "Mynt's default", "The security audit run on each build: maxwell, or noneUsed by: Coding-agent builds", "Change setting"],
-      ["EXPLORE_CAP_USD", "35", "20", "Server environment", "Spend cap for one algorithm explorationUsed by: Coding-agent builds", "Set on the server; overrides what's set in Mynt"],
+      ["BUILD_CAP_USD", "10", "10", "Mynt's default", ""],
+      ["BUILD_MONTHLY_CAP_USD", "250", "100", "Set in Mynt", ""],
+      ["BUILD_AUDIT", "none", "none", "Mynt's default", ""],
+      ["EXPLORE_CAP_USD", "35", "20", "Server environment · Read-only", ""],
     ]);
-    expect(document.querySelector('[data-operational-settings] tr[data-row="EXPLORE_CAP_USD"] button')).toBeNull();
+    // The setting's key in monospace; what it's for is its title, and who set it and when the source's.
+    expect(row("BUILD_CAP_USD").querySelector("td .font-mono")!.getAttribute("title")).toBe("BUILD_CAP_USD: Spend cap for one coding-agent build");
+    expect(row("BUILD_MONTHLY_CAP_USD").querySelector("[data-setting-source]")!.getAttribute("title")).toBe("Set in Mynt by Ada on 2026-11-24 08:00");
+    expect(row("EXPLORE_CAP_USD").querySelector("[data-setting-source]")!.getAttribute("title")).toBe("Server environment. Read-only: Set on the server; overrides what's set in Mynt");
+    // The menus: Change setting; Reset to default too for a value set in Mynt; View details alone for a read-only one.
+    expect(row("BUILD_CAP_USD").querySelector("[data-row-actions]")!.getAttribute("aria-label")).toBe("Actions for BUILD_CAP_USD");
+    expect(await rowMenuItems(row("BUILD_CAP_USD"))).toEqual(["View details", "Change setting"]);
+    expect(await rowMenuItems(row("BUILD_MONTHLY_CAP_USD"))).toEqual(["View details", "Change setting", "Reset to default"]);
+    expect(await rowMenuItems(row("EXPLORE_CAP_USD"))).toEqual(["View details"]);
+    // A row's details: everything that left the row.
+    await act(async () => void fireEvent.click(row("BUILD_MONTHLY_CAP_USD").querySelector("td")!));
+    const peek = document.querySelector('[data-admin-peek="setting"]')!;
+    expect(peek.querySelector("h2")!.textContent).toBe("BUILD_MONTHLY_CAP_USD");
+    expect([...peek.querySelectorAll("[data-peek-facts] dt")].map((d) => d.textContent)).toEqual(["Value", "Default", "Source", "Used by", "Checked", "Takes effect"]);
+    expect([...peek.querySelectorAll("[data-peek-facts] dd")].map((d) => d.textContent)).toEqual(["250", "100", "Set in Mynt by Ada on 2026-11-24 08:00", "Coding-agent builds", "A number from 1 to 50000", "At once"]);
+    expect(peek.querySelector('[data-peek-note="What it\'s for"] p')!.textContent).toBe("Each developer's build budget per calendar month");
+    expect([...peek.querySelectorAll("[data-peek-actions] button")].map((b) => b.textContent)).toEqual(["Change setting", "Reset to default"]);
+    await escape();
+    await click('[data-view-setting="EXPLORE_CAP_USD"]');
+    expect(document.querySelector('[data-admin-peek="setting"] [data-peek-note="Why it\'s read-only"] p')!.textContent).toBe("Set on the server; overrides what's set in Mynt");
+    expect(document.querySelector('[data-admin-peek="setting"] [data-peek-actions]')).toBeNull();
+    await escape();
+    // Reset to default opens the same sheet, which has the labelled reset button.
+    await click('[data-reset-setting="BUILD_MONTHLY_CAP_USD"]');
+    expect(document.querySelector('[data-setting-submit="reset"]')!.textContent).toBe("Reset to Mynt's default (100)");
+    await escape();
     expect([...document.querySelectorAll("[data-operational-settings] [data-toolbar] button")].map((b) => b.textContent!.trim())).toEqual(["Filters", "Export CSV"]);
     expect(document.querySelector("[data-list-note]")).toBeNull(); // no description under the toolbar
     expect(lib.settingCsvRow(lib.settingsFrom(SETTINGS)![1])).toEqual(["BUILD_MONTHLY_CAP_USD", "250", "100", "Set in Mynt", "Each developer's build budget per calendar month", "Coding-agent builds", "A number from 1 to 50000"]);
     // An older Mynt that can't change them: the same table, without Change setting.
     cleanup();
     render(<OperationalSettingsView settings={lib.settingsFrom(SETTINGS)!} editable={false} />);
-    expect(document.querySelectorAll("[data-change-setting]")).toHaveLength(0);
+    for (const key of ["BUILD_CAP_USD", "BUILD_MONTHLY_CAP_USD"]) expect(await rowMenuItems(`[data-operational-settings] tr[data-row="${key}"]`), key).toEqual(["View details"]);
+    await click('[data-view-setting="BUILD_CAP_USD"]');
+    expect(document.querySelector('[data-admin-peek="setting"] [data-peek-note="Why it\'s read-only"] p')!.textContent).toBe("Changing it here comes with Mynt's next update");
   });
 
   it("Change setting: a sheet with how the value is checked and what changes, then through the route to set_platform_setting", async () => {
@@ -522,16 +598,30 @@ describe("Operational settings", () => {
 });
 
 describe("E-signature", () => {
-  it("its status is rows of the one table: Setting, Value, Action; each change a labelled button", () => {
+  it("its status is rows of the one table: Setting, Value and the row's actions menu; each change a labelled item", async () => {
     render(<EsignSettingsView status={esignStatusFrom(ESIGN)!} onAction={() => undefined} />);
-    expect(head("[data-esign-settings]")).toEqual(["Setting", "Value", "Action"]);
+    const row = (id: string) => document.querySelector(`[data-esign-settings] tr[data-row="${id}"]`)!;
+    expect(head("[data-esign-settings]")).toEqual(["Setting", "Value", "Actions"]);
     expect(cells("[data-esign-settings]")).toEqual([
-      ["Service", "On, with SignWell", "Follows the API key"],
-      ["API key", "Key set on 2026-11-23 10:00 by Ada", "Replace key Remove key"],
-      ["Mode", "Test mode: documents are free and not legally binding. Use it to try the whole flow.", "Change mode"],
-      ["Webhook", "Registered on 2026-11-23 10:00The service sends its events to https://mynt.example/esign/webhook", "Re-register webhook"],
-      ["Last event received", "Never", "Recorded by Mynt"],
+      ["Service", "On, with SignWell · Read-only", ""],
+      ["API key", "Key set on 2026-11-23 10:00 by Ada", ""],
+      ["Mode", "Test mode: documents are free and not legally binding. Use it to try the whole flow.", ""],
+      ["Webhook", "Registered on 2026-11-23 10:00", ""],
+      ["Last event received", "Never · Read-only", ""],
     ]);
+    expect(await rowMenuItems(row("service"))).toEqual(["View details"]);
+    expect(await rowMenuItems(row("key"))).toEqual(["View details", "Replace key", "Remove key"]);
+    expect(await rowMenuItems(row("mode"))).toEqual(["View details", "Change mode"]);
+    expect(await rowMenuItems(row("webhook"))).toEqual(["View details", "Re-register webhook"]);
+    expect(row("webhook").querySelector("[data-row-actions]")!.getAttribute("aria-label")).toBe("Actions for Webhook");
+    // Where the service sends its events, and why a row is read-only, are in the row's details.
+    await act(async () => void fireEvent.click(row("webhook").querySelector("td")!));
+    expect(document.querySelector('[data-admin-peek="esign"] [data-peek-note="More"] p')!.textContent).toBe("The service sends its events to https://mynt.example/esign/webhook");
+    expect([...document.querySelectorAll('[data-admin-peek="esign"] [data-peek-actions] button')].map((b) => b.textContent)).toEqual(["Re-register webhook"]);
+    await escape();
+    await click('[data-esign-view="service"]');
+    expect(document.querySelector('[data-admin-peek="esign"] [data-peek-note="Why it\'s read-only"] p')!.textContent).toBe("Follows the API key");
+    await escape();
     // Nothing is edited on the page itself: no field, no switch, until a sheet opens.
     expect(document.querySelectorAll('[data-esign-settings] input:not([aria-label="Search the e-signature settings"]), [data-esign-settings] select, [data-esign-settings] textarea')).toHaveLength(0);
   });
@@ -575,13 +665,13 @@ describe("E-signature", () => {
     expect(actions).toEqual([{ action: "test_mode", test_mode: false }, { action: "register_webhook" }, { action: "remove_key" }]);
   });
 
-  it("what the server's environment sets is read-only here too", () => {
+  it("what the server's environment sets is read-only here too", async () => {
     render(<EsignSettingsView status={esignStatusFrom({ ...ESIGN, key: { set: true, source: "environment" }, test_mode: { on: false, source: "environment" } })!} onAction={() => undefined} />);
     const rows = cells("[data-esign-settings]");
-    expect(rows[1]).toEqual(["API key", "Key set in the server's environment (it takes precedence)", "Set on the server; overrides the vault"]);
-    expect(rows[2]).toEqual(["Mode", "Live: documents are legally binding and count towards the e-signature service's billing.", "Set on the server (ESIGN_TEST_MODE)"]);
-    expect(document.querySelector("[data-esign-set-key]")).toBeNull();
-    expect(document.querySelector("[data-esign-remove-key]")).toBeNull();
-    expect(document.querySelector("[data-esign-change-mode]")).toBeNull();
+    expect(rows[1]).toEqual(["API key", "Key set in the server's environment (it takes precedence) · Read-only", ""]);
+    expect(rows[2]).toEqual(["Mode", "Live: documents are legally binding and count towards the e-signature service's billing. · Read-only", ""]);
+    expect(document.querySelector('[data-esign-settings] tr[data-row="key"] [data-esign-key]')!.getAttribute("title")).toBe("Key set in the server's environment (it takes precedence). Read-only: Set on the server; overrides the vault");
+    expect(document.querySelector('[data-esign-settings] tr[data-row="mode"] [data-esign-mode]')!.getAttribute("title")).toContain("Read-only: Set on the server (ESIGN_TEST_MODE)");
+    for (const id of ["key", "mode"]) expect(await rowMenuItems(`[data-esign-settings] tr[data-row="${id}"]`), id).toEqual(["View details"]);
   });
 });

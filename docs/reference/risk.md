@@ -294,7 +294,7 @@ A register is a table of risks: title, category, the three scores **Inherent**, 
 
 ### A risk's detail
 
-A row opens the risk's detail, by a click or its labelled **Open**: in a sheet on an app's or a product's tab, and as its own page on the platform (`/platform/risk-register/<id>`). It is one component in all three places.
+A row opens the risk's detail, by a click or its **Open** (a labelled button on an app's or a product's tab, an item of the row's actions menu on the platform): in a sheet on an app's or a product's tab, and as its own page on the platform (`/platform/risk-register/<id>`). It is one component in all three places.
 
 The metadata card is headed "‹short id› · ‹risk area› · ‹title›" with the status in words, and holds these facts in order:
 
@@ -308,6 +308,8 @@ The metadata card is headed "‹short id› · ‹risk area› · ‹title›" w
 | Next review | The review date, with "overdue" in words once it has passed |
 | Treatment due | The earliest due date among the open treatment tasks |
 | Linked | How many items the risk links to |
+| Category | The risk's category |
+| Mitigation | The mitigation in words, or "None recorded" |
 
 Its actions are labelled buttons, each opening a sheet: **Review risk**, **Add treatment task**, **Add control**, **Link item**, **Close risk** and **Accept risk** (each needs a note), and **Copy link**. Someone who reads the register and doesn't keep it gets Copy link only.
 
@@ -315,11 +317,13 @@ Under the card are five tabs, each a table:
 
 | Tab | Columns | Actions |
 | --- | --- | --- |
-| Scoring | Three tables, Impact factors, Likelihood factors and Control factors: Factor, Score, Rationale, Source, Action. Each table's caption states its formula in words, the score it explains and the factors' average | Add factor, Edit factor, Remove factor |
-| Treatment | Task, Owner, Due, Status, Progress, Effectiveness, Action | Add treatment task, Update task, and Make this a control on a done task |
-| Controls | Control, Kind, Last tested, Result, From task, Action | Add control, Update control, Retire control |
-| Linked | Type, Item (linked where it has a page), Note, Action | Link item (a picker by type), Remove link |
+| Scoring | Three tables, Impact factors, Likelihood factors and Control factors: Factor, Score, Rationale, Source. Each table's caption states its formula in words, the score it explains and the factors' average | Add factor, Edit factor, Remove factor |
+| Treatment | Task, Owner, Due, Status, Progress, Effectiveness | Add treatment task, Update task, and Make this a control on a done task |
+| Controls | Control, Kind, Last tested, Result, From task | Add control, Update control, Retire control |
+| Linked | Type, Item (linked where it has a page), Note | Link item (a picker by type), Remove link |
 | History | When, Who, What changed, Score before → after | None: it is read from the audit trail |
+
+The tables fit the page or the sheet they are in: each row's long text (a rationale, a note, progress) wraps in its own column, and the less important columns give way when it is narrow. The actions on a row (Edit factor, Remove factor, Update task, Make this a control, Update control, Retire control, Remove link) are the labelled items of the row's actions menu, the "more" button at its end; a row that can't be changed has none. Add factor, Add treatment task, Add control and Link item stay labelled buttons.
 
 The routes are `GET` and `POST /api/apps/<appId>/risks/<riskId>`, `/api/products/<productId>/risks/<riskId>` and `/api/admin/risks/<riskId>`. A write must come from Studio's own origin, from a signed-in account with the route's role, and carries one action with that action's own fields. An app's or a product's route answers only for a risk on that app's or that product's register.
 

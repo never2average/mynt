@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { clickAction, rowMenuItems } from "./row-menu";
+
 vi.mock("next/navigation", () => ({
   usePathname: () => "/services/svc-1",
   useRouter: () => ({ push: () => undefined, replace: () => undefined, prefetch: () => undefined, back: () => undefined }),
@@ -201,16 +203,19 @@ describe("My services", () => {
 describe("Platform admin → Vendors → Requested service types", () => {
   const data = { serviceTypes: [], offerings: [], firms: [], requests: REQUESTS };
 
-  it("is a tab with the requests as a table", () => {
+  it("is a tab with the requests as a table", async () => {
     const html = renderToStaticMarkup(<VendorsView data={data} />);
     expect(html).toContain('data-vendors-view="requests"');
     expect(html).toContain("Requested service types");
     const { container } = render(<VendorsView data={data} initialView="requests" />);
-    expect([...container.querySelectorAll("thead th")].map((h) => h.textContent)).toEqual(["Requested", "Name", "Region", "Firm", "Requested by", "Status"]);
+    expect([...container.querySelectorAll("thead th")].map((h) => h.textContent)).toEqual(["Requested", "Name", "Region", "Firm", "Requested by", "Status", "Actions"]);
     expect([...container.querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent))).toEqual([
-      ["2026-11-20", "Proof of address", "US", "KYC Works", "Vera", "Waiting for Mynt"],
-      ["2026-11-18", "Sanctions screen", "US", "No firm", "Not known", "Declined"],
+      ["2026-11-20", "Proof of address", "US", "KYC Works", "Vera", "Waiting for Mynt", ""],
+      ["2026-11-18", "Sanctions screen", "US", "No firm", "Not known", "Declined", ""],
     ]);
+    // A row's actions are its one menu: a waiting request can be defined or declined, an answered one only read.
+    expect(await rowMenuItems(`[data-row="${REQ}"]`)).toEqual(["View details", "Define from request", "Decline"]);
+    expect(await rowMenuItems('[data-row="99999999-9999-4999-8999-999999999999"]')).toEqual(["View details"]);
     // On a Mynt without requests the tab says so.
     cleanup();
     expect(renderToStaticMarkup(<VendorsView data={{ serviceTypes: [], offerings: [], firms: [] }} initialView="requests" />)).toContain('data-empty="not-available"');
@@ -218,7 +223,7 @@ describe("Platform admin → Vendors → Requested service types", () => {
 
   it("a row opens the request: what it does, its examples, and its two labelled actions", async () => {
     render(<RequestedTypes requests={REQUESTS} />);
-    await act(async () => void fireEvent.click(document.querySelector(`[data-open-type-request="${REQ}"]`)!));
+    await act(async () => void fireEvent.click(document.querySelector(`[data-row="${REQ}"] td`)!));
     const sheet = document.querySelector('[data-admin-sheet="type-request"]') as HTMLElement;
     expect(sheet.querySelector("[data-request-what]")!.textContent).toBe("Checks a customer's address against a utility bill.");
     expect(sheet.querySelector('[data-request-example="input"]')!.textContent).toContain('"line1": "1 Main St"');
@@ -228,7 +233,7 @@ describe("Platform admin → Vendors → Requested service types", () => {
 
   it("an answered request has no actions", async () => {
     render(<RequestedTypes requests={REQUESTS} />);
-    await act(async () => void fireEvent.click(document.querySelector('[data-open-type-request="99999999-9999-4999-8999-999999999999"]')!));
+    await clickAction('[data-open-type-request="99999999-9999-4999-8999-999999999999"]');
     const sheet = document.querySelector('[data-admin-sheet="type-request"]') as HTMLElement;
     expect(sheet.textContent).toContain("Covered by an existing type");
     expect(sheet.querySelector("[data-request-actions]")).toBeNull();
@@ -241,8 +246,7 @@ describe("Platform admin → Vendors → Requested service types", () => {
     expect(JSON.parse(form.output)).toEqual({ type: "object", properties: { verified: { type: "boolean" }, score: { type: "number" }, matches: { type: "array" } }, required: ["verified", "score", "matches"] });
 
     render(<RequestedTypes requests={REQUESTS} />);
-    await act(async () => void fireEvent.click(document.querySelector(`[data-open-type-request="${REQ}"]`)!));
-    await act(async () => void fireEvent.click(document.querySelector("[data-define-from-request]")!));
+    await clickAction(`[data-define-from-request="${REQ}"]`);
     const sheet = document.querySelector('[data-admin-sheet="add-service-type"]') as HTMLElement;
     expect(sheet.textContent).toContain("Define from request");
     expect((sheet.querySelector("[data-type-name]") as HTMLInputElement).value).toBe("Proof of address");
@@ -262,8 +266,8 @@ describe("Platform admin → Vendors → Requested service types", () => {
 
   it("Decline needs a reason, then posts it", async () => {
     render(<RequestedTypes requests={REQUESTS} />);
-    await act(async () => void fireEvent.click(document.querySelector(`[data-open-type-request="${REQ}"]`)!));
-    await act(async () => void fireEvent.click(document.querySelector("[data-decline-request]")!));
+    await act(async () => void fireEvent.click(document.querySelector(`[data-row="${REQ}"] td`)!));
+    await act(async () => void fireEvent.click(document.querySelector("[data-request-actions] [data-decline-request]")!));
     const sheet = document.querySelector('[data-admin-sheet="decline-type-request"]') as HTMLElement;
     const submit = sheet.querySelector("[data-decline-request-submit]") as HTMLButtonElement;
     expect(submit.textContent).toBe("Decline request");

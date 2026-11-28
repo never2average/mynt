@@ -284,7 +284,7 @@ export function FirmView({
     ) : undefined
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4" data-firm-area>
+    <div className="flex flex-1 flex-col gap-4" data-firm-area>
       <FirmCard data={data} onFacts={() => setSheet({ kind: "facts" })} />
       <FirmChecklist onboarding={onboarding} onAction={act} />
       <TabList aria-label="My firm">

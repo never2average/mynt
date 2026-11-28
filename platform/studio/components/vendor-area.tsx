@@ -183,7 +183,7 @@ export function VendorView({
   }
   const byId = (id: string | null) => data.offerings.find((o) => o.id === id) ?? null
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4" data-vendor-area>
+    <div className="flex flex-1 flex-col gap-4" data-vendor-area>
       <OnboardingChecklist onboarding={data.onboarding} onAction={(a, id) => setSheet(sheetFor(a, byId(id)))} />
       <AdminList
         id="my-services"
@@ -302,7 +302,7 @@ export function OfferingDetailView({
   const suspended = o.status === "suspended"
   const canList = o.status === "conformance_passed"
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-vendor-offering={o.id}>
+    <div className="flex flex-1 flex-col" data-vendor-offering={o.id}>
       <AdminDetail
         backLabel="All services"
         onBack={onBack}

@@ -28,6 +28,15 @@ const { AdminNotReady } = await import("@/components/admin-kit");
 const { TabSelector } = await import("@/components/workspace-view");
 const admin = await import("@/lib/admin");
 const { groupByStage } = await import("@/lib/workspaces");
+const { clickAction, openRowMenu, rowMenuItems } = await import("./row-menu");
+// A row's actions are one "more" menu (Radix), which measures itself as it opens.
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
 
 beforeAll(() => {
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
@@ -144,7 +153,7 @@ describe("each tab", () => {
     expect(renderToStaticMarkup(<OverviewView ops={quiet} />)).toContain('data-attention="none"')
   })
 
-  it("Platform settings: the operational settings as one table, with where each comes from; one the server sets is read-only", () => {
+  it("Platform settings: the operational settings as one table, with where each comes from; one the server sets is read-only", async () => {
     const row = { description: "Spend cap", usedBy: "Coding-agent builds", validation: "A number from 0.5 to 500", options: null, setAt: null, setBy: null, needsRestart: false }
     const html = renderToStaticMarkup(
       <OperationalSettingsView
@@ -158,23 +167,46 @@ describe("each tab", () => {
     expect(html).toContain("BUILD_CAP_USD")
     expect(html).toContain("Server environment")
     expect(html).toContain("Set on the server; overrides what&#x27;s set in Mynt")
-    expect(html.match(/Change setting/g)).toHaveLength(1)
     // The page itself has no field but the search: a value is changed in the Change setting sheet.
     expect(html.match(/<input/g)).toHaveLength(1)
+    // Change setting is in the row's actions menu; the row the server sets has View details alone.
+    render(
+      <OperationalSettingsView
+        settings={[
+          { ...row, key: "BUILD_CAP_USD", value: "12", default: "10", source: "environment" },
+          { ...row, key: "BUILD_MONTHLY_CAP_USD", value: "100", default: "100", source: "default" },
+        ]}
+      />,
+    )
+    expect(await rowMenuItems('[data-row="BUILD_CAP_USD"]')).toEqual(["View details"])
+    expect(await rowMenuItems('[data-row="BUILD_MONTHLY_CAP_USD"]')).toEqual(["View details", "Change setting"])
   })
 
-  it("Workspaces: list and detail (metadata card with Invite member, Members, Apps, Activity)", () => {
+  it("Workspaces: list and detail (metadata card with Invite member, Members, Apps, Activity)", async () => {
     const rows = admin.workspacesFrom({ workspaces: [{ id: WS, name: "Team", status: "frozen", members: 2, apps: 1, owner: { id: "u", email: "ana@example.com" } }], total: 3 })!
     const list = renderToStaticMarkup(<WorkspacesListView workspaces={rows.rows} total={rows.total} onOpen={() => undefined} />)
-    for (const s of ["Team", "ana@example.com", "Frozen", "Import", "Export CSV", "The newest 1 of 3", `data-open-workspace="${WS}"`]) expect(list).toContain(s)
+    for (const s of ["Team", "ana@example.com", "Frozen", "Import", "Export CSV", "The newest 1 of 3", `data-row="${WS}"`, 'aria-label="Actions for Team"']) expect(list).toContain(s)
     const detail = admin.workspaceDetailFrom({ workspace: { id: WS, name: "Team", status: "active" }, members: [{ user_id: "u", email: "ana@example.com", role: "owner" }], apps: [], invitations: [], activity: [] })!
     const html = renderToStaticMarkup(<WorkspaceDetailView detail={detail} onBack={() => undefined} />)
     for (const s of ["data-metadata-card", "Back to workspaces", "Invite member", "Members", "Apps", "Activity", "ana@example.com"]) expect(html).toContain(s)
     // No app pages in the platform admin: a workspace's apps are read-only rows.
     expect(html).not.toContain("data-open-app")
+    // A row opens by a click anywhere in it, or by Open in its actions menu (the row's only button).
+    const opened: string[] = []
+    render(<WorkspacesListView workspaces={rows.rows} total={rows.total} onOpen={(id) => void opened.push(id)} />)
+    expect([...document.querySelectorAll("thead th")].map((h) => h.textContent)).toEqual(["Workspace", "Owner", "Members", "Apps", "Status", "Created", "Actions"])
+    expect(document.querySelectorAll(`[data-row="${WS}"] button`)).toHaveLength(1)
+    expect(await rowMenuItems(`[data-row="${WS}"]`)).toEqual(["Open"])
+    await clickAction(`[data-open-workspace="${WS}"]`)
+    await click(`[data-row="${WS}"] td`)
+    expect(opened).toEqual([WS, WS])
+    cleanup()
+    // A member's actions are in the row's menu, the removal last and apart.
+    render(<WorkspaceDetailView detail={detail} onBack={() => undefined} />)
+    expect(await rowMenuItems("[data-detail-table] tbody tr")).toEqual(["Change role", "Remove from workspace"])
   })
 
-  it("Regulated firms: type from members' roles, Register regulated firm; detail with Invite member and Set firm status, and its tables", () => {
+  it("Regulated firms: type from members' roles, Register regulated firm; detail with Invite member and Set firm status, and its tables", async () => {
     expect(admin.firmTypes([{ id: "a", name: null, email: null, roles: ["developer", "vendor"] }])).toEqual(["vendor", "builder"])
     const list = renderToStaticMarkup(<FirmsListView firms={[FIRM_ROW]} onOpen={() => undefined} />)
     for (const s of ["Acme Trust", "Licence provider", "Register regulated firm", "Search regulated firms by name, member email or id"]) expect(list).toContain(s)
@@ -188,20 +220,38 @@ describe("each tab", () => {
     expect(tabs).toContain('data-slot="tabs-row"')
     expect(tabs.match(/<button[^>]*data-firms-tab="licences"[^>]*>/)![0]).toContain('aria-selected="true"')
     const html = renderToStaticMarkup(<FirmDetailView detail={{ firm: FIRM_ROW, offerings: null, products: [] }} onBack={() => undefined} />)
-    for (const s of ["data-metadata-card", "Invite member", "Set firm status", "Members", "Licences", "Offerings", "Products", "lee@example.com", "Change role", "Remove", "Signed in"]) expect(html).toContain(s)
+    for (const s of ["data-metadata-card", "Invite member", "Set firm status", "Members", "Licences", "Offerings", "Products", "lee@example.com", 'aria-label="Actions for Lee"', "Signed in"]) expect(html).toContain(s)
     // Products: the firm's own, read-only (the platform admin has no products section).
     const products = admin.productsFrom({ products: [{ id: "p1", name: "Fixed deposit", product_line: "deposits", region: "US", status: "published", stage: "production", archived: true, firm: { id: FIRM, name: "Acme Trust" }, sponsors: [{ entity_id: "x", name: "Beta Bank", status: "pending" }] }], total: 1 })!
     const tab = renderToStaticMarkup(<FirmDetailView detail={{ firm: FIRM_ROW, offerings: null, products: products.rows }} onBack={() => undefined} initialTab="products" />)
     for (const s of ["Fixed deposit", "Owns it", "Deposits", "US", "Archived", "Beta Bank (pending)", 'data-product="p1"']) expect(tab).toContain(s)
+    // The list's row opens the firm by a click or by Open in its actions menu; a member's actions are in theirs.
+    const opened: string[] = []
+    render(<FirmsListView firms={[FIRM_ROW]} onOpen={(id) => void opened.push(id)} />)
+    expect([...document.querySelectorAll("thead th")].map((h) => h.textContent)).toEqual(["Firm", "Type", "Status", "Onboarding", "Members", "Licences", "Awaiting review", "Country", "Created", "Actions"])
+    expect(document.querySelectorAll(`[data-row="${FIRM}"] button`)).toHaveLength(1)
+    expect(await rowMenuItems(`[data-row="${FIRM}"]`)).toEqual(["Open"])
+    await clickAction(`[data-open-firm="${FIRM}"]`)
+    await click(`[data-row="${FIRM}"] td`)
+    expect(opened).toEqual([FIRM, FIRM])
+    cleanup()
+    render(<FirmDetailView detail={{ firm: FIRM_ROW, offerings: null, products: [] }} onBack={() => undefined} />)
+    expect(await rowMenuItems('[data-row="u1"]')).toEqual(["Change role", "Remove from firm"])
+    await clickAction('[data-remove-member="u1"]')
+    expect(document.querySelector('[data-admin-sheet="remove-firm-member"]')!.textContent).toContain("Remove from firm")
   })
 
-  it("Firms: someone added before they signed in is listed as invited, with Remove, and types the firm", () => {
+  it("Firms: someone added before they signed in is listed as invited, with Remove, and types the firm", async () => {
     const [firm] = admin.firmsFrom([{ id: FIRM, name: "New Vendor Co", status: "active", members: [], pending_members: [{ email: "vera@example.com", roles: ["vendor"], added_at: "2026-01-01T00:00:00.000Z" }], licenses: [] }])!
     expect(firm.members).toEqual([])
     expect(firm.invited).toEqual([{ email: "vera@example.com", roles: ["vendor"], addedAt: "2026-01-01T00:00:00.000Z" }])
     expect(firm.types).toEqual(["vendor"])
     const html = renderToStaticMarkup(<FirmDetailView detail={{ firm, offerings: null, products: [] }} onBack={() => undefined} />)
-    for (const s of ["vera@example.com", "Invited, not yet signed in", 'data-member-status="invited"', 'data-remove-member="invited:vera@example.com"']) expect(html).toContain(s)
+    for (const s of ["vera@example.com", "Invited, not yet signed in", 'data-member-status="invited"', 'data-row="invited:vera@example.com"']) expect(html).toContain(s)
+    // Their one action, in the row's menu: Remove from firm (it cancels their joining).
+    render(<FirmDetailView detail={{ firm, offerings: null, products: [] }} onBack={() => undefined} />)
+    expect(await openRowMenu('[data-row="invited:vera@example.com"]')).toEqual(["Remove from firm"])
+    expect(document.querySelector('[data-row-menu] [data-remove-member="invited:vera@example.com"]')!.getAttribute("data-variant")).toBe("destructive")
     // A Mynt from before pending members has none: the firm reads as before.
     expect(admin.firmsFrom([{ id: FIRM, name: "Old", members: [], licenses: [] }])![0].invited).toEqual([])
   })
@@ -225,15 +275,23 @@ describe("each tab", () => {
     let changed = 0
     render(<FirmDetailView detail={{ firm, offerings: null, products: null }} onBack={() => undefined} onChanged={() => void changed++} initialTab="licences" fetcher={f} />)
     const table = document.querySelector("[data-detail-table]")!
-    expect([...table.querySelectorAll("th")].map((h) => h.textContent)).toEqual(["Licence", "Regulator", "Region", "Jurisdiction", "Number", "Valid to", "Review", ""])
+    expect([...table.querySelectorAll("th")].map((h) => h.textContent)).toEqual(["Licence", "Regulator", "Region", "Jurisdiction", "Number", "Valid to", "Review", "Actions"])
     expect([...table.querySelectorAll("[data-licence-status]")].map((x) => x.textContent)).toEqual(["Waiting for review", "Verified", "Rejected"])
-    const actions = (id: string) => [...table.querySelectorAll(`[data-licence-actions="${id}"] button`)].map((b) => b.textContent)
-    expect(actions(LIC)).toEqual(["Verify licence", "Reject licence"])
-    expect(actions(OFF)).toEqual(["Suspend licence"])
-    expect(actions(WS)).toEqual([])
-    // Every action is a labelled button, never an icon alone.
-    for (const b of table.querySelectorAll("button")) expect(b.textContent!.trim().length).toBeGreaterThan(3)
-    await click(`[data-licence-actions="${OFF}"] [data-review="suspended"]`)
+    // Each row's actions are its one "more" menu, named for the row; every item in it is a label.
+    const actions = (id: string) => rowMenuItems(`[data-row="${id}"]`)
+    expect(await actions(LIC)).toEqual(["View details", "Verify licence", "Reject licence"])
+    expect(await actions(OFF)).toEqual(["View details", "Suspend licence"])
+    expect(await actions(WS)).toEqual(["View details"])
+    for (const b of table.querySelectorAll("button")) expect(b.getAttribute("aria-label")).toBe("Actions for Acme Trust's trust_charter")
+    expect(table.querySelectorAll("tbody button")).toHaveLength(3)
+    // A click on the row opens the licence's details: every field, and its review actions as labelled buttons.
+    await click(`[data-row="${LIC}"] td`)
+    const peek = document.querySelector('[data-admin-peek="licence"]')!
+    expect(peek.querySelector("[data-peek-status]")!.textContent).toBe("Waiting for review")
+    expect([...peek.querySelectorAll("[data-peek-facts] dt")].map((d) => d.textContent)).toEqual(["Firm", "Regulator", "Region", "Jurisdiction", "Number", "Valid from", "Valid to", "Registered"])
+    expect([...peek.querySelectorAll("[data-peek-actions] button")].map((b) => b.textContent)).toEqual(["Verify licence", "Reject licence"])
+    await act(async () => void fireEvent.keyDown(peek, { key: "Escape" }))
+    await clickAction('[data-review="suspended"]', `[data-row="${OFF}"]`)
     expect(document.querySelector('[data-admin-sheet="review-licence"]')!.textContent).toContain("Suspend licence")
     expect(document.querySelector('[data-admin-sheet="review-licence"]')!.textContent).toContain("Acme Trust")
     type("[data-review-note]", "Charter withdrawn")
@@ -243,22 +301,32 @@ describe("each tab", () => {
     expect(document.querySelector("[data-metadata-card]")!.textContent).toContain("Awaiting review1")
   })
 
-  it("Licences (the firms section's tab): opens on the ones waiting for review, with its figures, Export CSV, the firm linked, and Verify licence, Reject licence and Suspend licence", () => {
+  it("Licences (the firms section's tab): opens on the ones waiting for review, with its figures, Export CSV, the firm linked, and Verify licence, Reject licence and Suspend licence", async () => {
     const html = renderToStaticMarkup(<LicencesAdminView licences={[LICENCE, { ...LICENCE, id: "x", status: "verified" }]} />)
-    expect(html).toContain("Verify licence")
-    expect(html).toContain("Reject licence")
     expect(html).toContain("Waiting for review")
-    expect(html).not.toContain("Suspend licence") // the verified one is filtered out until the filter is cleared
+    expect(html).toContain(`data-row="${LIC}"`)
+    expect(html).not.toContain('data-row="x"') // the verified one is filtered out until the filter is cleared
+    // The review actions are in the row's menu; the review note and every field are in its details.
+    render(<LicencesAdminView licences={[{ ...LICENCE, reviewNote: "Checked against the register on the 1st" }, { ...LICENCE, id: "x", status: "verified" }]} />)
+    expect([...document.querySelectorAll("thead th")].map((h) => h.textContent)).toEqual(["Firm", "Licence", "Regulator", "Region", "Number", "Valid to", "Review", "Actions"])
+    expect(await rowMenuItems(`[data-row="${LIC}"]`)).toEqual(["View details", "Verify licence", "Reject licence"])
+    await clickAction(`[data-view-licence="${LIC}"]`)
+    expect(document.querySelector('[data-admin-peek="licence"] [data-peek-note="Review note"]')!.textContent).toContain("Checked against the register on the 1st")
+    await clickAction('[data-peek-action="Reject licence"]')
+    expect(document.querySelectorAll('[data-admin-peek="licence"]')).toHaveLength(0)
+    expect(document.querySelector('[data-admin-sheet="review-licence"]')!.textContent).toContain("Reject licence")
+    cleanup()
     for (const s of ['data-row="admin-licence-figures"', "Check against the register", "Export CSV", "Filters", "Search licences by firm, type, regulator, number or jurisdiction"]) expect(html).toContain(s)
     expect(html.match(/<a[^>]*data-licence-firm="[^"]+"[^>]*>[^<]+<\/a>/)![0]).toContain(`href="/platform/firms/${FIRM}?tab=licences"`)
-    expect(renderToStaticMarkup(<LicencesAdminView licences={[{ ...LICENCE, status: "verified" }]} />)).toContain("Suspend licence")
+    render(<LicencesAdminView licences={[{ ...LICENCE, status: "verified" }]} />)
+    expect(await rowMenuItems(`[data-row="${LIC}"]`)).toEqual(["View details", "Suspend licence"])
     // A licence whose firm Mynt didn't identify shows the name alone, no link.
     expect(renderToStaticMarkup(<LicencesAdminView licences={[{ ...LICENCE, entityId: "" }]} />)).not.toContain("data-licence-firm")
     expect(decisionsFor("verified")).toEqual(["suspended"])
     expect(decisionsFor("rejected")).toEqual([])
   })
 
-  it("Vendors: service types with Add service type; offerings with conformance and Suspend offering", () => {
+  it("Vendors: service types with Add service type; offerings with conformance and Suspend offering", async () => {
     const data = {
       serviceTypes: admin.serviceTypesFrom([{ region: "US", key: "kyc_basic", name: "KYC", category: "kyc", consent_purpose: "kyc", moves_money: false }])!,
       offerings: admin.adminOfferingsFrom([{ offering_id: OFF, name: "Fast KYC", vendor: "Acme Trust", vendor_entity_id: FIRM, region: "US", service_type: { key: "kyc_basic", name: "KYC", category: "kyc" }, status: "suspended", conformance: { passed: false, at: "2026-11-01" } }])!,
@@ -267,13 +335,24 @@ describe("each tab", () => {
     expect(types).toContain("Add service type")
     expect(types).toContain("kyc_basic")
     const offerings = renderToStaticMarkup(<VendorsView data={data} initialView="offerings" />)
-    expect(offerings).toContain("Reinstate offering")
     expect(offerings).toContain("Failed 2026-11-01")
+    // An offering's action is in its row's menu (and at the foot of its details); a service type's row opens its details.
+    render(<VendorsView data={data} initialView="offerings" />)
+    expect(await rowMenuItems(`[data-row="${OFF}"]`)).toEqual(["View details", "Reinstate offering"])
+    await click(`[data-row="${OFF}"] td`)
+    expect([...document.querySelectorAll('[data-admin-peek="offering"] [data-peek-facts] dt')].map((d) => d.textContent)).toEqual(["Vendor", "Service", "Service key", "Category", "Region", "Conformance", "Live"])
+    await clickAction('[data-peek-action="Reinstate offering"]')
+    expect(document.querySelectorAll('[data-admin-sheet="suspend-offering"]')).toHaveLength(1)
+    cleanup()
+    render(<VendorsView data={data} />)
+    expect([...document.querySelectorAll("thead th")].map((h) => h.textContent)).toEqual(["Service type", "Key", "Region", "Category", "Moves money", "Updated", "Actions"])
+    await clickAction('[data-view-service-type="US/kyc_basic"]')
+    expect(document.querySelector('[data-admin-peek="service-type"] [data-peek-note="Consent purpose"]')!.textContent).toContain("kyc")
     expect(schemaOf("[]")).toEqual({ ok: false, error: "It must be a JSON object." })
     expect(schemaOf("{nope")).toEqual({ ok: false, error: "That isn't valid JSON." })
   })
 
-  it("Vendors: a Vendor firms tab with each firm's onboarding progress and next step, in words", () => {
+  it("Vendors: a Vendor firms tab with each firm's onboarding progress and next step, in words", async () => {
     const firms = admin.vendorFirmsFrom({
       firms: [
         { entity_id: FIRM, name: "Acme Trust", status: "active", vendor_members: 2, services: 1, listed: 1, progress: { done: 8, total: 8, next: null, complete: true } },
@@ -285,7 +364,8 @@ describe("each tab", () => {
     const data = { serviceTypes: [], offerings: [], firms }
     const html = renderToStaticMarkup(<VendorsView data={data} initialView="firms" />)
     expect(html).toContain("Vendor firms")
-    for (const h of ["Firm", "Vendor people", "Services", "Listed", "Onboarding", "Next step"]) expect(html).toContain(`>${h}<`)
+    for (const h of ["Firm", "Vendor people", "Services", "Listed", "Onboarding"]) expect(html).toContain(`>${h}<`)
+    expect(html).not.toContain(">Next step<") // the next step is a sentence: in the cell's title and the firm's details
     expect(html).toContain("All 8 steps done")
     expect(html).toContain("4 of 7 steps done")
     expect(html).toContain("Licence verified by Mynt (waiting for Mynt)")
@@ -294,6 +374,11 @@ describe("each tab", () => {
     expect(html).toContain('data-onboarding="complete"')
     // A Mynt without the checklist says so, never an empty table.
     expect(renderToStaticMarkup(<VendorsView data={{ ...data, firms: null }} initialView="firms" />)).toContain("data-empty=\"not-available\"")
+    render(<VendorsView data={data} initialView="firms" />)
+    await click(`[data-row="${LIC}"] td`)
+    const peek = document.querySelector('[data-admin-peek="vendor-firm"]')!
+    expect(peek.querySelector("h2")!.textContent).toBe("B Bureau")
+    expect(peek.querySelector('[data-peek-note="Next step"]')!.textContent).toContain("Licence verified by Mynt (waiting for Mynt)")
   })
 
   it("a tab this Mynt can't answer yet says so; an error is shown as Mynt said it", () => {

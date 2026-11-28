@@ -41,7 +41,17 @@ There are no Apps, People, Products or Licences sections. People are managed on 
 
 ### How it changes things
 
-Each section only shows. Every change is a labelled button that opens a sheet, and each one calls an admin tool through a separate allow-list (`ADMIN_TOOLS` in `platform/studio/lib/studio-tools.ts`) that only an admin's session can use. The chat and every other page can't call these tools.
+Each section only shows. Every change opens a sheet, from a labelled button in the toolbar or on a card, or from a labelled item of a row's actions menu. Each one calls an admin tool through a separate allow-list (`ADMIN_TOOLS` in `platform/studio/lib/studio-tools.ts`) that only an admin's session can use. The chat and every other page can't call these tools.
+
+### Its tables
+
+Every table in the platform admin is laid out the same way (`platform/studio/components/admin-kit.tsx`):
+
+- **It fits the page.** The table is as wide as the page with the sidebar open or collapsed, and never scrolls sideways on a desktop window. Nothing inside the page scrolls down either: the page itself is the one scroll, and the pager moves through the rows, 25 at a time. On a narrow page the least important columns give way first; what they said is still in the row's details. Only a window too narrow for the columns that remain scrolls the table sideways.
+- **A row is short.** It holds what someone scans for: a short name, a status, one or two key facts. Each cell is one line, cut short with its full text shown on hover. Ids are in monospace and short (a setting's key, a fingerprint's 8 characters).
+- **A click on a row opens its details.** That is the row's own page where it has one (a workspace, a firm, a risk, a risk model, a benchmark run, a production review, an audit entry). Otherwise it is a side sheet: a short title, the row's status in a line, its facts as a two-column list, its long text (what it's for, notes, reasons) in readable lines, and the row's actions again as labelled buttons at the bottom.
+- **A row's actions are one menu.** The "more" button (⋯) at the end of the row is named "Actions for" and the row's name, and opens by a click or the keyboard (Enter, Space or the down arrow). Each item is a label that says what it does (**Replace key**, **Review risk**, **Verify licence**). **View details** or **Open** comes first. Destructive items come last, apart and in red. Every item opens the same sheet or confirmation its button used to. A row with nothing to do or open has no menu. A row that can't be changed here says "Read-only" beside its status, and its details say why.
+- **The toolbar's buttons stay labelled buttons:** Filters, Import, Export CSV and the tab's own action (**Add risk**, **Start run**, **Register regulated firm**). Export CSV still has every column, including the ones the table no longer shows.
 
 ### Old addresses
 
@@ -70,7 +80,7 @@ Workspaces lists every workspace with its owner, members, apps, status and creat
 
 Open shows one workspace (`admin_get_workspace`) with Invite member on its card, then the tabs Members, Apps (read-only) and Activity.
 
-Members lists its members ("Signed in") and its open invitations ("Invited, not yet signed in"). Each has its role (owner, admin or member) and labelled Change role and Remove. For an invitation, Remove withdraws it.
+Members lists its members ("Signed in") and its open invitations ("Invited, not yet signed in"). Each has its role (owner, admin or member), and in its actions menu Change role and Remove from workspace. For an invitation, the menu has Withdraw invitation instead.
 
 These run `admin_invite_workspace_member`, `admin_change_workspace_member_role`, `admin_remove_workspace_member` and `admin_revoke_workspace_invite`. They apply the workspace's own rules exactly as its owners' tools do:
 
@@ -89,15 +99,15 @@ Regulated firms (`/platform/firms`) has two tabs in the page:
 | **Regulated firms** | `/platform/firms` or `/platform/firms?tab=firms` | Every firm, with Register regulated firm |
 | **Licences** | `/platform/firms?tab=licences` | Every licence firms registered, for review |
 
-**Regulated firms** lists every firm (`list_entities`), each typed in words by its members' roles: licence provider, vendor, liquidity provider, innovator. A firm that is only a vendor is listed here too, as Vendor; its onboarding is under Vendors, on the Vendor firms tab. The Onboarding column says how far a licence provider's firm is towards sponsoring, and its next step ("5 of 7 steps done · Next: Roster filled for your licences"), from `get_regulated_firm_onboarding` with `all_firms`. A firm that isn't a licence provider's says so. The Awaiting review column counts the firm's licences waiting for review, and says "Not available" when Mynt's answer doesn't say, never 0. Register regulated firm runs `register_firm`. Firms are only ever added by hand.
+**Regulated firms** lists every firm (`list_entities`), each typed in words by its members' roles: licence provider, vendor, liquidity provider, innovator. A firm that is only a vendor is listed here too, as Vendor; its onboarding is under Vendors, on the Vendor firms tab. The Onboarding column says how far a licence provider's firm is towards sponsoring ("5 of 7 steps done"), from `get_regulated_firm_onboarding` with `all_firms`; its next step ("Next: Roster filled for your licences") shows on hover and on the firm's Onboarding tab. On a narrow page the Members, Licences, Country and Created columns give way; they stay in Export CSV. A firm that isn't a licence provider's says so. The Awaiting review column counts the firm's licences waiting for review, and says "Not available" when Mynt's answer doesn't say, never 0. Register regulated firm runs `register_firm`. Firms are only ever added by hand.
 
-**Licences** lists every licence firms registered, opening on the ones waiting for review (`list_license_reviews`), with the count in each review status, filters and Export CSV. The Firm column links to the firm's page. Its actions are Verify licence, Reject licence and Suspend licence (`review_license`). A rejection or suspension needs a reason.
+**Licences** lists every licence firms registered, opening on the ones waiting for review (`list_license_reviews`), with the count in each review status, filters and Export CSV. The Firm column links to the firm's page. A click on a row opens the licence's details: every field and the review note. Its actions, in the row's actions menu and at the foot of its details, are Verify licence, Reject licence and Suspend licence (`review_license`). A rejection or suspension needs a reason.
 
 A firm's page has Invite member, Set firm status (`set_entity_status`) and Run checks, then the tabs Members, Licences, Offerings, Products, Onboarding and Checks.
 
 Its card shows the real-company check: the latest result in words (Passed, Not passed, Not run yet, or Not known when the registers couldn't be reached), when it was last checked, the rule, and what is missing. Run checks runs `run_firm_checks` and says each register's answer, whether the firm now passes, and how many products it sponsors drifted.
 
-**Members** lists the firm's people (name, email, roles, status) with Change role and Remove on each.
+**Members** lists the firm's people (name, email, roles, status), each with Change role and Remove from firm in its actions menu.
 
 - The roles offered are the firm's own: what its members are. Mynt's admin role is never one.
 - Invite member runs `invite_user` with the role picked added to any roles the person already has (read with `list_whitelist`), then `add_entity_member`. Someone who hasn't signed in yet has no account to add: they are allowed in, shown in the tab as "Invited, not yet signed in", and join the firm when they first sign in. Remove on that row cancels it.
@@ -119,9 +129,9 @@ What a firm keeps to itself, such as its encrypted health books and its signatur
 Vendors shows:
 
 - the service types per region (`list_service_types`), with Add service type. That runs `define_service_type` for a new key only: Studio never replaces a service type, and the advanced fields stay with the Model Context Protocol (MCP) tool;
-- every offering whatever its status, with its last conformance result (`list_vendor_offerings` with `include_unlisted`), and Suspend offering and Reinstate offering (`suspend_vendor_offering`);
+- every offering whatever its status, with its last conformance result (`list_vendor_offerings` with `include_unlisted`), and, in each row's actions menu, Suspend offering or Reinstate offering (`suspend_vendor_offering`);
 - a Vendor firms tab with each firm's onboarding progress (`get_vendor_onboarding` with `all_firms`);
-- a Requested service types tab: the service types builders and vendors asked for (`list_service_type_requests`), as a table (Requested, Name, Region, Firm, Requested by, Status). A row opens the request with what it does and its example input and output, and two labelled actions. **Define from request** opens Add service type prefilled with the name, region, description and schemas inferred from the examples, for the admin to finish (the consent purpose is theirs to fill), and submits `define_service_type` with `from_request`. **Decline** takes a reason (`decline_service_type_request`). See [Asking for a service type](services.md#asking-for-a-service-type).
+- a Requested service types tab: the service types builders and vendors asked for (`list_service_type_requests`), as a table (Requested, Name, Region, Firm, Requested by, Status). A row opens the request with what it does and its example input and output. Its two actions are in the row's actions menu and in the request's sheet. **Define from request** opens Add service type prefilled with the name, region, description and schemas inferred from the examples, for the admin to finish (the consent purpose is theirs to fill), and submits `define_service_type` with `from_request`. **Decline** takes a reason (`decline_service_type_request`). See [Asking for a service type](services.md#asking-for-a-service-type).
 
 See [Vendors and the marketplace](vendors-and-marketplace.md).
 
@@ -134,20 +144,20 @@ The audit log is Mynt's audit log across every workspace and firm: `audit_log`, 
 `audit_log` takes no filters and no cursor. So the section searches, filters and pages those 500 in Studio, and says so when there may be more.
 
 - **Filters:** action, class, actor, workspace, firm and target type (read from the action, as the log doesn't record it), plus a date range with quick choices: Today, Last 7 days, Last week, Last 30 days, Last month, This month, Year to date, This year, Last year.
-- **Table:** When, Action (in words), Class, Actor ("Mynt" for the system), Workspace / Firm (by name), Target and a short line of details.
+- **Table:** When, Action (in words), Class, Actor ("Mynt" for the system), Workspace / Firm (by name) and Target. An entry's details are on its page and in Export CSV, and the search still covers them.
 - **Export CSV** downloads what is shown. Import is disabled, with its reason.
-- **A row** opens `/platform/audit/<id>`: its metadata card, then Details and Related.
+- **A row** (a click, or Open in its actions menu) opens `/platform/audit/<id>`: its metadata card, then Details and Related.
   - Details shows every detail as a table. Secrets are never in the audit log, and any detail named like one is shown as "Hidden".
   - Related shows other entries about the same target, newest 50.
 
 **Production reviews** lists every workspace's [production code reviews](apps-and-builds.md#the-production-code-review), newest first (`list_production_reviews`, the newest 300). It sits here because each review, and each exception to one, is a record of what Mynt checked before a build went live.
 
 - **Filters:** status and workspace, with search by app, workspace, build or who started it.
-- **Table:** Workspace, App or service, Build, Status, Findings by severity, Coverage, Cost, Time, Started by and When. A figure Mynt didn't measure says "Not measured". A build with an exception says so in its row.
+- **Table:** Workspace, App or service, Build, Status, Findings by severity, Cost and When. Coverage, time and who started it are on the review's page and in Export CSV. A figure Mynt didn't measure says "Not measured". A build with an exception says "Exception" beside its status, with the note on hover.
 - **Export CSV** downloads what is shown.
-- **A row** opens `/platform/audit/<review id>?tab=reviews`: its metadata card (status, findings, cost, time, limits, model, who started it, the commit, the exception if one is recorded, and the reason and next step when it isn't complete), then **Findings** and **Coverage**, each a table.
-- **Stop review** (a review in progress) opens a sheet and ends it; what it found and spent is kept.
-- **Record exception** (a review that ended without completing, with no critical or high finding) opens a sheet with a required reason of at least 20 characters. It calls `waive_production_review`: the build may then go to Production without a complete review. Mynt refuses it for an admin who is a member of the app's workspace. See [An exception for one build](apps-and-builds.md#an-exception-for-one-build).
+- **A row** (a click, or Open in its actions menu) opens `/platform/audit/<review id>?tab=reviews`: its metadata card (status, findings, cost, time, limits, model, who started it, the commit, the exception if one is recorded, and the reason and next step when it isn't complete), then **Findings** and **Coverage**, each a table.
+- **Stop review** (a review in progress), a labelled button on the review's card, opens a sheet and ends it; what it found and spent is kept.
+- **Record exception** (a review that ended without completing, with no critical or high finding), on the review's card too, opens a sheet with a required reason of at least 20 characters. It calls `waive_production_review`: the build may then go to Production without a complete review. Mynt refuses it for an admin who is a member of the app's workspace. See [An exception for one build](apps-and-builds.md#an-exception-for-one-build).
 
 Its route is `GET /api/admin/audit`, which takes only `limit` (1 to 500).
 
@@ -167,19 +177,19 @@ Risk models (`/platform/risk-models`) and Risk register (`/platform/risk-registe
 
 See [Risk areas](risk.md#risk-areas) for the areas and how the older categories map to them.
 
-**Risk models** is one table on each tab, filling the page under the list toolbar: search, Filters, Import (off until Mynt's next update), Export CSV and Add risk model. It lists Mynt's own risk models in the tab's area (`list_risk_models`): name, status in words, health in words, owner, version, last validated, next validation due ("overdue" when it has passed) and how many risks link to it.
+**Risk models** is one table on each tab, under the list toolbar: search, Filters, Import (off until Mynt's next update), Export CSV and Add risk model. It lists Mynt's own risk models in the tab's area (`list_risk_models`): name, status in words, health in words, owner and next validation due ("overdue" when it has passed). The version, when it was last validated and how many risks link to it are on the model's page and in Export CSV.
 
 - Health is "Healthy", "Validation overdue", "Last validation failed" or "No validation yet", and "Retired" for a retired model (see [Risk models](risk.md#risk-models)).
 - Add risk model runs `add_risk_model`. Inputs, outputs and thresholds are typed as JSON lists.
-- A row opens `/platform/risk-models/<id>`. Its metadata card holds the facts Status, Health, Risk area, Owner, Version, Last validated, Next validation due and Linked risks, in that order.
+- A row (a click, or Open in its actions menu) opens `/platform/risk-models/<id>`. Its metadata card holds the facts Status, Health, Risk area, Owner, Version, Last validated, Next validation due and Linked risks, in that order.
 - Under the card are four tabs, each a table: Definition (four tables: the purpose and method, the inputs, the outputs and the thresholds), Validations, Linked risks and Versions.
 - Linked risks lists the risks on registers that link to the model: Risk (opening the risk's page), Source, Residual, Status and Review by. Its labelled Link risk links one of Mynt's own risks to the model (`link_risk`). An app's or a product's risk is linked by its keeper.
 - The card's actions are Edit model (`update_risk_model`: a change to what the model is makes a new version, and the old one is kept), Record validation (`validate_risk_model`) and Retire model (`retire_risk_model`, with a reason).
-- On the Regulated product risk tab the same table also holds, read-only, the risk models financial products declare in their definitions (`admin_list_product_risk_models`). That tab's table has two more columns: Source ("Mynt model", or "Product: <name> (<firm>)" linked to the firm's Products tab) and Type. Filters can narrow it to Mynt models or Product models. A product's row has no status, owner or validation on Mynt, and says so in words.
+- On the Regulated product risk tab the same table also holds, read-only, the risk models financial products declare in their definitions (`admin_list_product_risk_models`). That tab's table has one more column, Source ("Mynt model", or "Product: <name> (<firm>)" linked to the firm's Products tab). Filters can narrow it to Mynt models or Product models. A product's row has no status, owner or validation on Mynt, and says so in words. A click on it opens its details, with its type; its actions menu also has **Open the firm's products**.
 - What Mynt can't answer is one row in the table: "Not available." with why.
 - Models overdue for validation count in `ops_status`, and so do models that aren't healthy.
 
-**Risk register** is one table on each tab, filling the page under the list toolbar: search, Filters, Import (off until Mynt's next update), Export CSV and Add risk. There are no sections: every risk item of the area is a row, 25 to a page, and the Source column says where it comes from.
+**Risk register** is one table on each tab, under the list toolbar: search, Filters, Import (off until Mynt's next update), Export CSV and Add risk. There are no sections: every risk item of the area is a row, 25 to a page, and the Source column says where it comes from.
 
 | Source | What the rows are |
 | --- | --- |
@@ -193,21 +203,26 @@ Its columns:
 | --- | --- |
 | Risk | The risk's title. For a signal, what needs attention |
 | Source | As above |
+| Residual | The residual score with its level in words; "overridden" when the keeper set it, "same as inherent" while the control isn't assessed. "Not scored" for a signal |
+| Owner | The risk's owner, or "Not assigned". "Mynt" for a signal. It gives way on a narrow page |
+| Status | In words: the register's status for a risk. "Needs attention", "Clear" or "Not available" for a signal |
+| Review by / When | A risk's review date ("overdue" when it has passed). For a signal, when it was observed, or "Not recorded". It gives way on a narrow page |
+| The row's actions menu | Open, View details, and Review risk too on Mynt's rows. View details alone on a signal |
+
+The rest of a risk item is in its details (View details, or a click on a signal's row) and in Export CSV:
+
+| In the details | What it shows |
+| --- | --- |
 | Category | The risk's category, or the signal's kind |
 | Inherent | Likelihood × impact with its level in words. "Not scored" for a signal |
 | Control | How well the risk's controls work, in words, or "Not assessed". "Not scored" for a signal |
-| Residual | The residual score with its level in words; "overridden" when the keeper set it, "same as inherent" while the control isn't assessed. "Not scored" for a signal |
-| Owner | The risk's owner, or "Not assigned". "Mynt" for a signal |
-| Status | In words: the register's status for a risk. "Needs attention", "Clear" or "Not available" for a signal |
-| Review by / When | A risk's review date ("overdue" when it has passed). For a signal, when it was observed, or "Not recorded" |
-| Detail | The mitigation, or the signal's detail. It is cut short in the table and shown in full in the review sheet and the CSV |
-| Action | Open on every risk's row, and Review risk too on Mynt's rows. None on a signal |
+| Detail | The mitigation, or the signal's detail, in full |
 
 - The rows come in this order: Mynt's risks by residual score, highest first, then apps' and products' the same way, then the signals, with what needs attention first.
 - Search covers the risk, its source and its detail. Filters narrow the table by source (Mynt, Apps and products, Signals), by status and by residual level. Unassigned shows Mynt's own risks with no area yet instead of the tab's rows.
-- A click on a risk's row, or its Open, goes to the risk's page, `/platform/risk-register/<id>`: [the risk's detail](risk.md#a-risks-detail). Mynt's own risks are kept there. An app's or a product's risk is read-only there.
-- Review risk stays a labelled button on Mynt's rows. It opens the review sheet, which can change the risk's area. Add risk starts on the tab's area; a platform risk always has one.
-- A signal that is measured and clear is one row with the status "Clear". A signal Mynt doesn't measure is one row with the status "Not available" and the reason in Detail. Neither is ever left out or shown as 0. The same holds for Mynt's register and for the apps' and products' risks when Mynt can't read them.
+- A click on a risk's row, or Open in its actions menu, goes to the risk's page, `/platform/risk-register/<id>`: [the risk's detail](risk.md#a-risks-detail). Mynt's own risks are kept there. An app's or a product's risk is read-only there.
+- Review risk is in the actions menu of Mynt's rows. It opens the review sheet, which can change the risk's area. Add risk starts on the tab's area; a platform risk always has one.
+- A signal that is measured and clear is one row with the status "Clear". A signal Mynt doesn't measure is one row with the status "Not available" and the reason in its details. Neither is ever left out or shown as 0. The same holds for Mynt's register and for the apps' and products' risks when Mynt can't read them.
 - Overdue reviews of platform risks count in `ops_status` with the apps' and products'.
 
 The signals on each tab:
@@ -241,8 +256,8 @@ The page has three tabs, each one table, with a search box and **Start run** abo
 
 | Tab | Shows |
 | --- | --- |
-| Runs | The runs, newest first: the agent, the run's label, its status, tasks passed out of tasks scored, the pass rate, infrastructure failures, cost against the cap, the model and when it started |
-| Task sets | Each agent's set: how many tasks, what the whole set could cost at most against the cap one run may have and how many tasks that cap covers in full, whether a run could start now (and why not), and what a run needs |
+| Runs | The runs, newest first: the run's label, the agent, its status, tasks passed out of tasks scored, the pass rate, cost against the cap and when it started. Infrastructure failures and the model are on the run's page and in Export CSV |
+| Task sets | Each agent's set: how many tasks, what the whole set could cost at most ("Not measured" where it isn't), and whether a run could start now (Yes or No). A click on a row opens the set's details: how many tasks the cap covers in full, why a run can't start, the model, the per-task cap and what a run needs |
 | Records | The benchmarks' own rows in the shared records: their account, its workspace, the app of each coding task, the stand-in firm and its draft products. This is the only place they are listed: no other list, count, search, Ask AI answer or the Marketplace shows them |
 
 **Start run** opens a sheet: the agent; the set's ceiling against the cap; the set's tasks, each with a tick box (all ticked to begin with, with **Pick all** and **Pick none**); the cap in US dollars (required; the sheet shows the most it may be, `BENCHMARK_CAP_USD`); and a label. Under the cap the sheet says what that cap covers of the tasks picked, and says plainly when it can't cover even one task in full and what would. It asks for no repository: a product-desk run needs none. It says plainly that the run spends money. Starting calls `start_benchmark_run`; a refusal is shown in the sheet in Mynt's own words.
@@ -253,12 +268,12 @@ A run opens at `/platform/benchmarks/<id>`: a card with the run's facts (agent, 
 
 | Tab | Shows |
 | --- | --- |
-| Tasks | Every task: outcome, the check that failed, cost, duration |
+| Tasks | Every task: outcome, the check that failed, cost, duration. A click on a row opens the task's details: Mynt's checks, why a task wasn't run, its cost by part and its budget |
 | Failures | The tasks that failed, with the failure class (agent, infrastructure or harness) and Mynt's detail |
 | Cost | Each task's cost, its parts where they were recorded, and its budget |
 | Compare | This run against another run of the same agent, chosen from a list: each task's change, the deltas, and the regression gate's verdict |
 
-A run that is going has **Stop run**, which opens a sheet asking for the reason.
+A run that is going has **Stop run**, a labelled button on the run's card, which opens a sheet asking for the reason.
 
 ### Search and Ask AI
 
@@ -631,7 +646,7 @@ Sending providers for email, WhatsApp and voice plug into `ChannelSender`. Until
 
 ## Platform settings
 
-The Platform settings section of the platform admin (`/platform/settings`) has four tabs. The tab is in the address (`?tab=keys`, `operational`, `esign` or `risk-grading`), and Key vault opens first. Each tab is one table that fills the page under one toolbar (search, Filters and Export CSV where they help), like every other platform list. Tabs only show: every change is a labelled button that opens a sheet.
+The Platform settings section of the platform admin (`/platform/settings`) has four tabs. The tab is in the address (`?tab=keys`, `operational`, `esign` or `risk-grading`), and Key vault opens first. Each tab is one table under one toolbar (search, Filters and Export CSV where they help), laid out like [every other platform table](#its-tables). Tabs only show: every change is a labelled item of a row's actions menu, or a labelled toolbar button, that opens a sheet.
 
 | Tab | What its one table lists | Changes |
 | --- | --- | --- |
@@ -655,9 +670,11 @@ The key vault holds the keys Mynt's own server needs: its sandbox and hosting pr
 2. otherwise the vault's active key;
 3. otherwise nothing, and whatever needs the key stays off.
 
-So a deployment that sets its keys on the server keeps working exactly as before, and the vault changes nothing until an admin sets a key in it. A key the server's environment sets is a read-only row here: "Set on the server; overrides the vault". Nothing is derived from the environment's key, not even a fingerprint.
+So a deployment that sets its keys on the server keeps working exactly as before, and the vault changes nothing until an admin sets a key in it. A key the server's environment sets is read-only here: its row says "Read-only" beside its source, and its details say why ("Set on the server; overrides the vault"). Nothing is derived from the environment's key, not even a fingerprint.
 
-The table's columns are Key, Used by, Source (Key vault, Server environment or Not set), Set on, Set by, Fingerprint, Takes effect and Action.
+The table's columns are Key, Type, Source (Key vault, Server environment or Not set), Set on and Fingerprint, then the row's actions menu. On a narrow page Fingerprint gives way first, then Type. A click on a row opens the key's details: what it's for, what uses it, how a value is checked, who set it, when a change takes effect, and why it is read-only if it is.
+
+The row's actions menu has **View details**, then:
 
 - **Set key** and **Replace key** open a sheet with one password field. The key is sent once and the field is emptied before the request leaves. Mynt checks the key's format for its type and seals it. A key that fails the check isn't kept.
 - **Remove key** opens a sheet that needs the key's type typed out. The row is retired and the value destroyed. While the server requires sign-in (`CLERK_PUBLISHABLE_KEY` is set), the sign-in provider's secret key and webhook secret can't be removed from the vault unless the server's environment sets them too: removing either would turn sign-in, or the checking of the provider's events, off. Replace them instead. The refusal is audited (`remove_platform_key_refused`).
@@ -683,9 +700,9 @@ The table's columns are Key, Used by, Source (Key vault, Server environment or N
 | `SOLANA_RPC_URL_DEVNET`, `SOLANA_RPC_URL_MAINNET` | The Solana RPC addresses, which carry a provider's key | Solana programs, treasuries and product health | After a restart |
 | `TURNKEY_API_PRIVATE_KEY` | The custody service's API private key | Solana mainnet signing | After a restart |
 
-The first four are read each time they're used, so a new key is in use the moment it's set. The rest are read when the server starts, to build its provider clients. A new key is kept at once and used from the next restart, and the row says "After a restart". After a restart the server reads its environment with the vault's keys filled in wherever the environment doesn't set them.
+The first four are read each time they're used, so a new key is in use the moment it's set. The rest are read when the server starts, to build its provider clients. A new key is kept at once and used from the next restart, and the key's details say "After a restart". After a restart the server reads its environment with the vault's keys filled in wherever the environment doesn't set them.
 
-**What stays on the server.** These can't live in the vault, and are listed as read-only rows that say why:
+**What stays on the server.** These can't live in the vault. They are listed as read-only rows, and each one's details say why:
 
 | Setting | Why it stays on the server |
 | --- | --- |
@@ -699,7 +716,7 @@ The tools are `list_platform_keys`, `set_platform_key` and `remove_platform_key`
 
 ### Operational settings
 
-The settings that aren't secrets (`core/src/platform-settings.ts`), one row each: Setting, Value, Default, Source, Description and Action.
+The settings that aren't secrets (`core/src/platform-settings.ts`), one row each: Setting (its key), Value, Default and Source, then the row's actions menu. A click on a row opens the setting's details: what it's for, what uses it, how a value is checked, and who set it and when.
 
 | Setting | Default | A new value must be |
 | --- | --- | --- |
@@ -741,23 +758,23 @@ The five `IMAGE_` settings, with the two image store keys in the key vault, turn
 
 The six `RED_TEAM_` settings choose [the red team's model backend](solana-programs.md#the-red-teams-model-backend). A setting with no default shows "Not set" until an admin or the server's environment sets it.
 
-The precedence is the same as for keys: the server's environment where it sets the setting, then what an admin set in Mynt, then Mynt's default. The Source column says which. A setting the server's environment sets is a read-only row: "Set on the server; overrides what's set in Mynt".
+The precedence is the same as for keys: the server's environment where it sets the setting, then what an admin set in Mynt, then Mynt's default. The Source column says which. A setting the server's environment sets is read-only: its row says "Read-only" beside its source, and its details say why ("Set on the server; overrides what's set in Mynt").
 
-**Change setting** opens a sheet that shows the value now, the default, how a new value is checked and what changes. Mynt checks the value against the setting's type and range before keeping it (in the `settings` table). Every one of these is read each time it is used, so a change applies to the next build, audit, exploration or usage sample without a restart. A setting set in Mynt can be reset to the default from the same sheet.
+**Change setting**, in the row's actions menu, opens a sheet that shows the value now, the default, how a new value is checked and what changes. Mynt checks the value against the setting's type and range before keeping it (in the `settings` table). Every one of these is read each time it is used, so a change applies to the next build, audit, exploration or usage sample without a restart. A setting set in Mynt can be reset to the default from the same sheet; its menu has **Reset to default** too, which opens it.
 
 The tools are `get_platform_settings` and `set_platform_setting` (a `value` of `null` resets to the default), for Mynt admins only. Each change is audited in the security class as `set_platform_setting`, with the old value and the new. The routes are `GET` and `POST /api/admin/settings`. See [Settings by name](operations.md#settings-by-name).
 
 ### The E-signature tab
 
-A Mynt admin sets up the e-signature service here. See [E-signature](agreements.md#e-signature). Its rows are Setting, Value and Action:
+A Mynt admin sets up the e-signature service here. See [E-signature](agreements.md#e-signature). Its rows are Setting and Value, each with its actions menu. A click on a row opens its details: the value in full, where the service sends its events, and why a row is read-only:
 
-| Setting | Value | Action |
+| Setting | Value | In its actions menu |
 | --- | --- | --- |
-| Service | On with the service's name, or off | None: it follows the API key |
+| Service | On with the service's name, or off | Nothing to change: it follows the API key |
 | API key | Who set it and when, or that the server sets it. Never the key | **Set key** or **Replace key**, and **Remove key** |
 | Mode | Test mode or live, with what that means | **Change mode** |
 | Webhook | Whether it is registered, and where the service sends its events | **Re-register webhook** |
-| Last event received | When, or never | None |
+| Last event received | When, or never | Nothing to change: Mynt records it |
 
 The API key is a row of the key vault too. **Set key** here and **Set key** in the Key vault do the same: Mynt checks the key with the service, seals it and registers the webhook.
 
@@ -774,7 +791,7 @@ How every risk on every register is graded (see [Risk grading](risk.md#risk-grad
 The level is always written in words and coloured by level, so colour is never the only signal. Filters narrow the rows by rule and by level. The line above the table says which version is in force and states the residual method in words.
 
 - **Edit bands** opens a sheet with the level names, the end of each band, the residual method and its numbers, and why the grading changes. The editor takes where each band ends, so the bands always stay contiguous and cover 1 to 25.
-- **Version history** opens a sheet with every version kept as a row, newest first: when, who, why, how many residual scores it moved, and a labelled **Restore this version**.
+- **Version history** opens a sheet with every version kept as a row, newest first: when and why, with who made it and how many residual scores it moved on a second line. **Restore this version** is in each older version's actions menu.
 - **Restore this version** opens a sheet that asks why, then brings that version's content back.
 - Editing or restoring makes a new version (`set_risk_grading`). Mynt then derives again every residual score that isn't overridden, and the sheet says how many moved.
 

@@ -3,11 +3,15 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { clickAction, rowMenuButton, rowMenuItems } from "./row-menu";
+
 // The platform admin's Agent benchmarks (/platform/benchmarks): two read views, each one table under one toolbar
 // (Runs and Task sets), a labelled Start run opening a sheet that asks for the cap and says the run spends money, and
 // a run's page (/platform/benchmarks/<id>): a metadata card, then Tasks, Failures, Cost and Compare, each a table,
 // with a labelled Stop run while it's going. With no runs the page says so and what a run needs. A figure nothing
-// measured reads "Not measured" with why, never 0.
+// measured reads "Not measured" with why, never 0. The tables fit their page: a row is one line, its actions are one
+// menu at its end, and its long text (what a run needs, why one can't start, what Mynt recorded for a task) is in the
+// row's details or on the run's page.
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/platform/benchmarks",
@@ -80,7 +84,7 @@ describe("where it lives", () => {
 });
 
 describe("the list", () => {
-  it("with no runs yet it says so plainly, says what a run is and costs, and the Task sets tab says what each needs", () => {
+  it("with no runs yet it says so plainly, says what a run is and costs, and the Task sets tab says what each needs", async () => {
     const html = renderToStaticMarkup(<BenchmarksView list={listOf([])} onOpen={() => undefined} />);
     expect(html).toContain("No benchmark run has been made yet, so nothing has been measured.");
     expect(NO_RUNS_NOTE).toMatch(/started here by a Mynt admin, with a cap in US dollars/);
@@ -97,31 +101,63 @@ describe("the list", () => {
     const sets = renderToStaticMarkup(<BenchmarksView list={listOf([])} onOpen={() => undefined} initialTab="task-sets" />);
     expect(heads(sets)).toEqual([...TASK_SETS_HEAD]);
     expect(sets).toContain("Coding agents");
-    expect(sets).toContain("A sandbox host with allowance left");
     expect(sets).toMatch(/data-agent-ready="yes"[^>]*>Yes</);
-    // Each set's ceiling against the cap one run may have; a ceiling nothing set is said, never shown as 0.
-    expect(sets).toMatch(/data-agent-ceiling="part"[^>]*>US\$80\.00 at most; the US\$25 cap covers 2 of 8 tasks in full</);
-    expect(sets).toMatch(/data-agent-ceiling="none"[^>]*>Not measured: this agent&#x27;s per-task cap isn&#x27;t set on this Mynt</);
+    // The row is one line: each set's ceiling in a few words (in full in its title); a ceiling nothing set is said,
+    // never shown as 0; whether a run can start is Yes or No, with why in its title.
+    expect(sets).toMatch(/title="The whole set could cost up to US\$80[^"]*"[^>]*data-agent-ceiling="part"[^>]*>US\$80\.00 at most</);
+    expect(sets).toMatch(/title="Not measured: this agent&#x27;s per-task cap isn&#x27;t set on this Mynt"[^>]*data-agent-ceiling="none"[^>]*>Not measured</);
     expect(sets).not.toContain("US$0");
-    expect(sets).toMatch(/data-agent-ready="no"[^>]*>No\. Program-audit benchmarks can&#x27;t run yet/);
+    expect(sets).toMatch(/title="No\. Program-audit benchmarks can&#x27;t run yet"[^>]*data-agent-ready="no"[^>]*>No</);
     expect((sets.match(/<table/g) ?? []).length).toBe(1);
+    // What a run needs, the ceiling against the cap and why a run can't start aren't in the row: they are in the
+    // set's details, which the row or View details in its menu opens.
+    expect(sets).not.toContain("A sandbox host with allowance left");
+    render(<BenchmarksView list={listOf([])} onOpen={() => undefined} initialTab="task-sets" />);
+    expect(rowMenuButton('[data-row="coding"]')!.getAttribute("aria-label")).toBe("Actions for Coding agents task set");
+    expect(await rowMenuItems('[data-row="coding"]')).toEqual(["View details"]);
+    await clickAction('[data-view-task-set="coding"]');
+    const peek = document.querySelector('[data-admin-peek="task-set"]')!;
+    expect(peek.querySelector("[data-peek-status]")!.textContent).toBe("A run can start now");
+    expect(peek.querySelector("[data-peek-needs]")!.textContent).toContain("A sandbox host with allowance left");
+    expect(peek.querySelector('[data-peek-note="Ceiling against the cap"]')!.textContent).toContain("The cap is sure to cover 2 task(s) in full");
+    expect(peek.querySelector('[data-peek-fact="File"]')!.textContent).toBe("coding.v1.json");
+    expect(peek.querySelector('[data-peek-note="Why a run can\'t start"]')).toBeNull();
+    cleanup();
+    render(<BenchmarksView list={listOf([])} onOpen={() => undefined} initialTab="task-sets" />);
+    fireEvent.click(document.querySelector('[data-row="program-audit"] td')!);
+    const blocked = document.querySelector('[data-admin-peek="task-set"]')!;
+    expect(blocked.querySelector("[data-peek-status]")!.textContent).toBe("A run can't start now");
+    expect(blocked.querySelector('[data-peek-note="Why a run can\'t start"]')!.textContent).toContain("Program-audit benchmarks can't run yet");
+    expect(blocked.querySelector('[data-peek-fact="One task\'s cap"]')!.textContent).toBe("Not measured: this agent's per-task cap isn't set on this Mynt");
+    expect(blocked.textContent).not.toContain("US$0");
   });
 
-  it("a run's row: passed out of scored, the pass rate, infrastructure failures apart, cost against the cap", () => {
+  it("a run's row: passed out of scored, the pass rate, cost against the cap, and Open in its actions menu", async () => {
     const html = renderToStaticMarkup(<BenchmarksView list={listOf([{ ...runRow(), scoreboard: board() }])} onOpen={() => undefined} />);
+    expect(heads(html)).toEqual(["Run", "Agent", "Status", "Passed", "Pass rate", "Cost", "Started", "Actions"]);
     expect(html).toContain("After the secure skill change");
     expect(html).toMatch(/data-run-passed[^>]*>1 of 2 scored</);
     expect(html).toMatch(/data-run-pass-rate[^>]*>50%</);
     expect(html).toMatch(/data-run-cost[^>]*>US\$1\.30 of a US\$20 cap</);
-    expect(html).toMatch(/data-open-run="11111111[^>]*>Open<\/button>/);
     expect(html).not.toContain(NO_RUNS_NOTE);
+    // The row's one button is its actions menu; Open is in it, and a click on the row opens the run too.
+    const opened: string[] = [];
+    render(<BenchmarksView list={listOf([{ ...runRow(), scoreboard: board() }])} onOpen={(id) => opened.push(id)} />);
+    const row = document.querySelector(`[data-row="${RUN}"]`)!;
+    expect([...row.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Actions for After the secure skill change"]);
+    expect(await rowMenuItems(row)).toEqual(["Open"]);
+    await clickAction(`[data-open-run="${RUN}"]`);
+    fireEvent.click(row.querySelector("td")!);
+    expect(opened).toEqual([RUN, RUN]);
   });
 
   it("a run that scored nothing shows Not measured with the reason, never 0", () => {
     const empty = board({ passed: 0, failed: 0, scored: 0, pass_rate: null, pass_rate_note: "Not measured: no task has passed or failed on the agent's own account yet", cost_usd: null, cost_note: "Not measured: no task has a recorded cost" });
     const html = renderToStaticMarkup(<BenchmarksView list={listOf([{ ...runRow({ status: "stopped", stop_reason: "The sandbox provider has used up this account's allowance" }), scoreboard: empty }])} onOpen={() => undefined} />);
-    expect(html).toMatch(/data-run-pass-rate[^>]*>Not measured: no task has passed or failed/);
-    expect(html).toMatch(/data-run-cost[^>]*>Not measured: no task has a recorded cost of a US\$20 cap</);
+    // The cell says Not measured; why is in its title (and on the run's page).
+    expect(html).toMatch(/title="Not measured: no task has passed or failed[^"]*"[^>]*data-run-pass-rate[^>]*>Not measured</);
+    expect(html).toMatch(/title="Not measured: no task has a recorded cost of a US\$20 cap"[^>]*data-run-cost[^>]*>Not measured</);
+    expect(html).toMatch(/title="Stopped: The sandbox provider has used up this account&#x27;s allowance"[^>]*data-run-status="stopped"/);
     expect(html).not.toMatch(/>0%<|US\$0\.00/);
     expect(lib.usdWords(null)).toBe("Not measured");
     expect(lib.rateWords(0)).toBe("0%");
@@ -223,7 +259,7 @@ describe("a run's page", () => {
     <BenchmarkRunView detail={detailOf()} others={[]} comparison={null} baseline={null} onBaseline={() => undefined} onBack={() => undefined} {...props} />
   );
 
-  it("a metadata card on top, then Tasks, Failures, Cost and Compare, each one table", () => {
+  it("a metadata card on top, then Tasks, Failures, Cost and Compare, each one table", async () => {
     const html = renderToStaticMarkup(page());
     expect(RUN_TABS.map((t) => t.label)).toEqual(["Tasks", "Failures", "Cost", "Compare"]);
     expect(html.indexOf("data-metadata-card")).toBeLessThan(html.indexOf("data-detail-tab"));
@@ -232,9 +268,24 @@ describe("a run's page", () => {
     }
     expect(html).toContain("coding-build abcdef0123");
     expect(html).toContain("Not recorded: the server wasn&#x27;t running from a git checkout");
-    expect(heads(html)).toEqual(["Task", "Outcome", "Failed check", "Cost", "Duration", "Mynt's checks".replace("'", "&#x27;")]);
+    expect(heads(html)).toEqual(["Task", "Outcome", "Failed check", "Cost", "Duration", "Actions"]);
     expect((html.match(/<table/g) ?? []).length).toBe(1);
-    expect(html).toMatch(/data-task-status="not_run"[^>]*>Not run<span[^>]*>The run&#x27;s cap of US\$20 was reached/);
+    // A task's row is one line: why it wasn't run is in the outcome's title and in the task's details, with
+    // Mynt's checks and its cost by part.
+    expect(html).toMatch(/title="Not run: The run&#x27;s cap of US\$20 was reached"[^>]*data-task-status="not_run"[^>]*>Not run</);
+    render(page());
+    expect(await rowMenuItems('[data-row="payroll-buffer"]')).toEqual(["View details"]);
+    await clickAction('[data-view-task="payroll-buffer"]');
+    expect(document.querySelector('[data-admin-peek="benchmark-task"] [data-peek-note="What Mynt recorded"]')!.textContent).toContain("The run's cap of US$20 was reached");
+    cleanup();
+    render(page());
+    fireEvent.click(document.querySelector('[data-row="two-key-household-fund"] td')!);
+    const task = document.querySelector('[data-admin-peek="benchmark-task"]')!;
+    expect(task.querySelector("[data-peek-status]")!.textContent).toBe("Passed");
+    expect(task.querySelector('[data-peek-note="Mynt\'s checks"]')!.textContent).toContain("tests: pass, secrets_scan: pass");
+    expect(task.querySelector('[data-peek-fact="Agent\'s model"]')!.textContent).toBe("US$0.50");
+    expect(task.querySelector('[data-peek-fact="Mynt\'s audit"]')!.textContent).toBe("Not measured: this part wasn't recorded");
+    cleanup();
     expect(html).not.toContain("data-stop-run");
     for (const tab of ["failures", "cost", "compare"]) expect((renderToStaticMarkup(page({ initialTab: tab })).match(/<table/g) ?? []).length, tab).toBe(1);
   });

@@ -38,7 +38,7 @@ export function PlatformSection({ tab, id }: { tab: AdminTab; id: string | null 
   const auditView = auditViewOf(query?.get("tab"))
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-admin-page data-platform-section={tab}>
-      <div className="@container/main flex min-h-0 w-full flex-1 flex-col gap-4 p-4 lg:gap-5 lg:p-6">
+      <div className="@container/main flex w-full flex-1 flex-col gap-4 p-4 lg:gap-5 lg:p-6">
         {tab === "overview" && <OverviewTab />}
         {tab === "workspaces" && <WorkspacesTab id={id} onOpen={open("workspaces")} onBack={back("workspaces")} />}
         {tab === "firms" && <FirmsTab id={id} onOpen={open("firms")} onBack={back("firms")} initialTab={firmTab} tab={firmsTab} onTab={(t) => router.push(firmsHref(t))} />}

@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { clickAction, openRowMenu, rowMenuItems } from "./row-menu";
 import type { Session } from "@/lib/session-store";
 import { ADMIN_TOOLS, parseAdminCall } from "@/lib/studio-tools";
 
@@ -84,7 +85,8 @@ const fetcher = () => {
   });
   return { f: f as unknown as typeof fetch, calls };
 };
-const click = async (sel: string) => act(async () => void fireEvent.click(document.querySelector(sel)!));
+// A click on what the selector names: on the page, or the item of a row's actions menu (test/row-menu.ts).
+const click = clickAction;
 const submit = (sel: string) => act(async () => void fireEvent.submit(document.querySelector(sel)!));
 const change = (sel: string, value: string) => fireEvent.change(document.querySelector(sel)!, { target: { value } });
 const cellsOf = (root: string) => [...document.querySelectorAll(`${root} tbody tr`)].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent!.trim()));
@@ -104,16 +106,18 @@ beforeEach(() => {
 });
 
 describe("the tab is one table", () => {
-  it("one toolbar and exactly one table filling the page: no cards, no stacked sections; Edit bands and Version history are labelled buttons", () => {
+  it("one toolbar and exactly one table fitting the page: no cards, no stacked sections; Edit bands and Version history are labelled buttons", () => {
     render(<RiskGradingView data={data()} />);
     const root = document.querySelector("[data-risk-grading]")!;
     expect(root.querySelectorAll("table")).toHaveLength(1);
     expect(root.querySelectorAll("[data-toolbar]")).toHaveLength(1);
     expect(root.querySelectorAll("section, [data-metadata-card], [data-slot=card], h2, h3, form")).toHaveLength(0);
-    expect(root.className).toContain("min-h-0");
     expect(root.className).toContain("flex-1");
-    expect(root.querySelector("[data-table-view]")!.className).toContain("flex-1");
-    expect(root.querySelector("thead")!.className).toContain("sticky");
+    // The page is the one scroller: nothing here shrinks into a scroll area of its own, and the table is laid out to fit.
+    for (const box of [root, root.querySelector("[data-admin-list]")!, root.querySelector("[data-table-view]")!]) expect(box.className).not.toMatch(/\bmin-h-0\b|overflow-(y-)?(auto|scroll)/);
+    expect(root.querySelector("[data-table-view]")!.className).toMatch(/\bshrink-0\b.*\bgrow\b/);
+    expect(root.querySelector("table")!.className).toContain("table-fixed");
+    for (const cell of root.querySelectorAll("tbody td, tbody td *")) expect(String(cell.getAttribute("class") ?? "")).not.toMatch(/min-w-(?!0)|whitespace-normal/);
     expect(root.querySelector("[data-pager]")).not.toBeNull();
     expect(tableHead()).toEqual(["Rule", "Applies to", "Inherent", "Residual", "Level"]);
     expect([...root.querySelectorAll("[data-toolbar] button")].map((b) => b.textContent!.trim())).toEqual(["Filters", "Export CSV", "Version history", "Edit bands"]);
@@ -196,19 +200,30 @@ describe("the tab is one table", () => {
     expect(grading.deriveResidual(matrix.grading, 20, "partial")).toBe(14);
   });
 
-  it("version history is a labelled button opening a sheet: every version a row, newest first, who, when and why, how many residual scores it moved; the one in force can't be restored onto itself", async () => {
+  it("version history is a labelled button opening a sheet: every version a short row, newest first, with when and why, and under the why who made it and how many residual scores it moved; the one in force can't be restored onto itself", async () => {
     render(<RiskGradingView data={data()} />);
     expect(document.querySelector("[data-grading-history]")).toBeNull();
     await click("[data-grading-history-open]");
     expect(document.querySelectorAll("[data-risk-grading] table")).toHaveLength(1);
-    expect(historyHead()).toEqual(["Version", "When", "Who", "Why", "Residual scores moved", "Action"]);
-    expect(historyRows()).toEqual([
-      ["Version 3 (in force)", "2026-11-20 10:00", "Ada", "Back to the defaults (restored version 1)", "2", "In force"],
-      ["Version 2", "2026-11-10 10:00", "Ada", "Partial controls count for less", "2", "Restore this version"],
-      // Unmeasured is said, never a 0.
-      ["Version 1", "2026-11-10 10:00", "Mynt", "Mynt's defaults", "Not recorded", "Restore this version"],
+    // The sheet is narrow, so the table is four columns: who and the scores moved are the second line of Why.
+    expect(historyHead()).toEqual(["Version", "When", "Why", "Actions"]);
+    expect(historyRows().map((r) => r.slice(0, 2))).toEqual([
+      ["Version 3", "2026-11-20 10:00"],
+      ["Version 2", "2026-11-10 10:00"],
+      ["Version 1", "2026-11-10 10:00"],
     ]);
-    expect([...document.querySelectorAll("[data-restore-version]")].map((b) => b.getAttribute("data-restore-version"))).toEqual(["2", "1"]);
+    const text = (sel: string) => [...document.querySelectorAll(`[data-grading-history] ${sel}`)].map((e) => e.textContent);
+    expect(text("[data-version-why]")).toEqual(["Back to the defaults (restored version 1)", "Partial controls count for less", "Mynt's defaults"]);
+    // Unmeasured is said, never a 0.
+    expect(text("[data-version-facts]")).toEqual(["By Ada · Residual scores moved: 2 · In force", "By Ada · Residual scores moved: 2", "By Mynt · Residual scores moved: Not recorded"]);
+    // Restore this version is each older version's actions menu; the one in force has none.
+    const versionRow = (v: number) => `[data-grading-history] tr[data-row="${v}"]`;
+    expect(await rowMenuItems(versionRow(3))).toEqual([]);
+    expect(await rowMenuItems(versionRow(2))).toEqual(["Restore this version"]);
+    expect(await rowMenuItems(versionRow(1))).toEqual(["Restore this version"]);
+    expect(document.querySelector(`${versionRow(2)} [data-row-actions]`)!.getAttribute("aria-label")).toBe("Actions for version 2");
+    await openRowMenu(versionRow(2));
+    expect(document.querySelector('[data-row-menu] [data-restore-version="2"]')!.textContent).toBe("Restore this version");
   });
 
   it("never changed: Mynt's defaults are in force, and the history says so in words", () => {
@@ -226,7 +241,7 @@ describe("Restore this version", () => {
     let changed = 0;
     render(<RiskGradingView data={data()} fetcher={f} onChanged={() => (changed += 1)} />);
     expect(document.querySelector('[data-admin-sheet="restore-grading"]')).toBeNull();
-    // Version history's sheet first, then the version's own labelled button.
+    // Version history's sheet first, then Restore this version in the version's actions menu.
     await click("[data-grading-history-open]");
     await click('[data-restore-version="2"]');
     const sheet = document.querySelector('[data-admin-sheet="restore-grading"]')!;

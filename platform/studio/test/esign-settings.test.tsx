@@ -70,21 +70,22 @@ describe("the tab", () => {
     expect(html).toContain("On, with SignWell");
     // Nothing is typed on the page itself: the key's password field is in the Set key sheet (test/settings-tabs.test.tsx).
     expect(html).not.toContain('type="password"');
-    expect(html).toContain("Replace key");
-    expect(html).toContain("Change mode");
-    expect(html).toContain("Re-register webhook");
-    expect(html).toContain("Remove key");
+    // Each change is an item of its row's actions menu (Replace key, Remove key, Change mode, Re-register webhook:
+    // test/settings-tabs.test.tsx opens them); on the page a row has the menu's button, named for the row.
+    for (const row of ["Service", "API key", "Mode", "Webhook", "Last event received"]) expect(html, row).toContain(`aria-label="Actions for ${row}"`);
+    expect(html).not.toMatch(/<td[^>]*>(?:(?!<\/td>).)*<button(?![^>]*data-row-actions)/);
     expect(html).toContain("not legally binding");
     expect(html).toContain("Never");
     const env = esignStatusFrom({ ...STATUS, key: { set: true, source: "environment" }, test_mode: { on: false, source: "environment" } })!;
     expect(keyLine(env)).toContain("server's environment");
     const envHtml = renderToStaticMarkup(<EsignSettingsView status={env} onAction={() => undefined} />);
     expect(envHtml).not.toContain("data-esign-remove-key");
+    expect(envHtml).toContain("Read-only: Set on the server; overrides the vault");
     expect(envHtml).toContain("legally binding and count towards");
     const off = esignStatusFrom({ ...STATUS, configured: false, key: { set: false }, webhook: { registered: false, can_register: false } })!;
     const offHtml = renderToStaticMarkup(<EsignSettingsView status={off} onAction={() => undefined} />);
     expect(offHtml).toContain("Off: program agreements are signed by hand");
-    expect(offHtml).toContain("Set key");
+    expect(offHtml).toContain('aria-label="Actions for API key"');
     expect(webhookLine(off)).toContain("isn't https");
   });
 });

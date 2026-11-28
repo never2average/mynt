@@ -1,24 +1,26 @@
 "use client"
 
 // Admin → Risk models (/platform/risk-models; lib/risk-models.ts, /api/admin/risk-models), one tab per risk area
-// (components/risk-area-tabs.tsx). Each tab is ONE table filling the page, under the list toolbar: Mynt's own risk
-// models in that area (name, status in words, health in words: Healthy, Validation overdue, Last validation failed or
-// No validation yet; owner, version, last validated, next validation due with "overdue" in words, and how many risks
-// link to it) with a labelled Add risk model; a row opens /platform/risk-models/<id>: its metadata card (the facts
+// (components/risk-area-tabs.tsx). Each tab is ONE table under the list toolbar: Mynt's own risk models in that area,
+// a row holding only what's scanned for (name, status in words, health in words: Healthy, Validation overdue, Last
+// validation failed or No validation yet; owner, and next validation due with "overdue" in words) and its actions
+// menu; its version, last validation and linked risks are on its page and in the CSV. Add risk model is the toolbar's
+// labelled button; a row opens /platform/risk-models/<id> (Open in its menu): its metadata card (the facts
 // Status · Health · Risk area · Owner · Version · Last validated · Next validation due · Linked risks) with Edit model
 // (a change to what it is is a new version), Record validation and Retire model, each a labelled button opening its
 // sheet, then the tabs Definition (method, inputs, outputs and thresholds, each a table), Validations, Linked risks
 // (the risks on registers that link to it, each opening its page, with a labelled Link risk) and Versions.
 // On the Regulated product risk tab the same table also holds, read-only, the risk models financial products declare
 // in their own definitions, with a Source column ("Mynt model" / "Product: <name> (<firm>)", linked to the firm's
-// Products tab) and a Type column. What Mynt can't answer is one table row, "Not available." with why.
+// Products tab); such a row has no page of its own, so a click opens its details (its type, version and the rest).
+// What Mynt can't answer is one table row, "Not available." with why (in full in its details).
 // Server-renderable.
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Archive, ClipboardCheck, ExternalLink, Link2, Pencil, Plus } from "lucide-react"
+import { Archive, ClipboardCheck, Link2, Pencil, Plus } from "lucide-react"
 
-import { AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, WRAP, type RowAction } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { RiskAreaTabs, useAreaInAddress } from "@/components/risk-area-tabs"
@@ -376,9 +378,11 @@ export function LinkRiskSheet({ model, choices, open, onClose, onDone, fetcher }
 
 // ---- the list (one area's tab): ONE table ----
 
-export const MODEL_HEAD = ["Model", "Status", "Health", "Owner", "Version", "Last validated", "Next validation due", "Linked risks", "Action"] as const
+export const MODEL_HEAD = ["Model", "Status", "Health", "Owner", "Next validation due", ACTIONS] as const
+const MODEL_COLS = ["w-[30%]", null, null, HIDE.wide, null, null] as const
+const MODEL_COLS_WITH_PRODUCTS = ["w-[24%]", "w-[22%]", null, HIDE.wide, HIDE.wider, null, null] as const
 // The Regulated product risk tab's table also holds the models financial products declare: it says each row's source and type.
-export const MODEL_HEAD_WITH_PRODUCTS = ["Model", "Source", "Type", "Status", "Health", "Owner", "Version", "Last validated", "Next validation due", "Linked risks", "Action"] as const
+export const MODEL_HEAD_WITH_PRODUCTS = ["Model", "Source", "Status", "Health", "Owner", "Next validation due", ACTIONS] as const
 export const MODEL_SOURCE_LABELS = { mynt: "Mynt models", product: "Product models" } as const
 const NOT_AVAILABLE = "Not available"
 const NOT_RECORDED = "Not recorded"
@@ -444,6 +448,8 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
   const [source, setSource] = useState<string[]>([])
   const [adding, setAdding] = useState(sheet === "add")
   const [dirty, setDirty] = useState(false)
+  const [peek, setPeek] = useState<ModelRow | null>(null)
+  const router = useRouter()
   const withProducts = data.area === "regulated_product" && data.productModels !== null
   const all = useMemo(() => modelRows(withProducts ? data : { ...data, productModels: null }), [data, withProducts])
   const rows = useMemo(() => all.filter((r) => matches(query, r.name, r.search, r.owner, r.sourceWords, r.type) && (!status.length || status.includes(r.status)) && (!source.length || source.includes(r.source))), [all, query, status, source])
@@ -456,14 +462,17 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
     if (dirty) onChanged()
     setDirty(false)
   }
+  // What a row can do: one of Mynt's own opens its page; a product's opens its firm's Products tab.
+  const actionsOf = (r: ModelRow): RowAction[] => [
+    ...(r.model ? [{ label: "Open", onSelect: () => onOpen(r.model!.id), attrs: { "data-open-model": r.model.id } } satisfies RowAction] : []),
+    ...(r.href ? [{ label: "Open the firm's products", onSelect: () => router.push(r.href!), attrs: { "data-open-product-model": r.href } } satisfies RowAction] : []),
+  ]
+  // A row with no page of its own (a product's model, or the one row for what Mynt can't answer) opens its details.
+  const details = (r: ModelRow): RowAction => ({ label: "View details", onSelect: () => setPeek(r), attrs: { "data-view-model": r.key } })
   const cell = (r: ModelRow) => ({
-    name: (
-      <span key="n" className={r.missing ? "block min-w-48 font-normal whitespace-normal text-muted-foreground" : undefined} data-not-available={r.missing ? "" : undefined}>
-        {r.name}
-      </span>
-    ),
+    name: <Clip key="n" text={r.name} className={r.missing ? "font-normal text-muted-foreground" : undefined} data-not-available={r.missing ? "" : undefined} />,
     source: (
-      <span key="src" className="block min-w-40 whitespace-normal" data-model-source={r.source}>
+      <Clip key="src" text={r.sourceWords} data-model-source={r.source}>
         {r.href ? (
           <Link href={r.href} className="underline underline-offset-2" onClick={(e) => e.stopPropagation()} data-product-model-link={r.href}>
             {r.sourceWords}
@@ -471,45 +480,15 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
         ) : (
           r.sourceWords
         )}
-      </span>
+      </Clip>
     ),
-    status: (
-      <span key="s" data-model-status={r.status || undefined}>
-        {r.statusWords}
-      </span>
-    ),
-    due: (
-      <span key="d" data-overdue={r.overdue ? "true" : undefined}>
-        {r.due}
-      </span>
-    ),
-    health: (
-      <span key="h" className="block min-w-28 whitespace-normal" data-model-health={r.model?.health}>
-        {r.health}
-      </span>
-    ),
-    action: r.model ? (
-      <span key="o" className="flex justify-end">
-        <Button size="sm" variant="outline" onClick={(e) => (e.stopPropagation(), onOpen(r.model!.id))} data-open-model={r.model.id}>
-          <ExternalLink />
-          Open
-        </Button>
-      </span>
-    ) : r.href ? (
-      <span key="o" className="flex justify-end">
-        <Button asChild size="sm" variant="outline">
-          <Link href={r.href} aria-label={`Open the firm of ${r.sourceWords}`} data-open-product-model={r.href}>
-            <ExternalLink />
-            Open
-          </Link>
-        </Button>
-      </span>
-    ) : (
-      ""
-    ),
+    status: <Clip key="s" text={r.statusWords} data-model-status={r.status || undefined} />,
+    due: <Clip key="d" text={r.due} data-overdue={r.overdue ? "true" : undefined} />,
+    health: <Clip key="h" text={r.health} data-model-health={r.model?.health} />,
+    action: <RowActions key="o" name={r.missing ? r.sourceWords : r.name} actions={r.model ? actionsOf(r) : [details(r), ...actionsOf(r)]} />,
   })
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-risk-models-area={data.area}>
+    <div className="flex min-w-0 flex-1 flex-col" data-risk-models-area={data.area}>
       <AdminList
         id="risk-models"
         search={query}
@@ -546,16 +525,39 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
       >
         <AdminTable
           head={withProducts ? MODEL_HEAD_WITH_PRODUCTS : MODEL_HEAD}
+          cols={withProducts ? MODEL_COLS_WITH_PRODUCTS : MODEL_COLS}
           rowKeys={paged.shown.map((r) => r.key)}
-          onRow={(i) => paged.shown[i].model && onOpen(paged.shown[i].model!.id)}
-          opens={paged.shown.map((r) => r.model !== null)}
+          onRow={(i) => (paged.shown[i].model ? onOpen(paged.shown[i].model!.id) : setPeek(paged.shown[i]))}
           rows={paged.shown.map((r) => {
             const c = cell(r)
-            return [c.name, ...(withProducts ? [c.source, r.type] : []), c.status, c.health, r.owner, r.version, r.lastValidated, c.due, r.linked, c.action]
+            return [c.name, ...(withProducts ? [c.source] : []), c.status, c.health, r.owner, c.due, c.action]
           })}
           empty={all.length ? "No models match this search and these filters." : `No ${label} models yet. Add the first one.`}
         />
       </AdminList>
+      <AdminPeek
+        open={peek !== null}
+        id="risk-model"
+        title={peek ? (peek.missing ? peek.sourceWords : peek.name) : ""}
+        status={peek ? peek.statusWords : ""}
+        facts={
+          peek
+            ? [
+                ["Source", peek.sourceWords],
+                ["Type", peek.type],
+                ["Health", peek.health],
+                ["Owner", peek.owner],
+                ["Version", peek.version],
+                ["Last validated", peek.lastValidated],
+                ["Next validation due", peek.due],
+                ["Linked risks", peek.linked],
+              ]
+            : []
+        }
+        notes={peek?.missing ? [["Why", peek.name]] : []}
+        actions={peek ? actionsOf(peek) : []}
+        onClose={() => setPeek(null)}
+      />
       <AddRiskModelSheet area={data.area} owners={data.owners} open={adding} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
     </div>
   )
@@ -563,7 +565,7 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
 
 export function RiskModelsView({ area, onArea, body }: { area: RiskArea; onArea: (a: RiskArea) => void; body: React.ReactNode }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4" data-platform-risk-models>
+    <div className="flex flex-1 flex-col gap-4" data-platform-risk-models>
       <RiskAreaTabs area={area} onArea={onArea} label="Risk areas" />
       {body}
     </div>
@@ -644,12 +646,13 @@ export function RiskModelDetailView({
           <div className="flex flex-col gap-4 p-3" data-model-definition>
             <section className="flex flex-col gap-1">
               <h3 className="text-sm font-semibold">Method</h3>
-              <div className="rounded-lg border">
+              <div className="overflow-hidden rounded-lg border">
                 <AdminTable
                   head={["Part", "What it says"]}
+                  cols={["w-32", WRAP]}
                   rows={[
-                    ["Purpose", <span key="p" className="block min-w-48 font-normal whitespace-pre-wrap">{model.purpose || "Not stated"}</span>],
-                    ["Method", <span key="m" className="block min-w-48 font-normal whitespace-pre-wrap" data-model-method>{model.method || "Not stated"}</span>],
+                    ["Purpose", <span key="p" className="block font-normal whitespace-pre-wrap">{model.purpose || "Not stated"}</span>],
+                    ["Method", <span key="m" className="block font-normal whitespace-pre-wrap" data-model-method>{model.method || "Not stated"}</span>],
                   ]}
                   empty="Not stated."
                 />
@@ -657,28 +660,29 @@ export function RiskModelDetailView({
             </section>
             <section className="flex flex-col gap-1" data-model-inputs>
               <h3 className="text-sm font-semibold">Inputs</h3>
-              <div className="rounded-lg border">
-                <AdminTable head={["Input", "Description", "Source"]} rows={model.inputs.map((x) => [x.name, x.description ?? "—", x.source ?? "—"])} empty="No inputs listed." />
+              <div className="overflow-hidden rounded-lg border">
+                <AdminTable head={["Input", "Description", "Source"]} cols={["w-[25%]", WRAP, "w-[25%]"]} rows={model.inputs.map((x) => [x.name, x.description ?? "—", x.source ?? "—"])} empty="No inputs listed." />
               </div>
             </section>
             <section className="flex flex-col gap-1" data-model-outputs>
               <h3 className="text-sm font-semibold">Outputs</h3>
-              <div className="rounded-lg border">
-                <AdminTable head={["Output", "Description"]} rows={model.outputs.map((x) => [x.name, x.description ?? "—"])} empty="No outputs listed." />
+              <div className="overflow-hidden rounded-lg border">
+                <AdminTable head={["Output", "Description"]} cols={["w-[30%]", WRAP]} rows={model.outputs.map((x) => [x.name, x.description ?? "—"])} empty="No outputs listed." />
               </div>
             </section>
             <section className="flex flex-col gap-1" data-model-thresholds>
               <h3 className="text-sm font-semibold">Thresholds</h3>
-              <div className="rounded-lg border">
-                <AdminTable head={["Threshold", "Value", "What happens"]} rows={model.thresholds.map((x) => [x.name, x.value, x.meaning ?? "—"])} empty="No thresholds listed." />
+              <div className="overflow-hidden rounded-lg border">
+                <AdminTable head={["Threshold", "Value", "What happens"]} cols={["w-[30%]", "w-[20%]", WRAP]} rows={model.thresholds.map((x) => [x.name, x.value, x.meaning ?? "—"])} empty="No thresholds listed." />
               </div>
             </section>
           </div>
         ) : tab === "validations" ? (
           <AdminTable
             head={["Validated", "Version", "Outcome", "Validated by", "Notes", "Next due"]}
+            cols={["w-28", "w-24", "w-40", `w-36 ${HIDE.wide}`, WRAP, "w-28"]}
             rowKeys={validations.map((v) => v.id)}
-            rows={validations.map((v) => [dayOf(v.validatedAt), `Version ${v.version}`, MODEL_OUTCOME_LABELS[v.outcome], ownerWords(v.validatedBy), <span key="n" className="whitespace-normal">{v.notes}</span>, v.nextValidationDue ?? "—"])}
+            rows={validations.map((v) => [dayOf(v.validatedAt), `Version ${v.version}`, MODEL_OUTCOME_LABELS[v.outcome], ownerWords(v.validatedBy), <span key="n">{v.notes}</span>, v.nextValidationDue ?? "—"])}
             empty="Never validated. Record the first validation."
           />
         ) : tab === "linked" ? (
@@ -693,16 +697,15 @@ export function RiskModelDetailView({
             )}
             <AdminTable
               head={LINKED_RISK_HEAD}
+              cols={[WRAP, "w-[18%]", "w-[20%]", "w-[20%]", `w-36 ${HIDE.wide}`]}
               rowKeys={(linked ?? []).map((l) => l.linkId)}
               rows={(linked ?? []).map((l) => [
-                <Link key="r" href={adminHref("risk-register", l.risk.id)} className="block min-w-40 whitespace-normal underline underline-offset-2" data-linked-risk={l.risk.id}>
+                <Link key="r" href={adminHref("risk-register", l.risk.id)} className="block underline underline-offset-2" data-linked-risk={l.risk.id}>
                   {l.risk.title}
                   {l.note && <span className="block text-xs font-normal text-muted-foreground no-underline">{l.note}</span>}
                 </Link>,
                 ...linkedRiskCells(l).map((c, i) => (
-                  <span key={i} className={i === 1 ? "block min-w-28 tabular-nums whitespace-normal" : undefined} data-overdue={i === 3 && l.risk.overdue ? "true" : undefined}>
-                    {c}
-                  </span>
+                  <Clip key={i} text={c} className={i === 1 ? "tabular-nums" : undefined} data-overdue={i === 3 && l.risk.overdue ? "true" : undefined} />
                 )),
               ])}
               empty="No risks link to this model yet."
@@ -712,6 +715,7 @@ export function RiskModelDetailView({
         ) : (
           <AdminTable
             head={["Version", "Name", "Made", "By", "Why it changed"]}
+            cols={["w-36", "w-[24%]", "w-28", `w-36 ${HIDE.wide}`, WRAP]}
             rowKeys={versions.map((v) => String(v.version))}
             rows={[...versions].reverse().map((v) => [`Version ${v.version}${v.version === model.version ? " (current)" : ""}`, v.name, dayOf(v.createdAt), ownerWords(v.createdBy), v.changeNote ?? (v.version === 1 ? "First version" : "—")])}
             empty="No versions recorded."

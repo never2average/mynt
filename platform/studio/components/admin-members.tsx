@@ -1,14 +1,14 @@
 "use client"
 
 // The platform admin's people, where they belong (lib/admin-members.ts): each firm's and each workspace's Members tab,
-// a table (name, email, role, status in words) with a labelled Change role and Remove on each row, each opening its
-// sheet, and Invite member on the page. The Overview's header keeps Invite person: an email, what they join (a firm or
+// a table (name, email, role, status in words) with each row's Change role and Remove from firm (or Remove from
+// workspace, or Withdraw invitation) in its actions menu, each opening its sheet, and Invite member on the page. The Overview's header keeps Invite person: an email, what they join (a firm or
 // a workspace, picked by typing its name) and their role there; it does what that page's Invite member does.
 // Mynt's admin role is never given from here. Server-renderable for the tests.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { UserCog, UserMinus, UserPlus } from "lucide-react"
 
-import { AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminSheet, AdminTable, Field, fieldClass, RowActions, useAdminAction, useAdminData } from "@/components/admin-kit"
 import { StatusDot } from "@/components/promotion-view"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -188,7 +188,10 @@ export function RemoveFirmMemberSheet({ firm, member, onClose, onDone, fetcher }
   )
 }
 
-/** A firm's Members tab: name, email, roles, status, and each row's Change role and Remove. */
+const NO_EMAIL = "Mynt has no email for this account"
+export const INVITE_ROLE_NOTE = "Withdraw the invitation and invite them again with another role"
+
+/** A firm's Members tab: name, email, roles, status, and each row's actions menu (Change role, Remove from firm). */
 export function FirmMembersTable({ firm, onChanged = () => undefined, fetcher }: { firm: Firm; onChanged?: () => void; fetcher?: typeof fetch }) {
   const [changing, setChanging] = useState<FirmMember | null>(null)
   const [removing, setRemoving] = useState<FirmMember | null>(null)
@@ -204,7 +207,8 @@ export function FirmMembersTable({ firm, onChanged = () => undefined, fetcher }:
   return (
     <>
       <AdminTable
-        head={["Name", "Email", "Role", "Status", "Actions"]}
+        head={["Name", "Email", "Role", "Status", ACTIONS]}
+        cols={["w-[24%]", "w-[30%]", null, null, null]}
         rowKeys={[...firm.members.map((m) => m.id), ...(firm.invited ?? []).map((m) => `invited:${m.email}`)]}
         rows={[
           ...firm.members.map((m) => [
@@ -213,16 +217,14 @@ export function FirmMembersTable({ firm, onChanged = () => undefined, fetcher }:
           firmRolesWords(m.roles),
           // The firm's members are accounts that have signed in; people added before that follow, as invited.
           <MemberStatusMark key="s" status="signed_in" />,
-          <span key="a" className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => setChanging(m)} disabled={!m.email} title={m.email ? undefined : "Mynt has no email for this account"} data-change-role={m.id}>
-              <UserCog />
-              Change role
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setRemoving(m)} disabled={!m.email} title={m.email ? undefined : "Mynt has no email for this account"} data-remove-member={m.id}>
-              <UserMinus />
-              Remove
-            </Button>
-          </span>,
+          <RowActions
+            key="a"
+            name={m.name ?? m.email ?? "this member"}
+            actions={[
+              { label: "Change role", onSelect: () => setChanging(m), disabled: !m.email, why: NO_EMAIL, attrs: { "data-change-role": m.id } },
+              { label: "Remove from firm", onSelect: () => setRemoving(m), destructive: true, disabled: !m.email, why: NO_EMAIL, attrs: { "data-remove-member": m.id } },
+            ]}
+          />,
           ]),
           // Added before they signed in: they join the firm when they first do. Remove cancels that.
           ...(firm.invited ?? []).map((m) => [
@@ -230,12 +232,7 @@ export function FirmMembersTable({ firm, onChanged = () => undefined, fetcher }:
             m.email,
             firmRolesWords(m.roles),
             <MemberStatusMark key="s" status="invited" />,
-            <span key="a" className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={() => setRemoving({ id: `invited:${m.email}`, name: null, email: m.email, roles: m.roles })} data-remove-member={`invited:${m.email}`}>
-                <UserMinus />
-                Remove
-              </Button>
-            </span>,
+            <RowActions key="a" name={m.email} actions={[{ label: "Remove from firm", onSelect: () => setRemoving({ id: `invited:${m.email}`, name: null, email: m.email, roles: m.roles }), destructive: true, attrs: { "data-remove-member": `invited:${m.email}` } }]} />,
           ]),
         ]}
         empty="No members yet. Invite its people."
@@ -380,7 +377,8 @@ export function WorkspaceMembersTable({ detail, onChanged = () => undefined, fet
   return (
     <>
       <AdminTable
-        head={["Name", "Email", "Role", "Status", "Since", "Actions"]}
+        head={["Name", "Email", "Role", "Status", "Since", ACTIONS]}
+        cols={["w-[22%]", "w-[28%]", null, null, "w-28", null]}
         rowKeys={rows.map((r) => r.key)}
         rows={rows.map((r) => [
           r.name ?? "—",
@@ -388,23 +386,14 @@ export function WorkspaceMembersTable({ detail, onChanged = () => undefined, fet
           roleWords(r.role),
           <MemberStatusMark key="s" status={r.status} />,
           dateOf(r.since),
-          <span key="a" className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={r.kind === "invite"}
-              title={r.kind === "invite" ? "Withdraw the invitation and invite them again with another role" : undefined}
-              onClick={() => r.kind === "member" && setChanging(r)}
-              data-change-role={r.key}
-            >
-              <UserCog />
-              Change role
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setRemoving(r)} data-remove-member={r.key}>
-              <UserMinus />
-              Remove
-            </Button>
-          </span>,
+          <RowActions
+            key="a"
+            name={r.name ?? r.email ?? "this member"}
+            actions={[
+              { label: "Change role", onSelect: () => r.kind === "member" && setChanging(r), disabled: r.kind === "invite", why: INVITE_ROLE_NOTE, attrs: { "data-change-role": r.key } },
+              { label: r.kind === "invite" ? "Withdraw invitation" : "Remove from workspace", onSelect: () => setRemoving(r), destructive: true, attrs: { "data-remove-member": r.key } },
+            ]}
+          />,
         ])}
         empty="No members yet."
       />

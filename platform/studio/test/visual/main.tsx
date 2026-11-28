@@ -42,6 +42,9 @@ import { fromPools, fromPositions, fromWithdrawals, type LiquidityData } from "@
 import { appProductsFrom, fromAgreements, fromCustomers, fromPnl as appPnl } from "@/lib/app-panel";
 import type { Draft } from "@/lib/earn";
 import { registerFrom, signalsFrom } from "@/lib/risk-register";
+import { PlatformShell } from "@/components/platform-shell";
+
+import { PLATFORM_SCREENS, platformApi } from "./platform";
 
 const q = new URLSearchParams(window.location.search);
 const screenId = q.get("screen") ?? "dashboard";
@@ -322,6 +325,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 function api(url: string): Response {
   const path = url.split("?")[0];
   const tab = new URL(url, "http://h").searchParams.get("tab");
+  const admin = platformApi(path, url);
+  if (admin !== undefined) return json(admin);
   if (path === "/api/liquidity/access") return json({ developer: true, access: { builder: true, liquidityProvider: true }, owner: "o" });
   if (path === "/api/workspaces") return json({ supported: true, workspaces: [{ id: "w1", name: "Acme", role: "owner" }, { id: "w2", name: "Beta Labs", role: "member" }] });
   if (/^\/api\/workspaces\/w\d$/.test(path)) return json(info);
@@ -488,13 +493,15 @@ const SCREENS: Record<string, { path: string; render: () => React.ReactNode }> =
   app: { path: "/a1", render: () => <AppBuilder /> },
 };
 
-const screen = SCREENS[screenId] ?? SCREENS.dashboard;
-(globalThis as unknown as { __visualPath?: string }).__visualPath = screen.path;
+// A platform admin screen (./platform.tsx) is in the platform admin's own shell, not the studio's.
+const platform = PLATFORM_SCREENS[screenId];
+const screen = platform ?? SCREENS[screenId] ?? SCREENS.dashboard;
+Object.assign(globalThis as unknown as { __visualPath?: string; __visualQuery?: string }, { __visualPath: screen.path, __visualQuery: platform?.query ?? "" });
 
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider>
     <TooltipProvider delayDuration={0}>
-      <StudioShell>{screen.render()}</StudioShell>
+      {platform ? <PlatformShell>{screen.render()}</PlatformShell> : <StudioShell>{screen.render()}</StudioShell>}
     </TooltipProvider>
   </ThemeProvider>,
 );
