@@ -13,6 +13,8 @@ import {
   type InfoTab,
   type TabData,
 } from "./app-panel";
+import { releaseFrom, type BuildRelease, type NoRelease } from "./build-release";
+import { latestShippedBuild } from "./hosting";
 import { NO_REVIEWS_YET, reviewsFrom } from "./production-reviews";
 import { signalsFrom, unavailable } from "./risk-register";
 import { loadRegister, NO_REGISTER_YET } from "./risk-register-server";
@@ -122,6 +124,12 @@ export async function loadPanelTab(mynt: Client, app: PanelApp, tab: InfoTab): P
       const none = unavailable(risks.register.available ? NO_REGISTER_YET : risks.register.reason);
       // Its production code reviews: read for this app only.
       const reviews = tool("list_production_reviews") ? reviewsFrom(await read("list_production_reviews", { app_id: app.id })) : null;
+      // The images of its newest verified build, as Mynt built, signed and stored them.
+      let release: BuildRelease | NoRelease | undefined;
+      if (tool("get_build_release")) {
+        const newest = latestShippedBuild(await read("list_builds", { app_id: app.id }), app.id);
+        release = newest ? releaseFrom(await read("get_build_release", { build_id: newest.id })) : { available: false, reason: "No build of this has passed Mynt's verification yet, so there are no images to show." };
+      }
       return {
         available: true,
         register: risks.register,
@@ -131,6 +139,7 @@ export async function loadPanelTab(mynt: Client, app: PanelApp, tab: InfoTab): P
         checks: checks?.checks.filter((c) => SECURITY_CHECKS.includes(c.id)) ?? [],
         checksReason: checks ? null : app.stage === "production" ? "The app is in production: there's no next stage to check it for" : "Mynt's build checks aren't available yet",
         reviews: reviews ?? unavailable(tool("list_production_reviews") ? "Mynt didn't answer with this app's production code reviews." : NO_REVIEWS_YET),
+        ...(release ? { release } : {}),
       };
     }
     case "sdk": {

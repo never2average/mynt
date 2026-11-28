@@ -21,16 +21,27 @@ steps are the same.
 own: every build of it goes through Mynt's verification, which ran on this exact source, in this clean sandbox,
 before you started. Mynt wrote the record from its own results; the agent that wrote the application had no part
 in it. It gives:
+- `policy`: Mynt's written policy for these gates, by name, version and the sha256 of its text, with its rules for
+  dependencies and for releases;
 - `gates`: each check Mynt ran, with its tool and version, the command, the bar it holds a build to, its result
-  and when it ran. A `fail` stops the build;
+  and when it ran. A `fail` stops the build. Each also carries the policy's own rule for it (`policy_rule`), the
+  severity it blocks at (`min_severity_to_block`) and its written `exceptions`, each with its conditions and why
+  it exists;
 - `images`: each container image Mynt built from this source, with its base images, its scan counts (and every
   high or critical vulnerability by id) and the path of its CycloneDX SBOM; `images_not_scanned` and
   `image_coverage` say what the scan left out;
 - `sbom.source`: the path of the source's CycloneDX SBOM;
+- `release`: when this Mynt keeps images (null when it doesn't), what it stored and signed for this build: each
+  image's digest and the sha256 of its stored archive; the manifest Mynt signed, its signature, the signed SLSA
+  provenance statement and the public key, each a file at the path given; what Mynt's own check and cosign said
+  of those signatures; where the signing key is held; and the SLSA build level Mynt claims, with what it says is
+  missing for the next one;
 - `deployment`: how the images reach production, and what the scanned images are and aren't.
 
-A production code review has no such file: Mynt's checks ran when the build was verified, in another sandbox,
-and their results are not here. Without the file, register only what the checkout itself shows.
+A production code review gets the same file, written from what Mynt kept when it verified the build: `record_of`
+says so, and when. Those checks did not run again in this sandbox, and a path is given only for a file that is
+really here (the image archives are not). A build verified before Mynt kept its results has no file: then
+register only what the checkout itself shows.
 
 ## Rules
 - **Do not modify anything inside `app_dir`:** no edits, new files, deletions or fixes, and don't make it
@@ -58,11 +69,18 @@ Run the script from this folder. It does the `maxwell-static-audit` skill's step
    `~/maxwell/applications/<app_id>/repos/<repo_id>/`, without any `node_modules` or `.git` folder. Do only
    this: don't review the code yourself.
    Register the pipeline as `job/pipeline-evidence.json` records it, no more and no less, in Maxwell's own
-   records: the repository's CI system; the company's gates, each with its tool and whether it blocks; and one
-   image record per entry of `images`, with its scan summary and its SBOM copied to where Maxwell keeps an
-   image's SBOM. Put a copy of the record itself in the checkout copy at `.mynt/pipeline-evidence.json`, so the
-   workflows can read it beside the source. A gate or image the record doesn't list isn't registered, and
-   nothing in the record is a reason to leave a finding out.
+   records: the repository's CI system; the company's policy and gates, each gate with its tool, whether it
+   blocks, the severity it blocks at and, where the record lists `exceptions` for it, those exceptions in the
+   record's words (they are part of the written policy: say so, and never register the gate as stricter or
+   looser than the record states it); and one image record per entry of `images`, with its scan summary and its
+   SBOM copied to where Maxwell keeps an image's SBOM. When the record has a `release`, each image's record also
+   takes from it, as it stands: the image's digest; whether it is signed and by what (`release.signature`: the
+   key, where it is published and held, and whether the signature verified, as `verified_by_mynt` and
+   `verified_with` say); and its provenance (`release.provenance`: the level the record claims and no higher,
+   and where the statement is). Where the record's `release` is null, or a part of it says not signed or not
+   verified, register exactly that. Put a copy of the record itself in the checkout copy at
+   `.mynt/pipeline-evidence.json`, so the workflows can read it beside the source. A gate or image the record
+   doesn't list isn't registered, and nothing in the record is a reason to leave a finding out.
 3. `node scripts/audit.mjs run --company mynt-verify --app <app_id>`. It checks the registration with Maxwell's
    own checks, starts the workflows in the background and returns at once. If it refuses, it names what is
    missing: fix that and run it again.

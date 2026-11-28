@@ -88,6 +88,12 @@ export class ConfidentialRefused extends Error {}
 // signs only the report computeHealth made (shared/health.ts). Every host refuses them in sign().
 export const RESERVED_SIGNING_KEYS: readonly string[] = ["health-attester"];
 
+// The named key that signs what Mynt releases: each verified build's image digests and its provenance (release.ts).
+// It exists only inside the host (derived from its root, or a key in its key service), Mynt's server may ask it to
+// sign and may read its public half (deploy/confidential/policy.json lists both for mynt-core), and the public half is
+// published at /.well-known/mynt-release-key.pem so anyone can check a release without asking Mynt.
+export const RELEASE_SIGNING_KEY = "release-signer";
+
 export interface ConfidentialHost {
   readonly kind: ConfidentialHostKind;
   attest(nonce: string): Promise<Attestation>;

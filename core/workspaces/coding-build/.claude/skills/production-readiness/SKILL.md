@@ -10,7 +10,7 @@ scan, disclosures) in a clean sandbox, so make them pass for real.
 
 | Item | Passes when |
 |---|---|
-| `tests` | All tests pass. |
+| `tests` | All tests pass, after `npm ci` from the committed `package-lock.json`. Mynt's checks and the images install no other way: without the lockfile, or with one out of step with a `package.json`, both fail. After adding or changing a dependency, run `npm install` and commit the lockfile. |
 | `lint_typecheck` | The linter and type checker report no errors. |
 | `secrets_scan` | There are no secrets in the tree or the git history. |
 | `dependency_audit` | There are no high or critical advisories in production dependencies: `npm run audit` passes, with the lockfile committed. |

@@ -21,6 +21,7 @@ import { SignedCopyLinks, SigningSheet } from "@/components/agreement-esign"
 import { EndSubscriptionSheet } from "@/components/end-subscription-sheet"
 import { marketplaceHref } from "@/lib/marketplace"
 import { StageMark, StatusDot } from "@/components/promotion-view"
+import { BuildImagesTable } from "@/components/build-images"
 import { ProductionReviewsSection } from "@/components/production-reviews"
 import { RiskRegisterSection, SignalSection } from "@/components/risk-register"
 import { Button } from "@/components/ui/button"
@@ -680,6 +681,15 @@ export function SecurityView({ data, appId = "", onChanged, signals = true }: { 
           <Quiet>{data.checksReason ?? "No build checks to show."}</Quiet>
         )}
       </Section>
+      {data.release && (
+        <Section
+          id="app-build-images"
+          title="Images"
+          description="The container images of the newest verified build: built once by Mynt, stored by digest and signed, and what hosting runs. The Put online sheet shows which digests are online now."
+        >
+          <BuildImagesTable release={data.release} />
+        </Section>
+      )}
       <ProductionReviewsSection appId={appId} data={data.reviews} noun={signals ? "app" : "service"} onChanged={onChanged} />
       <Section id="app-security-events" title="Security events">
         <Events events={data.events} reason={data.eventsReason} empty={signals ? "No security events for this app." : "No security events for this service."} />

@@ -151,7 +151,7 @@ export async function POST(req: Request, { params }: Params) {
       hosting: after["app"].state === "not_online" && !after["app"].error ? { ...after, app: { ...after["app"], state: "deploying", buildId: build.id, commitSha: build.commitSha } } : after,
       message: beside
         ? `Build ${build.id.slice(0, 8)} is going online beside build ${beside.slice(0, 8)}, which keeps serving. ${typeof reply?.service?.next === "string" ? reply.service.next : "Mynt tests the new build and switches to it only if it passes"}.`
-        : `Putting ${app.name} online: Mynt's hosting fetches commit ${shortCommit(build.commitSha)} from ${build.repository}, builds it and starts it. This takes a few minutes; its address shows here once it answers.`,
+        : `Putting ${app.name} online from build ${build.id.slice(0, 8)} (commit ${shortCommit(build.commitSha)} of ${build.repository}): its machine checks and starts the build's images. This takes a few minutes; its address shows here once it answers.`,
       // Where it will answer, when Mynt already says (it isn't up until the state says Online).
       address: typeof reply?.url === "string" && reply.url.startsWith("https://") ? reply.url : null,
     });

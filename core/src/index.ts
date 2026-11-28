@@ -46,6 +46,7 @@ import { initializeHealthProgram, loadFlowsFor, productHealthConfigFromEnv, Prod
 import { Keypair } from "./solana/codec.js";
 import { gateConfigFromEnv, MainnetGateService } from "./solana/mainnet-gate.js";
 import { ProductionReviewService } from "./production-reviews.js";
+import { installReleaseSigner } from "./release.js";
 import { CLUSTERS, type Cluster } from "./solana/rpc.js";
 import { readFileSync } from "node:fs";
 import { adoptVault, bootVault, ConfidentialReleases, confidentialHostFromEnv, initialiseHost, rewrapVault } from "./confidential/index.js";
@@ -202,6 +203,11 @@ const openServices = async () => {
   // Every agent's model calls are metered at the proxy, against its run's cap.
   const meter = await AgentMeter.open(db);
   for (const s of [builds, bd, desk, review, explore, gate]) s.meter = meter;
+  // Build once, deploy by digest: both sign and check releases with the key the confidential host holds, and both
+  // read the image store's settings each time they use it (image-store.ts).
+  builds.confidential = confidential;
+  hosting.confidential = confidential;
+  installReleaseSigner(confidential);
   // The production code review: the full agent code review a build needs before it goes to Production. It runs on the
   // builds' sandboxes, repository host and meter.
   const productionReviews = await ProductionReviewService.open(db, store, builds);

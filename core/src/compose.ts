@@ -2,6 +2,10 @@
 // override it adds so every service runs hardened.
 import { load } from "js-yaml";
 
+// The most a Compose document may be once Mynt has rewritten it for a release: it travels to the app's machine as
+// one setting of the deploy job, and one setting holds at most 128 KB.
+export const MAX_RELEASE_COMPOSE_BYTES = 100 * 1024;
+
 export const COMPOSE_FILES = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"] as const;
 const EXPOSE_NAME = /^[a-z][a-z0-9-]{0,19}$/;
 const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\]|::1):/;
@@ -94,6 +98,57 @@ export function checkCompose(text: string): ComposeCheck {
   if (!exposed.length && !errors.length) errors.push("No service is labelled mynt.expose (with mynt.port), so there's nothing to serve");
   if (new Set(exposed.map((e) => e.expose)).size !== exposed.length) errors.push("Two services share a mynt.expose name");
   return { errors, services, exposed, noNewPrivileges };
+}
+
+/**
+ * The app's Compose file as a machine runs it from a release: the same document, with every service Mynt's hosting
+ * starts pointed at the verified image it was built into (`images`: service name to the image's tag on the machine)
+ * and told never to pull or build, and the services hosting doesn't start (those behind a profile) left out. Nothing
+ * else changes, so what the app's Compose file says about a service (its environment, health check, volumes,
+ * hardening) is what runs. JSON, which is valid Compose YAML.
+ *
+ * A machine that runs a release has the images and this document, never the source, so what a service would read
+ * from a file in the repository isn't there: env_file and file-based configs and secrets are refused, by name.
+ */
+export function releaseCompose(text: string, images: Record<string, string>): { text: string; errors: string[] } {
+  const errors: string[] = [];
+  let doc: unknown;
+  try {
+    doc = load(text);
+  } catch (e) {
+    return { text: "", errors: [`The compose file isn't valid YAML: ${(e as Error).message.split("\n")[0]}`] };
+  }
+  if (!isObj(doc) || !isObj(doc.services)) return { text: "", errors: ["The compose file has no services"] };
+  const services: Obj = {};
+  const dropped: string[] = [];
+  for (const [name, raw] of Object.entries(doc.services)) {
+    if (!isObj(raw)) continue;
+    if (Array.isArray(raw.profiles) && raw.profiles.length > 0) {
+      dropped.push(name);
+      continue;
+    }
+    const tag = images[name];
+    if (!tag) {
+      errors.push(`${name}: the build's release has no image for this service`);
+      continue;
+    }
+    if (raw.env_file !== undefined) errors.push(`${name}: env_file isn't available on Mynt's hosting (the machine runs the verified images, without the source): put the values under environment`);
+    const { build: _build, profiles: _profiles, ...rest } = raw;
+    services[name] = { ...rest, image: tag, pull_policy: "never" };
+  }
+  for (const kind of ["configs", "secrets"] as const) {
+    const defs = (doc as Obj)[kind];
+    if (isObj(defs)) for (const [name, d] of Object.entries(defs)) if (isObj(d) && d.file !== undefined) errors.push(`${kind}.${name}: a ${kind === "configs" ? "config" : "secret"} read from a file isn't available on Mynt's hosting (the machine runs the verified images, without the source)`);
+  }
+  // A service that waited for one hosting doesn't start no longer waits for it.
+  for (const svc of Object.values(services) as Obj[]) {
+    const d = svc.depends_on;
+    if (Array.isArray(d)) svc.depends_on = d.filter((x) => !dropped.includes(String(x)));
+    else if (isObj(d)) svc.depends_on = Object.fromEntries(Object.entries(d).filter(([k]) => !dropped.includes(k)));
+  }
+  const out = JSON.stringify({ ...(doc as Obj), services });
+  if (Buffer.byteLength(out) > MAX_RELEASE_COMPOSE_BYTES) errors.push(`The compose file is too large to hand to the app's machine (${Buffer.byteLength(out)} bytes; at most ${MAX_RELEASE_COMPOSE_BYTES})`);
+  return { text: out, errors };
 }
 
 // What Mynt layers on top: every default service without privilege escalation and limited, and each exposed

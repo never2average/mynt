@@ -128,6 +128,14 @@ The attester signs in one place only: at the end of the health check, over the f
 
 So a signature by the attester always means that the measured image opened a statement, checked it and computed that report. The report says what was checked: see [Sealed statements and snapshots](#sealed-statements-and-snapshots).
 
+**The release signer** is the second named key, `release-signer`. It signs what Mynt releases: each verified build's release manifest, its SLSA provenance and its verification summary (see [Build once: the release](apps-and-builds.md#build-once-the-release)). Unlike the attester, it signs messages Mynt's server hands it, so its signature means "Mynt's server released this", as a build system's signing identity does. `policy.json` lists it for `mynt-core` under `sign` and `public_key`, and for no one else.
+
+- On the local host and in the enclave it is derived from the root, so it is the same after every restart and never leaves the host. In the enclave its public half is bound into every attestation with the other keys.
+- On a confidential-VM container it is a key in the key service, named in the service's signing keys (`KEYHOUSE_SIGNING_KEYS`) beside the attester's. Without one, signing a release is refused (`unknown_key`) and builds on a Mynt that keeps images fail their `release` check, saying so.
+- Its public half is served at `/.well-known/mynt-release-key.pem`. Rotating it means a new root (or a new key version in the key service): releases signed before then no longer verify with the new key, and their builds must be built again to go online.
+
+Adding the key changed `policy.json` and the enclave's key list, which are part of the measured image: a service deployed before it must be [released again](#releases-and-the-48-hour-wait) before it can sign releases.
+
 ## What partners check
 
 `GET /confidential/attestation?nonce=<16 to 64 URL-safe characters>` (public; one a second per caller address, and five a second across all callers) returns the service's own answer, relayed unchanged, with the releases Mynt has announced.

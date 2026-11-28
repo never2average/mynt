@@ -1,3 +1,4 @@
+import { publishedReleaseKey, RELEASE_KEY_JSON_PATH, RELEASE_KEY_PATH } from "./release.js";
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { platformSecret } from "./platform-keys.js";
 import { clerkWebhookEvent } from "./clerk-orgs.js";
@@ -107,6 +108,18 @@ async function handle(store: Store, clerk: ClerkAuth | null, ctx: AdminContext, 
   const readOnly = req.method === "GET" || req.method === "HEAD";
   if (readOnly && (url.pathname === "/llms.txt" || url.pathname === "/.well-known/llms.txt")) {
     return sendText(req, res, 200, llmsTxt(publicBase(clerk, h.runtimeOptions, req)), TEXT_CACHE);
+  }
+  // Mynt's public release key: what signs every verified build's release manifest and provenance (release.ts). Public
+  // by design, so a release can be checked without asking Mynt for anything else.
+  if (readOnly && (url.pathname === RELEASE_KEY_PATH || url.pathname === RELEASE_KEY_JSON_PATH)) {
+    if (!ctx.confidential) return sendJson(res, 404, { error: "not_found", message: "This Mynt has no release key" });
+    try {
+      const published = await publishedReleaseKey(ctx.confidential);
+      if (url.pathname === RELEASE_KEY_JSON_PATH) return sendJson(res, 200, published, { "Cache-Control": "public, max-age=300" });
+      return sendText(req, res, 200, published.keys[0].pem, { "Content-Type": "application/x-pem-file", "Cache-Control": "public, max-age=300" });
+    } catch {
+      return sendJson(res, 503, { error: "unavailable", message: "Mynt's release key can't be read just now" });
+    }
   }
   if (readOnly && url.pathname === "/llms-full.txt") {
     return sendText(req, res, 200, await h.llmsFull(publicBase(clerk, h.runtimeOptions, req)), TEXT_CACHE);

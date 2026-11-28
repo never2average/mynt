@@ -18,10 +18,11 @@ type Check =
   | { type: "enum"; values: readonly string[] }
   | { type: "text"; pattern: RegExp; words: string; max: number }
   | { type: "list"; item: RegExp; words: string; max: number };
+const IMAGES = "Build verification and hosting (build once, deploy by digest)";
 export interface PlatformSettingSpec {
   key: string;
   default: string; // "" where Mynt has none: the setting is not set until an admin (or the environment) sets it
-  kind: "usd" | "usd_per_hour" | "usd_per_mtok" | "minutes" | "count" | "text" | "list";
+  kind: "usd" | "usd_per_hour" | "usd_per_mtok" | "minutes" | "count" | "megabytes" | "days" | "text" | "list";
   description: string;
   used_by: string;
   check: Check;
@@ -125,6 +126,42 @@ export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
     description: "The most one workspace's production code reviews may spend per calendar month, counting each review in progress at its cap",
     used_by: "Production code reviews",
     check: usd(1, 50_000),
+  },
+  // The image store (image-store.ts): where the container images Mynt verified are kept, so hosting runs those exact
+  // bytes. With its address, bucket and access key (two keys in the key vault) set, Mynt builds once and deploys by
+  // digest; until then it keeps no images and hosting builds on each app's machine.
+  {
+    key: "IMAGE_STORE_ENDPOINT",
+    default: "",
+    kind: "text",
+    description: "The image store's address: the https address of an S3-compatible object storage service, without a path or the bucket's name. Not set: Mynt keeps no images",
+    used_by: IMAGES,
+    check: { type: "text", pattern: /^https:\/\/[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?\/?$/, words: "an https address without a path, such as the one your storage provider gives for its S3-compatible API", max: 200 },
+  },
+  {
+    key: "IMAGE_STORE_BUCKET",
+    default: "",
+    kind: "text",
+    description: "The bucket verified images are kept in: one used for nothing else, private, without public access",
+    used_by: IMAGES,
+    check: { type: "text", pattern: /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, words: "a bucket name: 3 to 63 lower-case letters, digits, dots and dashes", max: 63 },
+  },
+  {
+    key: "IMAGE_STORE_REGION",
+    default: "us-east-1",
+    kind: "text",
+    description: "The region requests to the image store are signed for, as the storage provider names it (some take any value; one names it auto)",
+    used_by: IMAGES,
+    check: { type: "text", pattern: /^[a-z0-9][a-z0-9-]{1,39}$/, words: "a region name: lower-case letters, digits and dashes", max: 40 },
+  },
+  { key: "IMAGE_MAX_MB", default: "2048", kind: "megabytes", description: "The largest one image archive may be; a build with a larger image fails its image stage and says so", used_by: IMAGES, check: { type: "number", min: 16, max: 5000, integer: true } },
+  {
+    key: "IMAGE_KEEP_DAYS",
+    default: "14",
+    kind: "days",
+    description: "How long a verified build's images are kept when nothing runs them. What is online, the build that was online before it, and each app's newest verified build are kept whatever their age",
+    used_by: IMAGES,
+    check: { type: "number", min: 1, max: 365, integer: true },
   },
 ];
 const SPEC = new Map(PLATFORM_SETTINGS.map((s) => [s.key, s]));

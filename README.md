@@ -38,7 +38,8 @@ Changing a product means composing it again, not rebuilding it. Add a part, chan
 
 Agents do the work on Mynt: designing, pricing, building, reviewing, prospecting. Not one of them grades its own work.
 
-- **Every build is verified in a clean sandbox the agent never touched.** Tests, lint and types, a secrets scan, a dependency audit, a software bill of materials (SBOM) and every required disclosure are checked before a pull request is opened. A failed check blocks the pull request.
+- **Every build is verified in a clean sandbox the agent never touched.** Tests, lint and types, a secrets scan, a dependency audit, a software bill of materials (SBOM), a scan of every container image and every required disclosure are checked before a pull request is opened. A failed check blocks the pull request.
+- **What is verified is what runs.** With an image store set up, each image is built once, stored by its digest and signed by Mynt, with a signed SLSA provenance statement (Build L2). Hosting builds nothing: an app's machine checks Mynt's signature and each image's digest before it starts them, and refuses on a mismatch.
 - **An independent security audit runs when the operator turns it on** (`BUILD_AUDIT=maxwell`). It is off by default, and it is separate from the checks above, which always run.
 - **Agents are steered by folders, not by prompts in code.** Each agent's instructions, skills and scripts live in `core/workspaces/<agent>/`, which becomes its working directory. Its skills are human-written ones found on GitHub and vendored with their licence and source.
 - **Secrets never enter a sandbox or a hosted app.** Agents reach the model through Mynt's proxy with a token that dies with the run. A hosted app sends a placeholder, and the real key is added on the way out.

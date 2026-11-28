@@ -12,25 +12,81 @@ const SYFT_VERSION = "1.18.1";
 const GRYPE_VERSION = "0.121.3";
 const NJSSCAN_VERSION = "1.0.1";
 const BANDIT_VERSION = "1.9.4";
+// cosign checks Mynt's signatures on a build's release the way anyone outside Mynt would (verify.sh --verify-release).
+// It never signs here: the signing key isn't in any sandbox.
+const COSIGN_VERSION = "2.5.3";
 // The sha256 of each scanner's release archive, per machine architecture. A scanner is used only when its download
 // matches the hash kept here and the release's own checksums file. Change a version and its hashes together.
 const TOOL_SHA256 = {
   gitleaks: { x64: "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba", arm64: "654c935542c89f565aabe7bf7c6c500830f116c114f0aeb509d2460c1ac2e6da" },
   syft: { amd64: "066c251652221e4d44fcc4d115ce3df33a91769da38c830a8533199db2f65aab", arm64: "cd228306e5cb0654baecb454f76611606b84899d27fa9ceb7da4df46b94fe84e" },
   grype: { amd64: "e9da18cc1429e786722e32161288103600efffd8e483c90761f90485bd1bec85", arm64: "b7815598d48da78bfd16f5b98ef28e1bb09c03d34fc8c3e350f99b6ccb3c7cba" },
+  // The release's own binaries (cosign-linux-<arch>), as its cosign_checksums.txt lists them.
+  cosign: { amd64: "783b5d6c74105401c63946c68d9b2a4e1aab3c8abce043e06b8510b02b623ec9", arm64: "bffabe4cf183122b7de3111257a863c99e7dc6cf1093bfd7bf961de1795589b8" },
 };
 // The pinned tools of Mynt's checks, for the docs and for the pipeline evidence Mynt shows its auditor.
-export const VERIFY_TOOLS = { gitleaks: GITLEAKS_VERSION, syft: SYFT_VERSION, grype: GRYPE_VERSION, njsscan: NJSSCAN_VERSION, bandit: BANDIT_VERSION } as const;
+export const VERIFY_TOOLS = { gitleaks: GITLEAKS_VERSION, syft: SYFT_VERSION, grype: GRYPE_VERSION, njsscan: NJSSCAN_VERSION, bandit: BANDIT_VERSION, cosign: COSIGN_VERSION } as const;
+// Where the image stage leaves each image's archive (verify.sh --images), and where Mynt puts a release's signed
+// files for cosign to check (verify.sh --verify-release).
+export const VERIFY_RELEASE_DIR = `${VERIFY_DIR}/release`;
 
 export const VERIFY_SCRIPT = String.raw`#!/usr/bin/env bash
 # Mynt build verification. Usage: verify.sh <source-url> <sha256>  |  verify.sh --audit-copy <sha256>  |  verify.sh --rehash
-#   |  verify.sh --review-copy <archive-url> <header-file>
+#   |  verify.sh --review-copy <archive-url> <header-file>  |  verify.sh --images <sha256> [max-archive-bytes]
+#   |  verify.sh --verify-release
 # The paths can be moved for Mynt's own tests of this script; in a verification sandbox nothing sets them.
 V=$MYNT_VERIFY_DIR; [ -n "$V" ] || V=${VERIFY_DIR}
 APP=$MYNT_VERIFY_APP; [ -n "$APP" ] || APP=${VERIFY_APP}
 AUDIT=$MYNT_VERIFY_AUDIT_SRC; [ -n "$AUDIT" ] || AUDIT=${VERIFY_AUDIT_SRC}
 set -uo pipefail
 mkdir -p "$V/bin"
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# Fetch a release binary and check it against the hash Mynt pinned for it and the release's published checksums.
+fetch_tool() { # name version url-base asset checksums-asset sha256
+  local name=$1 version=$2 base=$3 asset=$4 sums=$5 want=$6
+  [ -n "$want" ] || return 1
+  curl -fsSL "$base/$asset" -o "$V/$asset" && curl -fsSL "$base/$sums" -o "$V/$sums" || return 1
+  [ "$(sha256sum "$V/$asset" | cut -d' ' -f1)" = "$want" ] || return 1
+  (cd "$V" && grep " $asset\$" "$sums" | sha256sum -c - >/dev/null) || return 1
+  # A release that ships the program itself (no archive) is installed as it is.
+  case "$asset" in *.tar.gz) tar -xzf "$V/$asset" -C "$V/bin" "$name";; *) install -m 755 "$V/$asset" "$V/bin/$name";; esac
+}
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64) GA=x64; SA=amd64; GITLEAKS_SHA=${TOOL_SHA256.gitleaks.x64}; SYFT_SHA=${TOOL_SHA256.syft.amd64}; GRYPE_SHA=${TOOL_SHA256.grype.amd64}; COSIGN_SHA=${TOOL_SHA256.cosign.amd64};;
+  aarch64|arm64) GA=arm64; SA=arm64; GITLEAKS_SHA=${TOOL_SHA256.gitleaks.arm64}; SYFT_SHA=${TOOL_SHA256.syft.arm64}; GRYPE_SHA=${TOOL_SHA256.grype.arm64}; COSIGN_SHA=${TOOL_SHA256.cosign.arm64};;
+  *) GA=$ARCH; SA=$ARCH; GITLEAKS_SHA=; SYFT_SHA=; GRYPE_SHA=; COSIGN_SHA=;;
+esac
+need_syft() { [ -x "$V/bin/syft" ] || fetch_tool syft ${SYFT_VERSION} "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}" "syft_${SYFT_VERSION}_linux_$SA.tar.gz" "syft_${SYFT_VERSION}_checksums.txt" "$SYFT_SHA"; }
+need_grype() { [ -x "$V/bin/grype" ] || fetch_tool grype ${GRYPE_VERSION} "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}" "grype_${GRYPE_VERSION}_linux_$SA.tar.gz" "grype_${GRYPE_VERSION}_checksums.txt" "$GRYPE_SHA"; }
+
+# --- container images: what the app ships as containers is built from a fresh extraction of the verified archive
+# (the same build context each time), then each image gets a CycloneDX SBOM (syft) and a vulnerability scan (grype
+# over that SBOM). With a size limit it is also exported: one archive per image, which is what Mynt stores, signs and
+# hosting runs. images.py (src/verify-images.ts) says what is and isn't covered.
+HAS_IMAGES=0
+has_images() { HAS_IMAGES=0; for f in compose.yaml compose.yml docker-compose.yaml docker-compose.yml Dockerfile; do [ -f "$V/image-src/$f" ] && HAS_IMAGES=1; done; }
+image_stage() { # tag max-archive-bytes ("" when the images aren't kept)
+  local tag=$1 max=$2
+  IMG_SRC="$V/image-src"; rm -rf "$IMG_SRC"; mkdir -p "$IMG_SRC" && tar -xzf "$V/app.tgz" -C "$IMG_SRC"
+  cat > "$V/images.py" <<'MYNT_IMAGES_PY'
+${VERIFY_IMAGES_SCRIPT}
+MYNT_IMAGES_PY
+  rm -rf "$V/images.json" "$V/release"
+  has_images
+  if [ "$HAS_IMAGES" = 0 ]; then
+    python3 "$V/images.py" "$IMG_SRC" "$V" "$V/bin/syft" "$V/bin/grype" >"$V/images.log" 2>&1
+  elif ! need_syft; then
+    echo "could not install a verified syft" >"$V/images.log"
+  elif ! need_grype; then
+    echo "could not install a verified grype" >"$V/images.log"
+  elif [ -n "$max" ]; then
+    python3 "$V/images.py" "$IMG_SRC" "$V" "$V/bin/syft" "$V/bin/grype" --syft-version ${SYFT_VERSION} --grype-version ${GRYPE_VERSION} --tag "$tag" --export "$V/release" --max-bytes "$max" >"$V/images.log" 2>&1
+  else
+    python3 "$V/images.py" "$IMG_SRC" "$V" "$V/bin/syft" "$V/bin/grype" --syft-version ${SYFT_VERSION} --grype-version ${GRYPE_VERSION} --tag "$tag" >"$V/images.log" 2>&1
+  fi
+}
 
 # The audit must leave the source untouched. The auditor reads its own copy of the verified archive, extracted
 # fresh once Mynt's checks have finished and made read-only, so nothing it runs incidentally (git status, a
@@ -117,6 +173,55 @@ PY
   exit 0
 fi
 
+# Mynt's image stage, a run of its own before any of the app's code runs on this machine (the app's Dockerfiles run
+# only inside build containers): every image the app ships is built once, listed, scanned and, when Mynt keeps
+# images (a size limit is given), exported. Mynt reads images.json back as soon as this exits and stores the
+# archives itself, so what it records can't be changed by anything the checks run afterwards.
+if [ "$#" -gt 0 ] && [ "$1" = "--images" ]; then
+  [ "$(sha256sum "$V/app.tgz" | cut -d' ' -f1)" = "$2" ] || { echo "source checksum mismatch" >&2; exit 2; }
+  rm -f "$V/images.done"
+  T1=$(now)
+  MAX=""; [ "$#" -ge 3 ] && MAX="$3"
+  image_stage "$(printf '%s' "$2" | cut -c1-12)" "$MAX"
+  echo "$T1" > "$V/images.done"
+  echo "images"
+  exit 0
+fi
+
+# A release Mynt signed, checked with cosign as anyone outside Mynt would check it. Mynt wrote these files itself
+# (the manifest, its signature, the provenance envelope and the public key); the archives are the ones the image
+# stage exported. This is a second opinion on the formats and the signatures: Mynt's server has already verified
+# them itself, and an app's machine verifies them again before it starts anything.
+if [ "$#" -gt 0 ] && [ "$1" = "--verify-release" ]; then
+  R="$V/release"; OUT="$V/release-check.json"; LOG="$V/release-check.log"; : > "$LOG"
+  result() { python3 -c 'import json,sys; json.dump({"ok": sys.argv[1] == "ok", "detail": sys.argv[2][-1200:], "tool": "cosign", "tool_version": sys.argv[3], "archives": int(sys.argv[4])}, open(sys.argv[5], "w"))' "$1" "$2" "${COSIGN_VERSION}" "$3" "$OUT"; }
+  for f in SHA256SUMS SHA256SUMS.sig provenance.dsse.json mynt-release-key.pem; do
+    [ -s "$R/$f" ] || { result fail "the release has no $f" 0; exit 0; }
+  done
+  if ! fetch_tool cosign ${COSIGN_VERSION} "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}" "cosign-linux-$SA" "cosign_checksums.txt" "$COSIGN_SHA"; then
+    result fail "could not install a verified cosign" 0; exit 0
+  fi
+  if ! "$V/bin/cosign" verify-blob --key "$R/mynt-release-key.pem" --signature "$R/SHA256SUMS.sig" --insecure-ignore-tlog=true "$R/SHA256SUMS" >>"$LOG" 2>&1; then
+    result fail "cosign verify-blob refused the manifest's signature: $(tail -c 500 "$LOG")" 0; exit 0
+  fi
+  N=0
+  for a in "$R"/*.tar.gz; do
+    [ -f "$a" ] || continue
+    name=$(basename "$a")
+    grep -qxF "$(sha256sum "$a" | cut -d' ' -f1)  $name" "$R/SHA256SUMS" || { result fail "$name isn't the archive the signed manifest lists" "$N"; exit 0; }
+    if ! "$V/bin/cosign" verify-blob-attestation --key "$R/mynt-release-key.pem" --signature "$R/provenance.dsse.json" --type slsaprovenance1 --insecure-ignore-tlog=true "$a" >>"$LOG" 2>&1; then
+      result fail "cosign verify-blob-attestation refused the provenance for $name: $(tail -c 500 "$LOG")" "$N"; exit 0
+    fi
+    N=$((N + 1))
+  done
+  # A build that ships no image is a release of its source: the provenance names the source package.
+  if [ "$N" = 0 ] && ! "$V/bin/cosign" verify-blob-attestation --key "$R/mynt-release-key.pem" --signature "$R/provenance.dsse.json" --type slsaprovenance1 --insecure-ignore-tlog=true "$V/app.tgz" >>"$LOG" 2>&1; then
+    result fail "cosign verify-blob-attestation refused the provenance for the source package: $(tail -c 500 "$LOG")" 0; exit 0
+  fi
+  result ok "cosign ${COSIGN_VERSION} verified Mynt's signature on the release manifest and the signed SLSA provenance of $N image archive(s) with Mynt's published key" "$N"
+  exit 0
+fi
+
 # Mynt fetches the source first, alone, and reads this run's answer itself: whether the hash-verified source has
 # an Anchor workspace. Nothing from the source runs here.
 if [ "$#" -gt 0 ] && [ "$1" = "--fetch" ]; then
@@ -158,19 +263,8 @@ trap finish EXIT
 # What produced each check: the tool and its version, the command, the bar it holds the build to, and when it ran.
 # Mynt reads this back with the report and writes its pipeline evidence for the auditor from the two.
 RUNS="$V/pipeline.jsonl"; : > "$RUNS"
-now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 ran() { # check tool version command threshold started-at
   python3 -c 'import json,sys,time; a=sys.argv; print(json.dumps({"check": a[1], "tool": a[2], "tool_version": a[3].strip(), "command": a[4], "threshold": a[5], "started_at": a[6], "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))' "$@" >> "$RUNS"
-}
-
-# Fetch a release binary and check it against the hash Mynt pinned for it and the release's published checksums.
-fetch_tool() { # name version url-base asset checksums-asset sha256
-  local name=$1 version=$2 base=$3 asset=$4 sums=$5 want=$6
-  [ -n "$want" ] || return 1
-  curl -fsSL "$base/$asset" -o "$V/$asset" && curl -fsSL "$base/$sums" -o "$V/$sums" || return 1
-  [ "$(sha256sum "$V/$asset" | cut -d' ' -f1)" = "$want" ] || return 1
-  (cd "$V" && grep " $asset\$" "$sums" | sha256sum -c - >/dev/null) || return 1
-  tar -xzf "$V/$asset" -C "$V/bin" "$name"
 }
 
 # --- source ---
@@ -186,8 +280,11 @@ has_script() { [ -f package.json ] && node -e "process.exit((require('./package.
 # --- tests ---
 T0=$(now)
 if has_script test; then
-  ran_tests() { ran tests npm "$(npm --version 2>/dev/null)" "npm ci (npm install without a lockfile), then npm test" "the app's own test suite must pass" "$T0"; }
-  if (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) >"$V/install.log" 2>&1 && npm test >"$V/tests.log" 2>&1; then
+  ran_tests() { ran tests npm "$(npm --version 2>/dev/null)" "npm ci from the committed package-lock.json, then npm test" "the app's own test suite must pass; a package.json without a lockfile fails" "$T0"; }
+  # The lockfile is what makes every install of this source the same versions: without one nothing is installed.
+  if [ ! -f package-lock.json ]; then
+    check tests fail "package.json has no package-lock.json. Commit the lockfile (npm install writes it): Mynt installs with npm ci, so every install of this source is of the same versions"
+  elif npm ci --no-audit --no-fund >"$V/install.log" 2>&1 && npm test >"$V/tests.log" 2>&1; then
     check tests pass "npm test passed"
   else
     check tests fail "$(tail -c 1500 "$V/tests.log" 2>/dev/null || tail -c 1500 "$V/install.log")"
@@ -215,12 +312,6 @@ else check lint_typecheck fail "$(tail -c 1500 "$V"/lint.log "$V"/typecheck.log 
 [ "$LINT_RAN" = 0 ] || ran lint_typecheck npm "$(npm --version 2>/dev/null)" "the app's lint and typecheck scripts (tsc --noEmit when it has neither)" "both must pass" "$T0"
 
 # --- secrets ---
-ARCH=$(uname -m)
-case "$ARCH" in
-  x86_64) GA=x64; SA=amd64; GITLEAKS_SHA=${TOOL_SHA256.gitleaks.x64}; SYFT_SHA=${TOOL_SHA256.syft.amd64}; GRYPE_SHA=${TOOL_SHA256.grype.amd64};;
-  aarch64|arm64) GA=arm64; SA=arm64; GITLEAKS_SHA=${TOOL_SHA256.gitleaks.arm64}; SYFT_SHA=${TOOL_SHA256.syft.arm64}; GRYPE_SHA=${TOOL_SHA256.grype.arm64};;
-  *) GA=$ARCH; SA=$ARCH; GITLEAKS_SHA=; SYFT_SHA=; GRYPE_SHA=;;
-esac
 T0=$(now)
 if fetch_tool gitleaks ${GITLEAKS_VERSION} "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}" "gitleaks_${GITLEAKS_VERSION}_linux_$GA.tar.gz" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" "$GITLEAKS_SHA"; then
   GIT_FLAG=""; [ -d .git ] || GIT_FLAG="--no-git"
@@ -315,31 +406,21 @@ ran static_scan "njsscan, bandit" "njsscan ${NJSSCAN_VERSION}, bandit ${BANDIT_V
 
 # --- SBOM of the source (syft, CycloneDX). Its check is written below, once the images have theirs.
 T0=$(now); SBOM_SRC=""; SBOM_ERR=""
-if fetch_tool syft ${SYFT_VERSION} "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}" "syft_${SYFT_VERSION}_linux_$SA.tar.gz" "syft_${SYFT_VERSION}_checksums.txt" "$SYFT_SHA" \
+if need_syft \
    && "$V/bin/syft" "dir:$APP" -o "cyclonedx-json=$V/sbom.json" -q >"$V/sbom.log" 2>&1; then
   SBOM_SRC=$(python3 -c 'import json,sys; n=len(json.load(open(sys.argv[1])).get("components") or []); print(n) if n else sys.exit(1)' "$V/sbom.json" 2>/dev/null) || SBOM_ERR="the source SBOM has no components"
 else
   SBOM_ERR="$(tail -c 800 "$V/sbom.log" 2>/dev/null)"; [ -n "$SBOM_ERR" ] || SBOM_ERR="could not install a verified syft"
 fi
 
-# --- container images: what the app ships as containers is built here from a fresh extraction of the verified
-# archive (the same build context the app's own machine gets), then each image gets a CycloneDX SBOM (syft) and a
-# vulnerability scan (grype over that SBOM). images.py (src/verify-images.ts) says what is and isn't covered.
-T1=$(now)
-IMG_SRC="$V/image-src"; rm -rf "$IMG_SRC"; mkdir -p "$IMG_SRC" && tar -xzf "$V/app.tgz" -C "$IMG_SRC"
-cat > "$V/images.py" <<'MYNT_IMAGES_PY'
-${VERIFY_IMAGES_SCRIPT}
-MYNT_IMAGES_PY
-rm -f "$V/images.json"
-HAS_IMAGES=0; for f in compose.yaml compose.yml docker-compose.yaml docker-compose.yml Dockerfile; do [ -f "$IMG_SRC/$f" ] && HAS_IMAGES=1; done
-if [ "$HAS_IMAGES" = 0 ]; then
-  python3 "$V/images.py" "$IMG_SRC" "$V" "$V/bin/syft" "$V/bin/grype" >"$V/images.log" 2>&1
-elif [ ! -x "$V/bin/syft" ]; then
-  echo "could not install a verified syft" >"$V/images.log"
-elif ! fetch_tool grype ${GRYPE_VERSION} "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}" "grype_${GRYPE_VERSION}_linux_$SA.tar.gz" "grype_${GRYPE_VERSION}_checksums.txt" "$GRYPE_SHA"; then
-  echo "could not install a verified grype" >"$V/images.log"
+# --- container images. Mynt runs the image stage on its own first (verify.sh --images), before any of the app's
+# code ran on this machine, and keeps its own copy of the result; that run is used here. Run without it (Mynt's own
+# tests of this script), the stage runs now, without exporting.
+if [ -f "$V/images.done" ] && [ -f "$V/images.json" ]; then
+  T1=$(cat "$V/images.done"); has_images
 else
-  python3 "$V/images.py" "$IMG_SRC" "$V" "$V/bin/syft" "$V/bin/grype" --syft-version ${SYFT_VERSION} --grype-version ${GRYPE_VERSION} >"$V/images.log" 2>&1
+  T1=$(now)
+  image_stage "$(printf '%s' "$WANT" | cut -c1-12)" ""
 fi
 python3 - "$V/images.json" "$V/images.log" "$CHECKS" "$SBOM_SRC" "$SBOM_ERR" <<'PY'
 import json, sys
@@ -370,7 +451,7 @@ with open(out, "a") as f:
 PY
 ran sbom syft ${SYFT_VERSION} "syft over the source folder and over each built image, CycloneDX JSON" "an SBOM with components for the source and for every image must exist" "$T0"
 if [ "$HAS_IMAGES" = 1 ]; then
-  ran image_scan grype ${GRYPE_VERSION} "docker build of each image the app ships, from the verified source; syft for its SBOM; grype over that SBOM" "a high or critical vulnerability with a fix available fails; one with no fix yet is a warning" "$T1"
+  ran image_scan grype ${GRYPE_VERSION} "docker build of each image the app ships, once, from the verified source; syft for its SBOM; grype over that SBOM; docker save of the same image when Mynt keeps images" "a high or critical vulnerability this build's Dockerfile can fix fails; two written exceptions are warnings, each listed by id: no fixed version published yet, and a library compiled into a program by the base image's publisher" "$T1"
 else
   ran image_scan "" "" "looked for a Compose file or a Dockerfile at the root of the source" "nothing to scan: the build ships no container image" "$T1"
 fi

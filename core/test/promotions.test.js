@@ -270,7 +270,7 @@ test("production checks: hosting, a live key, webhooks verified, no open finding
   const get = () => w.ana.call("get_promotion_checks", { app_id: app.id, to_stage: "production" });
   let r = await get();
   assert.equal(r.data.from_stage, "staging");
-  assert.deepEqual(r.data.checks.map((c) => c.id), ["build_verified", "audit_passed", "hosting_healthy", "licences", "program_agreements", "webhooks", "audit_findings", "production_code_review", "program_gate"]);
+  assert.deepEqual(r.data.checks.map((c) => c.id), ["build_verified", "audit_passed", "hosting_healthy", "signed_images", "licences", "program_agreements", "webhooks", "audit_findings", "production_code_review", "program_gate"]);
   assert.equal(check(r, "hosting_healthy").status, "fail", "production runs on Mynt's hosting");
   // No target states: production fails it, even for an app on no regulated products.
   assert.equal(check(r, "licences").status, "fail");
@@ -709,4 +709,106 @@ test("licences: every product covered by a licence in force in each target state
   assert.ok(exp, JSON.stringify(att));
   assert.equal(exp.href, "/licences");
   assert.equal(exp.severity, "medium");
+});
+
+test("production runs the images Mynt verified and signed: a warning on a Mynt with no image store, required once it has one, for the promotion and for each deploy", async () => {
+  const { randomBytes } = await import("node:crypto");
+  process.env.MYNT_VAULT_KEY ??= randomBytes(32).toString("base64");
+  const { LocalConfidentialHost } = await import("../dist/confidential/local.js");
+  const { installReleaseSigner, releaseKey } = await import("../dist/release.js");
+  const { getRelease } = await import("../dist/build-releases.js");
+  const { productionDeployBlockers } = await import("../dist/promotions.js");
+  const { giveRelease, memoryImageStore } = await import("./release-standins.js");
+  const w = await setup();
+  const app = await w.newApp();
+  const b = await w.build(app.id);
+  await w.setStage(app.id, "staging");
+  await w.host(app.id, b, "running");
+  await w.ana.call("set_app_target_states", { app_id: app.id, states: ["us-ny"] });
+  const get = async () => {
+    const r = await w.ana.call("get_promotion_checks", { app_id: app.id, to_stage: "production" });
+    return { can: r.data.can_promote, c: check(r, "signed_images") };
+  };
+  // No image store: nothing is kept or signed, so there is nothing to pass or fail. Said, and not a blocker.
+  let r = await get();
+  assert.deepEqual([r.c.label, r.c.status, r.can], ["Runs the images Mynt verified and signed", "warn", true]);
+  assert.match(r.c.detail, /^This Mynt has no image store, so it keeps no images: hosting builds each app on its own machine from the verified commit, and nothing is signed\./);
+
+  // With an image store set up, it is required.
+  const STORE = { IMAGE_STORE_ENDPOINT: "https://objects.example", IMAGE_STORE_BUCKET: "mynt-images-test", IMAGE_STORE_ACCESS_KEY_ID: "test-access-key-id", IMAGE_STORE_SECRET_ACCESS_KEY: "test-secret-access-key-not-real" };
+  const host = new LocalConfidentialHost();
+  Object.assign(process.env, STORE);
+  installReleaseSigner(host);
+  try {
+    const key = await releaseKey(host);
+    const images = memoryImageStore();
+    r = await get();
+    assert.deepEqual([r.c.status, r.can], ["fail", false]);
+    assert.match(r.c.detail, new RegExp(`^Build ${b.slice(0, 8)} has no signed release: it was verified before Mynt built images once and kept them\\. Build again from it \\(continue_from\\)`));
+    assert.equal(r.c.fix.tool, "start_build");
+
+    // Signed, but the build never ended verified: no verification summary.
+    await giveRelease(w.db, images, host, b, { appId: app.id, released: false });
+    r = await get();
+    assert.match(r.c.detail, /release doesn't verify with Mynt's release key: it has no verification summary signed by Mynt \(the build didn't end verified\)/);
+    await giveRelease(w.db, images, host, b, { appId: app.id });
+    const release = await getRelease(w.db, b);
+
+    // Released, but what is online was built on the machine, not run from the store.
+    r = await get();
+    assert.deepEqual([r.c.status, r.can], ["fail", false]);
+    assert.match(r.c.detail, /2 image\(s\) built once, signed by Mynt \(release key [0-9a-f]{12}\), with a signed provenance statement\. What is online was built on the app's machine, not run from Mynt's image store: put the verified build online again$/);
+    assert.equal(r.c.fix.tool, "deploy_app");
+
+    // Online from the release, as the machine verified and loaded it: pass, with the digests.
+    const online = (over = {}) => ({
+      build_id: b,
+      key_id: key.key_id,
+      manifest_sha256: "0".repeat(64),
+      images: release.images.map((i) => ({ service: i.service, image_digest: i.image_id, archive_sha256: i.archive.sha256, archive_bytes: i.archive.size, tag: `mynt-release/${i.name}:x` })),
+      verified_on_machine_at: "2026-11-28T11:00:00.000Z",
+      loaded: release.images.map((i) => ({ tag: `mynt-release/${i.name}:x`, archive_sha256: i.archive.sha256, image_id: i.image_id })),
+      ...over,
+    });
+    const setOnline = (o) => w.pg.query("UPDATE financial_products.hosted_apps SET release = $2 WHERE app_id = $1", [app.id, JSON.stringify(o)]);
+    await setOnline(online());
+    r = await get();
+    assert.deepEqual([r.c.status, r.can], ["pass", true], r.c.detail);
+    assert.match(r.c.detail, new RegExp(`Its machine checked Mynt's signature on 2026-11-28 and runs exactly those images \\(api ${release.images[0].archive.sha256.slice(0, 12)}, web ${release.images[1].archive.sha256.slice(0, 12)}\\)$`));
+
+    // What is online differs from the release: another archive, one image fewer, another build's, or not reported yet.
+    await setOnline(online({ loaded: [{ tag: "t", archive_sha256: "f".repeat(64), image_id: "sha256:x" }, online().loaded[1]] }));
+    assert.match((await get()).c.detail, /What is online doesn't match it: api\. Put the verified build online again$/);
+    await setOnline(online({ loaded: [online().loaded[0]] }));
+    assert.equal((await get()).c.status, "fail");
+    await setOnline(online({ build_id: randomUUID() }));
+    assert.match((await get()).c.detail, /What is online is build [0-9a-f]{8}'s release, not this one's$/);
+    await setOnline(online({ verified_on_machine_at: null, loaded: null }));
+    r = await get();
+    assert.deepEqual([r.c.status, r.can], ["pending", false]);
+    await setOnline(online());
+
+    // The record was altered after signing: refused here too, whatever the row says.
+    await w.pg.query("UPDATE financial_products.build_releases SET images = jsonb_set(images, '{0,image_id}', to_jsonb($2::text)) WHERE build_id = $1", [b, `sha256:${"e".repeat(64)}`]);
+    assert.match((await get()).c.detail, /its provenance doesn't name api's image digest/);
+    await giveRelease(w.db, images, host, b, { appId: app.id });
+    assert.equal((await get()).c.status, "pass");
+
+    // Promoted. The deploy gate then asks the same of each build before it goes online: signed and released.
+    assert.equal((await w.ana.call("promote_app", { app_id: app.id, to_stage: "production" })).isError, false);
+    const live = await w.store.getApp(app.id);
+    assert.deepEqual(await productionDeployBlockers(w.store, live, b), []);
+    const unsigned = await w.build(app.id);
+    const blockers = await productionDeployBlockers(w.store, live, unsigned);
+    assert.deepEqual(blockers.map((c) => [c.id, c.status]), [["signed_images", "fail"]]);
+    assert.match(blockers[0].detail, /has no signed release/);
+    await giveRelease(w.db, images, host, unsigned, { appId: app.id, seed: "next" });
+    assert.deepEqual(await productionDeployBlockers(w.store, live, unsigned), []);
+    // Without the release key the signatures can't be checked: never a pass.
+    installReleaseSigner(null);
+    assert.match((await productionDeployBlockers(w.store, live, unsigned))[0].detail, /release key can't be read just now/);
+  } finally {
+    for (const k of Object.keys(STORE)) delete process.env[k];
+    installReleaseSigner(null);
+  }
 });

@@ -23,7 +23,8 @@ and the provider's hosted flows do the regulated steps.
 
 - `rollup` is pinned to 4.68.5 (`overrides` in `package.json`): 4.68.6 fails to parse `react-dom/client` on Alpine (musl), which the web image builds on ("Code is nested too deeply"). Remove the override once a later Rollup builds the web image again.
 - Base images in the Dockerfiles are pinned by digest (`image:tag@sha256:…`), so every build of a commit starts from the same bytes. To move one, change its tag and its digest together: `docker buildx imagetools inspect <image>:<tag>` prints the digest. The stage that ships also takes Alpine's security updates (`apk upgrade`).
-- Commit `package-lock.json`: the images install with `npm ci` when it is there, so they get the versions that were tested.
+- Keep `package-lock.json` committed and in step: the images and Mynt's checks install with `npm ci`, which fails without it. After changing a dependency, run `npm install` and commit the lockfile with the change.
+- `.github/dependabot.yml` asks for weekly update pull requests for the npm dependencies and for each Dockerfile's base image (tag and digest together). An update reaches hosting only as a new build that passes Mynt's checks.
 
 ## Checks
 

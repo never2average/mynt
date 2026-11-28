@@ -1,5 +1,5 @@
 {
-  "$comment": "Part of the measured image: changing it changes the image digest, which partners see and Mynt announces 48 hours ahead. callers: by client certificate common name. sign: the keys a caller may have sign a message it hands over (sealed: a private key Mynt stored sealed here); the health-attester key is never among them, whatever this file says (keyhouse.mjs RESERVED_SIGNING_KEYS): it signs only the report the health check computed. public_key: the named keys whose public half a caller may read. purposes: whether what's sealed for each may ever come back out (core/src/confidential/host.ts PURPOSES must agree: test/confidential.test.js checks).",
+  "$comment": "Part of the measured image: changing it changes the image digest, which partners see and Mynt announces 48 hours ahead. callers: by client certificate common name. sign: the keys a caller may have sign a message it hands over (sealed: a private key Mynt stored sealed here; release-signer: the named key that signs what Mynt releases, a build's image digests and its provenance, core/src/release.ts); the health-attester key is never among them, whatever this file says (keyhouse.mjs RESERVED_SIGNING_KEYS): it signs only the report the health check computed. public_key: the named keys whose public half a caller may read. purposes: whether what's sealed for each may ever come back out (core/src/confidential/host.ts PURPOSES must agree: test/confidential.test.js checks).",
   "purposes": {
     "secret": { "unseal": true },
     "vault-keys": { "unseal": false },
@@ -12,8 +12,8 @@
       "init": true,
       "seal": ["secret", "signing-key", "partner-ledger"],
       "unseal": ["secret"],
-      "sign": ["sealed"],
-      "public_key": ["health-attester"],
+      "sign": ["sealed", "release-signer"],
+      "public_key": ["health-attester", "release-signer"],
       "health": true,
       "vault": ["adopt", "release"]
     }

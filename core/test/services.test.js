@@ -856,6 +856,8 @@ test("promotion checks for a service, and moving back unlists", async () => {
     ["audit_findings", production.checks[5].label, production.checks[5].status],
     ["production_code_review", "Production code review passed", "pass"],
     ["hosting_healthy", "Healthy on Mynt's hosting", "pass"],
+    // This Mynt has no image store here, so nothing is kept or signed: said, and not a blocker.
+    ["signed_images", "Runs the images Mynt verified and signed", "warn"],
   ]);
   for (const absent of ["licences", "program_agreements", "webhooks", "target_states"]) assert.ok(!production.checks.some((c) => c.id === absent), `no ${absent} check on a service`);
   assert.equal(production.needs_admin_signoff, false);
@@ -1002,4 +1004,95 @@ test("request_service_type: asked by a builder, defined from the request or decl
   assert.match((await w.dan.call("request_service_type", { ...ask, example_input: { blob: "x".repeat(9000) } })).data.error, /under 8 KB/);
   const actions = (await w.pg.query("SELECT action FROM financial_products.audit_log WHERE action IN ('request_service_type', 'decline_service_type_request') OR (action = 'define_service_type' AND details->>'from_request' IS NOT NULL) ORDER BY created_at, seq")).rows.map((r) => r.action);
   assert.deepEqual(actions, ["request_service_type", "request_service_type", "decline_service_type_request", "define_service_type"]);
+});
+
+test("a service's builds go online from their releases: in place first, then beside the serving build with a secret of its own, and back again with rollback_deploy", async () => {
+  const { randomBytes } = await import("node:crypto");
+  process.env.MYNT_VAULT_KEY ??= randomBytes(32).toString("base64");
+  const { LocalConfidentialHost } = await import("../dist/confidential/local.js");
+  const { installReleaseSigner } = await import("../dist/release.js");
+  const { getRelease } = await import("../dist/build-releases.js");
+  const { giveRelease, memoryImageStore } = await import("./release-standins.js");
+  const w = await world();
+  w.ctx.vendors.timeoutMs = 6000;
+  const images = memoryImageStore();
+  const host = new LocalConfidentialHost();
+  w.hosting.confidential = host;
+  w.hosting.imageStore = () => images;
+  installReleaseSigner(host);
+  // Nothing may be read from the repository for a release.
+  w.hosting.githubFetch = async () => assert.fail("a release deploy read the repository");
+  // Each machine answers a release job as Mynt's deploy script does once it has verified and loaded the archives
+  // (the script itself runs for real in test/hosting.test.js and test/release.test.js).
+  const run = w.provider.run.bind(w.provider);
+  w.provider.run = async (vmId, command, opts = {}) => {
+    const job = w.provider.jobs.at(-1)?.env;
+    if (command.startsWith("tail -c 8000") && job?.RELEASE_IMAGES && !w.provider.deployExit)
+      return { exitCode: 0, stdout: ["verified Mynt's signature on the release manifest", ...job.RELEASE_IMAGES.split("\n").map((l) => `image ${l.split(" ")[2]} ${l.split(" ")[0]} sha256:${"7".repeat(64)}`)].join("\n"), stderr: "" };
+    return run(vmId, command, opts);
+  };
+  try {
+    const s = await w.create();
+    const released = async (sha, seed) => {
+      const id = await w.build(s.id, sha);
+      await giveRelease(w.store.db, images, host, id, { appId: s.id, services: ["app"], compose: false, seed });
+      return id;
+    };
+    const hosted = async () => (await w.pg.query("SELECT build_id::text AS build_id, status, release FROM financial_products.hosted_apps WHERE app_id = $1", [s.id])).rows[0];
+    const jobOf = (n) => w.provider.jobs.at(n).env;
+
+    // The first build goes online in place, from its release: no source, no token, its signing secret as a setting.
+    const one = await released("a".repeat(40), "one");
+    const first = await w.ok(w.vera.call, "deploy_app", { app_id: s.id, build_id: one });
+    assert.match(first.release.from, /^Mynt's image store/);
+    await w.hosting.pending;
+    let job = jobOf(-1);
+    assert.equal(job.RELEASE_MANIFEST, (await getRelease(w.store.db, one)).manifest);
+    assert.ok(!("SOURCE_TOKEN" in job) && !("SOURCE_URL" in job));
+    assert.equal(job.COMPOSE_TEXT, "", "one image, no Compose file: run from its tag");
+    const firstSecret = job.MYNT_VENDOR_SIGNING_SECRET;
+    assert.match(firstSecret, /^mvs_[A-Za-z0-9_-]{40,}$/);
+    assert.deepEqual([(await hosted()).build_id, (await hosted()).release.build_id, (await w.offering(s.id)).status], [one, one, "conformance_passed"]);
+
+    // A newer build goes online beside it, from its own release, with a signing secret of its own, and takes over
+    // only after Mynt's conformance test passed on it.
+    const two = await released("b".repeat(40), "two");
+    const second = await w.ok(w.vera.call, "deploy_app", { app_id: s.id, build_id: two });
+    assert.deepEqual([second.beside_serving_build, second.build_id], [one, two]);
+    assert.equal(second.release.images[0].archive_sha256, (await getRelease(w.store.db, two)).images[0].archive.sha256);
+    await w.hosting.pending;
+    job = jobOf(-1);
+    assert.equal(job.RELEASE_MANIFEST, (await getRelease(w.store.db, two)).manifest);
+    const secondSecret = job.MYNT_VENDOR_SIGNING_SECRET;
+    assert.ok(secondSecret && secondSecret !== firstSecret, "the new copy has a secret of its own");
+    assert.equal(w.provider.vms.length, 2, "on a machine of its own");
+    let now = await hosted();
+    assert.deepEqual([now.build_id, now.status, now.release.build_id, now.release.loaded.length], [two, "running", two, 1], "the copy that was tested is the one serving, with the digests it loaded");
+    assert.equal((await w.offering(s.id)).app_build_id, two);
+    assert.deepEqual((await w.hosting.onlineHistory(s.id)).map((h) => [h.build_id, h.how, h.from_image_store]), [[two, "switch", true], [one, "deploy", true]]);
+    assert.deepEqual((await w.callServing((await w.offering(s.id)).id)).ok, true, "subscribers are answered by the new build, verified with its secret");
+
+    // A build with no release can't go online beside it either; the serving build stays.
+    const bare = await w.build(s.id, "c".repeat(40));
+    const refused = await w.vera.call("deploy_app", { app_id: s.id, build_id: bare });
+    assert.match(refused.data.error, /has no stored images: it was verified before Mynt built images once and kept them/);
+    assert.equal((await hosted()).build_id, two);
+    assert.equal(w.provider.vms.length, 2, "no machine was made for it");
+
+    // Rolling back: the build that served before goes online beside the serving one, from the same stored release,
+    // with a new secret, and takes over after conformance like any other build.
+    const back = await w.ok(w.vera.call, "rollback_deploy", { app_id: s.id });
+    assert.deepEqual([back.beside_serving_build, back.build_id], [two, one]);
+    await w.hosting.pending;
+    job = jobOf(-1);
+    assert.equal(job.RELEASE_MANIFEST, (await getRelease(w.store.db, one)).manifest, "the release Mynt stored for that build, not a rebuild");
+    assert.ok(![firstSecret, secondSecret].includes(job.MYNT_VENDOR_SIGNING_SECRET));
+    now = await hosted();
+    assert.deepEqual([now.build_id, now.release.build_id], [one, one]);
+    assert.equal((await w.offering(s.id)).app_build_id, one);
+    const audit = (await w.pg.query("SELECT details FROM financial_products.audit_log WHERE action = 'rollback_deploy'")).rows;
+    assert.deepEqual(audit.map((a) => [a.details.build_id, a.details.from_build_id, a.details.beside]), [[one, two, two]]);
+  } finally {
+    installReleaseSigner(null);
+  }
 });

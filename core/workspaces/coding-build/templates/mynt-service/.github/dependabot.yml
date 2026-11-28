@@ -1,0 +1,23 @@
+# Automated dependency and base-image updates (GitHub reads this file as it is; the format is GitHub's).
+# Each update arrives as a pull request. Nothing reaches hosting from one until a new Mynt build of it has passed
+# Mynt's checks and, for a service, Mynt's conformance test.
+version: 2
+updates:
+  # The api's npm dependencies, through the one lockfile at the root.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+  # Each Dockerfile's base images: the tag and the digest it is pinned by move together.
+  - package-ecosystem: "docker"
+    directory: "/api"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "docker"
+    directory: "/web"
+    schedule:
+      interval: "weekly"

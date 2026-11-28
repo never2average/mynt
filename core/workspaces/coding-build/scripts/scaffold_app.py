@@ -154,6 +154,23 @@ def lay_down_kind(dest, kind, web, expo):
                 write(os.path.join(dest, "mobile", "app", s["id"] + ".tsx"), MOBILE_SCREEN.format(**fill(s)))
 
 
+def prune_updates(path, dest):
+    """Drop the update entries of parts this app doesn't have: each entry is a block that starts at `  - package-ecosystem`
+    and names its folder on a `directory:` line."""
+    if not os.path.exists(path):
+        return
+    with open(path) as f:
+        head, *blocks = re.split(r"(?m)^(?=  - package-ecosystem:)", f.read())
+    kept = []
+    for b in blocks:
+        m = re.search(r'(?m)^    directory: "/([^"]*)"', b)
+        folder = m.group(1) if m else ""
+        if not folder or os.path.isfile(os.path.join(dest, folder, "Dockerfile")):
+            kept.append(b)
+    with open(path, "w") as f:
+        f.write(head + "".join(kept))
+
+
 def scaffold_service(dest, contract_path):
     """A service: the vendor service endpoint for one service type, checked against its contract from Mynt."""
     with open(contract_path) as f:
@@ -214,6 +231,16 @@ def main():
 
     if kind:
         lay_down_kind(a.dest, kind, web=not a.no_web, expo=not a.no_mobile and a.mobile == "expo")
+
+    # The starter's committed lockfile and update configuration are for all of its parts. Without one of them the
+    # lockfile no longer matches (npm ci would refuse it), so it goes, to be written again by npm install; and the
+    # update configuration keeps only the parts that are there.
+    whole = not a.no_web and not a.no_mobile and a.mobile == "expo"
+    lock = os.path.join(a.dest, "package-lock.json")
+    if not whole and os.path.exists(lock):
+        os.remove(lock)
+        print("package-lock.json isn't included for this set of parts: run npm install and commit the lockfile it writes (the images and Mynt's checks install with npm ci)")
+    prune_updates(os.path.join(a.dest, ".github", "dependabot.yml"), a.dest)
 
     # Keep the root workspaces list to the parts that exist.
     root = os.path.join(a.dest, "package.json")

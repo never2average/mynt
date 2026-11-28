@@ -5,9 +5,14 @@
 //
 // What it builds is what Mynt's hosting starts: every service of the root Compose file that isn't behind a profile
 // (built from its Dockerfile, or pulled when it names an image), or the root Dockerfile of an app without Compose.
-// Hosting builds the images again on the app's own machine from the same verified commit, so what is scanned here
-// is a build of the same source and Dockerfiles, not the deployed bytes; base images pinned by digest and a
-// lockfile are what keep the two the same.
+//
+// Build once. With --export, each image that was built (or pulled), listed and scanned is written out as an archive
+// (docker save, gzipped) and hashed, and the Compose file's own text is recorded. Mynt's server then streams each
+// archive into its image store, hashing it again on the way, and those bytes are what hosting loads and runs: nothing
+// is built on an app's machine. This stage runs before any of the app's code runs on the verification machine itself
+// (verify.sh --images): the app's Dockerfile runs only inside build containers. Without --export (a Mynt with no
+// image store), hosting builds the images again on the app's machine from the same verified commit, and the scan
+// here is of a build of the same source, not of the deployed bytes; the record says which.
 //
 // What fails the check is what the app's own Dockerfile can put right: a high or critical vulnerability with a fixed
 // version in a system package (upgrade it), in a package the image installs, or in a runtime the image is built on
@@ -20,7 +25,8 @@
 // read straight from their registries, and the check says exactly that (a warning at best, never a pass).
 
 export const VERIFY_IMAGES_SCRIPT = String.raw`#!/usr/bin/env python3
-"""usage: images.py <source-dir> <verify-dir> <syft> <grype> [--syft-version V] [--grype-version V]"""
+"""usage: images.py <source-dir> <verify-dir> <syft> <grype> [--syft-version V] [--grype-version V]
+       [--export DIR --max-bytes N] [--tag T]"""
 import hashlib, json, os, re, shutil, subprocess, sys, time
 
 SRC, V, SYFT, GRYPE = sys.argv[1:5]
@@ -29,7 +35,11 @@ COMPOSE_FILES = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-c
 SEVERITIES = ["critical", "high", "medium", "low", "unknown"]
 # Package types that exist only inside a compiled executable: fixing one means rebuilding that executable.
 COMPILED = ("go-module", "rust-crate")
-BUILD_SECONDS, SCAN_SECONDS = 1200, 600
+BUILD_SECONDS, SCAN_SECONDS, EXPORT_SECONDS = 1200, 600, 900
+# Where the images' archives go, when Mynt keeps them (build once): one <name>.tar.gz per image.
+EXPORT = VERSIONS.get("--export") or None
+MAX_BYTES = int(VERSIONS.get("--max-bytes") or 0)
+MAX_COMPOSE_BYTES = 256 * 1024
 os.makedirs(os.path.join(V, "sbom-images"), exist_ok=True)
 os.makedirs(os.path.join(V, "images"), exist_ok=True)
 ENV = dict(os.environ, DOCKER_BUILDKIT="1", GRYPE_CHECK_FOR_APP_UPDATE="false", SYFT_CHECK_FOR_APP_UPDATE="false",
@@ -46,6 +56,32 @@ def run(cmd, timeout, cwd=None):
         return 124, f"timed out after {timeout}s"
     except OSError as e:
         return 127, str(e)
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def export_image(ref, name):
+    """The image as one archive, exactly as the engine saves it, gzipped: (record, None) or (None, why not)."""
+    os.makedirs(EXPORT, exist_ok=True)
+    path = os.path.join(EXPORT, name + ".tar.gz")
+    code, out = run(["bash", "-c", 'set -o pipefail; docker save "$1" | gzip -1 > "$2"', "export", ref, path], EXPORT_SECONDS)
+    if code != 0:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return None, out.strip()[-300:] or "docker save failed"
+    size = os.path.getsize(path)
+    if MAX_BYTES and size > MAX_BYTES:
+        os.remove(path)
+        return None, f"its archive is {size / 1048576:.0f} MB, over the {MAX_BYTES / 1048576:.0f} MB Mynt keeps for one image"
+    return {"file": name + ".tar.gz", "path": path, "sha256": sha256_of(path), "size": size}, None
 
 
 def base_images(dockerfile):
@@ -195,10 +231,15 @@ def plan():
 def with_docker():
     targets, skipped, compose, problem = plan()
     images, problems = [], [problem] if problem else []
-    tag_suffix = hashlib.sha256(SRC.encode()).hexdigest()[:12]
+    tag_suffix = re.sub(r"[^a-z0-9]", "", (VERSIONS.get("--tag") or "").lower())[:16] or hashlib.sha256(SRC.encode()).hexdigest()[:12]
+    names = set()
     for t in targets:
         name = slug(t["service"])
-        row = {"service": t["service"], "source": t["source"]}
+        # Two services whose names differ only in punctuation still get an archive each.
+        while name in names:
+            name += "-x"
+        names.add(name)
+        row = {"service": t["service"], "name": name, "source": t["source"]}
         if t["source"] == "build":
             dockerfile = os.path.normpath(os.path.join(t["context"], t["dockerfile"]))
             ref = f"mynt-verify/{name}:{tag_suffix}"
@@ -237,9 +278,28 @@ def with_docker():
             problems.append(f'{t["service"]}: the image scan didn\'t finish: {why}')
         else:
             row["scan"] = scan
+        # Build once: the image that was just listed and scanned, written out as the archive hosting will load.
+        if EXPORT and scan and row.get("image_id"):
+            archive, why = export_image(ref, name)
+            if archive:
+                row["archive"] = archive
+            else:
+                problems.append(f'{t["service"]}: the image couldn\'t be exported: {why}')
         images.append(row)
-    return {"applicable": True, "built": True, "compose_file": compose, "images": images, "skipped": skipped, "problems": problems,
-            "coverage": "every image Mynt's hosting starts, built from the verified source: its base image, the packages its Dockerfile installs and the app's own files"}
+    exported = bool(EXPORT) and bool(images) and all(i.get("archive") for i in images)
+    compose_text = None
+    if compose:
+        try:
+            raw = open(os.path.join(SRC, compose), "rb").read()
+            if len(raw) > MAX_COMPOSE_BYTES:
+                problems.append(f"{compose} is {len(raw)} bytes, over the {MAX_COMPOSE_BYTES} Mynt keeps")
+            else:
+                compose_text = {"file": compose, "sha256": hashlib.sha256(raw).hexdigest(), "text": raw.decode("utf-8", "replace")}
+        except OSError as e:
+            problems.append(f"{compose} couldn't be read: {e}")
+    return {"applicable": True, "built": True, "exported": exported, "compose_file": compose, "compose": compose_text, "images": images, "skipped": skipped, "problems": problems,
+            "coverage": "every image Mynt's hosting starts, built once from the verified source: its base image, the packages its Dockerfile installs and the app's own files"
+                        + (". The archive of each image is what Mynt stores, signs and runs" if exported else "")}
 
 
 def without_docker():

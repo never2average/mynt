@@ -1,0 +1,65 @@
+{
+  "$comment": "Mynt's written policy for the pipeline every build goes through (core/src/verify-script.ts, verify-images.ts, release.ts). The code enforces it; this file is what the pipeline record cites (by version and sha256) and what the docs quote. core/test/build-policy.test.js fails when a check the verification runs has no gate here, or when the image scan's rule and this file disagree. Change the code and this file together, and raise the version.",
+  "kind": "mynt.build-verification-policy",
+  "version": "1.0.0",
+  "effective_from": "2026-11-28",
+  "owner": "Mynt platform admins",
+  "applies_to": "Every build of every app and service Mynt builds, before a pull request is opened and before anything can be hosted.",
+  "gates": [
+    { "check": "source", "gate": "source integrity", "tool": "sha256sum", "blocking": true, "rule": "The source that is verified is the package Mynt hashed when the coding agent finished; a package whose sha256 differs fails." },
+    { "check": "tests", "gate": "tests", "tool": "npm or pytest", "blocking": true, "rule": "The app's own test suite must exist and pass. JavaScript dependencies are installed with npm ci from the committed lockfile; a package.json without a package-lock.json fails." },
+    { "check": "lint_typecheck", "gate": "lint and types", "tool": "npm", "blocking": true, "rule": "The app's lint and typecheck scripts must pass. An app with neither is a warning." },
+    { "check": "secrets_scan", "gate": "secrets scan", "tool": "gitleaks", "blocking": true, "min_severity_to_block": "low", "rule": "Any secret in the files of the verified source fails, whatever its kind. A value in a test file that reads as a placeholder is allowed." },
+    { "check": "secrets_history", "gate": "secrets scan of the history", "tool": "gitleaks", "blocking": false, "rule": "A secret found only in the repository's history does not ship with the build: it is a warning to rotate it." },
+    { "check": "dependency_audit", "gate": "dependency vulnerabilities (SCA)", "tool": "npm audit or pip-audit", "blocking": true, "min_severity_to_block": "high", "rule": "A high or critical advisory in a production dependency fails (npm); any known vulnerability fails (Python)." },
+    { "check": "static_scan", "gate": "static analysis (SAST)", "tool": "njsscan, bandit", "blocking": true, "min_severity_to_block": "high", "rule": "A high-severity finding in shipped code fails. Test files are not scanned." },
+    { "check": "sbom", "gate": "SBOM, source and images", "tool": "syft", "blocking": true, "rule": "A CycloneDX SBOM with components must exist for the source and for every image the build ships. Each image's SBOM is kept with the build's release and named in its signed manifest and provenance." },
+    {
+      "check": "image_scan",
+      "gate": "container image vulnerability scan",
+      "tool": "grype",
+      "blocking": true,
+      "min_severity_to_block": "high",
+      "scanned": "Every image Mynt's hosting starts, as built once from the verified source: the same image whose archive is signed, stored and run.",
+      "rule": "A high or critical vulnerability that this build's Dockerfile can put right fails the build: one with a fixed version in a system package, in a package the image installs, or in the runtime the image is built on.",
+      "exceptions": [
+        {
+          "id": "no-fix-available",
+          "result": "warn",
+          "rule": "A high or critical vulnerability for which no fixed version has been published does not fail the build.",
+          "conditions": "It is listed by id, package and version in the image's scan record on every build, and it fails the build from the first build after a fixed version is published.",
+          "why": "Nothing a build can change removes it, so failing on it would stop every app on that base image without making any of them safer. What Mynt can do is make it visible on every build and stop waiving it the moment it can be fixed."
+        },
+        {
+          "id": "publisher-compiled",
+          "result": "warn",
+          "rule": "A high or critical vulnerability in a library compiled into a program that came with the base image (a Go or Rust executable its publisher built: the same library, version and file as in the base image's own SBOM) does not fail the build, even when the library itself has a fixed version.",
+          "conditions": "It is listed by id, library, version and file in the image's scan record on every build. Only a newer build of the base image by its publisher fixes it; a Dockerfile that pins a newer base image digest clears it.",
+          "why": "The app's Dockerfile cannot rebuild a program its base image's publisher compiled. The fix is a newer base image, which the starter's automated update configuration proposes."
+        }
+      ]
+    },
+    { "check": "solana_build", "gate": "verifiable program build", "tool": "solana-verify", "blocking": true, "rule": "Every Anchor workspace is built verifiably by Mynt, in a container, before any of the app's code runs on the machine." },
+    { "check": "solana_tests", "gate": "program tests", "tool": "anchor", "blocking": true, "rule": "The programs' tests must pass against the programs Mynt built." },
+    { "check": "disclosures", "gate": "required disclosures", "tool": "python3", "blocking": true, "rule": "Every disclosure the app's products require must be present in the source." },
+    { "check": "release", "gate": "signed release and provenance", "tool": "Mynt release signer, checked with cosign", "blocking": true, "rule": "When this Mynt keeps images, every image the build ships is exported once, stored by the sha256 of its archive, listed in a manifest Mynt signs, and described by a signed SLSA provenance statement. A build whose images could not be stored, signed or checked fails." }
+  ],
+  "dependency_policy": {
+    "lockfiles_required": true,
+    "sbom_required": true,
+    "sbom_format": "cyclonedx",
+    "base_images": "Pinned by digest in the starter. An image whose base is not pinned by digest is a warning, named in the scan record.",
+    "updates": "The starter carries an automated dependency and base-image update configuration (.github/dependabot.yml). Each proposed update is a pull request; it reaches hosting only as a new build that passes this policy."
+  },
+  "release": {
+    "build_once": "The images that are scanned are the images that run. Hosting never builds: it fetches each image archive by its digest, checks Mynt's signature on the release manifest and the archive's sha256, and refuses to start anything on a mismatch.",
+    "signing": "Mynt signs with one Ed25519 key that exists only inside its confidential host. The public key is published at /.well-known/mynt-release-key.pem.",
+    "provenance": "in-toto Statement v1 with a SLSA provenance v1 predicate, in a DSSE envelope; a SLSA verification summary is added when the build passes.",
+    "slsa_build_level": 2,
+    "slsa_build_level_3_missing": [
+      "The images are exported by a Mynt script that runs in the same sandbox machine, on the same container engine, as the build containers that run the app's Dockerfile. They are separated by container isolation and by order (the export runs before any of the app's code runs on the machine itself), which has not been independently assessed as the isolation Build L3 asks for.",
+      "Until the operator deploys the confidential service, the signing key is derived inside Mynt's own server process (the local confidential host), not in attested hardware.",
+      "Signatures are not recorded in a public transparency log."
+    ]
+  }
+}
