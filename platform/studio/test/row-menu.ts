@@ -11,10 +11,17 @@ export function rowMenuButton(row: Element | string): HTMLButtonElement | null {
   return (el?.matches("[data-row-actions]") ? el : (el?.querySelector("[data-row-actions]") ?? null)) as HTMLButtonElement | null;
 }
 
+// Radix hands the focus back a timer tick after a menu or a sheet closes (its focus scope's setTimeout(0)). A menu
+// opened before that tick has run loses the focus to it and, not being modal, closes at once: nobody's hands are that
+// fast, but a test's are, and how soon the tick runs depends on how busy the machine is. So the helpers let pending
+// timers run before a menu opens and after one closes.
+const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+
 /** Closes the open menu, if one is. */
 export async function closeRowMenu() {
   const open = menu();
   if (open) await act(async () => void fireEvent.keyDown(open, { key: "Escape" }));
+  await settle();
 }
 
 /** Opens a row's actions menu with the keyboard (Enter on its button) and returns its items' labels, in order. */
@@ -26,6 +33,8 @@ export async function openRowMenu(row: Element | string): Promise<string[]> {
     button.focus();
     fireEvent.keyDown(button, { key: "Enter" });
   });
+  await settle();
+  if (!menu()) throw new Error(`The actions menu of "${button.getAttribute("aria-label")}" didn't stay open`);
   return [...document.querySelectorAll("[data-row-menu] [role=menuitem]")].map((i) => i.textContent ?? "");
 }
 
