@@ -224,7 +224,7 @@ Every agent but Ask AI needs a sandbox host with allowance left, the agents' mod
 | Program red team | The same, and sandboxes that can run containers, for Mynt's verifiable Solana build. Where the red team is set to [a second model backend](solana-programs.md#the-red-teams-model-backend) (`RED_TEAM_BACKEND`), that backend's key, model and token prices: `list_benchmark_runs` says which is missing (`why_not`), and a run records the backend beside the model |
 | Ask AI | Studio's own model key, and an admin keeping the run's page open. No sandbox host |
 
-The **Task sets** tab shows each agent's needs and whether a run could start now, with the reason when it can't.
+The **Task sets** tab shows whether each agent's run could start now; a row's details have what a run needs and the reason when it can't.
 
 ## The regression gate
 

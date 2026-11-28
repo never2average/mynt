@@ -12,15 +12,18 @@
 // - Controls: what keeps it down, with Add control,
 // - Linked: what it's about, each item linked where it has a page, with Link item,
 // - History: every change from the audit trail, with the scores before → after.
-// Tabs only show; every change is a labelled button opening a sheet, which posts to the risk's own route and shows
-// Mynt's answer in its words. Whoever can't change the register (Mynt's can_manage) reads it: no action buttons but
-// Copy link. Levels, statuses and results are always in words; nothing unmeasured is ever 0. Server-renderable.
+// Tabs only show; every change opens a sheet, which posts to the risk's own route and shows Mynt's answer in its
+// words: the card's and each tab's own are labelled buttons, a row's are in its actions menu (Edit factor, Remove
+// factor, Update task, Make this a control, Update control, Retire control, Remove link). Each table fits the page:
+// one-line cells cut short with their text in a title, and the one column a row is read for (a rationale, a note,
+// what changed) wrapping. Whoever can't change the register (Mynt's can_manage) reads it: no row menus and no
+// action buttons but Copy link. Levels, statuses and results are always in words; nothing unmeasured is ever 0. Server-renderable.
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useCallback, useState } from "react"
-import { Archive, CheckCircle2, ClipboardCheck, Copy, Link2, ListPlus, Pencil, Plus, ShieldCheck, ShieldPlus, Trash2, Unlink, XCircle } from "lucide-react"
+import { CheckCircle2, ClipboardCheck, Copy, Link2, ListPlus, Plus, ShieldPlus, XCircle } from "lucide-react"
 
-import { AdminDetail, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, rowMenuOpen, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
 import { ReviewRiskSheet } from "@/components/risk-register"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -59,16 +62,23 @@ import {
   type Treatment,
 } from "@/lib/risk-detail"
 import { adminHref } from "@/lib/admin"
-import { areaOfRisk, RISK_STATUS_LABELS } from "@/lib/risk-register"
+import { areaOfRisk, RISK_CATEGORY_LABELS, RISK_STATUS_LABELS } from "@/lib/risk-register"
 
 export const RISK_DETAIL_TABS = ["scoring", "treatment", "controls", "linked", "history"] as const
 export type RiskDetailTab = (typeof RISK_DETAIL_TABS)[number]
 export const RISK_DETAIL_TAB_LABELS: Record<RiskDetailTab, string> = { scoring: "Scoring", treatment: "Treatment", controls: "Controls", linked: "Linked", history: "History" }
-export const FACTOR_HEAD = ["Factor", "Score", "Rationale", "Source", "Action"] as const
-export const TREATMENT_HEAD = ["Task", "Owner", "Due", "Status", "Progress", "Effectiveness", "Action"] as const
-export const CONTROL_HEAD = ["Control", "Kind", "Last tested", "Result", "From task", "Action"] as const
-export const LINKED_HEAD = ["Type", "Item", "Note", "Action"] as const
+export const FACTOR_HEAD = ["Factor", "Score", "Rationale", "Source", ACTIONS] as const
+export const TREATMENT_HEAD = ["Task", "Owner", "Due", "Status", "Progress", "Effectiveness", ACTIONS] as const
+export const CONTROL_HEAD = ["Control", "Kind", "Last tested", "Result", "From task", ACTIONS] as const
+export const LINKED_HEAD = ["Type", "Item", "Note", ACTIONS] as const
 export const HISTORY_HEAD = ["When", "Who", "What changed", "Score before → after"] as const
+// Each table's columns: one wraps (what the row is read for), the rest are one line; the least needed give way on
+// a narrow page or sheet.
+const FACTOR_COLS = ["w-[24%]", "w-20", WRAP, "w-[24%]", null] as const
+const TREATMENT_COLS = ["w-[24%]", `w-32 ${HIDE.wide}`, "w-36", "w-24", WRAP, `w-[20%] ${HIDE.wider}`, null] as const
+const CONTROL_COLS = [WRAP, "w-[22%]", "w-28", "w-28", `w-[18%] ${HIDE.wide}`, null] as const
+const LINKED_COLS = ["w-36", "w-[30%]", WRAP, null] as const
+const HISTORY_COLS = ["w-40", "w-[16%]", WRAP, "w-[30%]"] as const
 
 /** Where the detail's sheets post, and where it reads from: the platform admin's route for any risk an admin opens,
  * else the route under the risk's own app or product. */
@@ -100,11 +110,6 @@ type Open =
   | { sheet: "status"; status: "accepted" | "closed" }
 export type RiskDetailSheetName = Open["sheet"]
 
-const wrap = (text: React.ReactNode, key: string, more = "") => (
-  <span key={key} className={`block min-w-40 font-normal whitespace-normal ${more}`}>
-    {text}
-  </span>
-)
 const SCORES = [1, 2, 3, 4, 5]
 
 function Submit({ busy, disabled, label, name }: { busy: boolean; disabled?: boolean; label: string; name: string }) {
@@ -436,12 +441,13 @@ export function RiskDetailView({
   const copy = () => {
     void navigator.clipboard?.writeText(riskDetailLink(where, risk.id, window.location)).then(() => setCopied(true))
   }
-  const readOnly = <span className="text-muted-foreground">Read-only</span>
-  const actions = (...buttons: React.ReactNode[]) => (
-    <span key="a" className="flex flex-wrap justify-end gap-2">
-      {buttons}
-    </span>
-  )
+  // A row's actions menu, for whoever keeps the register; a reader's rows have none (the card says "Read-only for you").
+  const menu = (name: string, ...items: React.ComponentProps<typeof RowActions>["actions"]) => <RowActions key="a" name={name} actions={canManage ? items : []} />
+  // The risk's category and its mitigation, which the register's row no longer spells out.
+  const more: [string, string][] = [
+    ["Category", RISK_CATEGORY_LABELS[risk.category]],
+    ["Mitigation", risk.mitigation ?? "None recorded"],
+  ]
   const toolbar = (button: React.ReactNode) => (canManage ? <div className="flex justify-end border-b p-2">{button}</div> : null)
   const sent = action.result !== null
   return (
@@ -451,7 +457,7 @@ export function RiskDetailView({
         onBack={onBack}
         title={riskHeading(risk)}
         subtitle={`${RISK_STATUS_LABELS[risk.status]}${detail.subject.type === "platform" ? " · On Mynt's own register" : ` · On the register of ${detail.subject.type === "app" ? "the app" : "the product"} ${detail.subject.name}`}${canManage ? "" : " · Read-only for you"}`}
-        fields={riskFacts(detail).map(([label, value]) => [
+        fields={[...riskFacts(detail), ...more].map(([label, value]) => [
           label,
           <span key={label} className="block whitespace-normal" title={value} data-risk-fact={label}>
             {value}
@@ -511,31 +517,27 @@ export function RiskDetailView({
                   <p className="text-xs text-muted-foreground" data-factor-caption={kind}>
                     {factorCaption(list)}
                   </p>
-                  <div className="overflow-x-auto rounded-lg border">
+                  <div className="overflow-hidden rounded-lg border">
                     <AdminTable
                       head={FACTOR_HEAD}
+                      cols={FACTOR_COLS}
                       rowKeys={list.factors.map((f) => f.id)}
                       rows={list.factors.map((f) => [
-                        wrap(f.name, "n", "font-medium"),
+                        f.name,
                         `${f.score} of 5`,
-                        wrap(f.rationale ?? "No rationale recorded", "r"),
+                        f.rationale ?? "No rationale recorded",
                         f.source?.kind === "link" ? (
-                          <a key="s" href={f.source.url} target="_blank" rel="noreferrer" className="block max-w-56 truncate underline underline-offset-2" title={f.source.url} data-factor-source="link">
+                          <a key="s" href={f.source.url} target="_blank" rel="noreferrer" className="block truncate underline underline-offset-2" title={f.source.url} data-factor-source="link">
                             {f.source.url}
                           </a>
                         ) : (
-                          wrap(sourceWords(f.source), "s")
+                          sourceWords(f.source)
                         ),
-                        canManage
-                          ? actions(
-                              <Button key="e" size="sm" variant="outline" onClick={() => show({ sheet: "factor", kind, factor: f })} data-edit-factor={f.id}>
-                                <Pencil /> Edit factor
-                              </Button>,
-                              <Button key="r" size="sm" variant="outline" onClick={() => show({ sheet: "remove-factor", factor: f })} data-remove-factor={f.id}>
-                                <Trash2 /> Remove factor
-                              </Button>,
-                            )
-                          : readOnly,
+                        menu(
+                          f.name,
+                          { label: "Edit factor", onSelect: () => show({ sheet: "factor", kind, factor: f }), attrs: { "data-edit-factor": f.id } },
+                          { label: "Remove factor", onSelect: () => show({ sheet: "remove-factor", factor: f }), destructive: true, attrs: { "data-remove-factor": f.id } },
+                        ),
                       ])}
                       empty={`No ${FACTOR_KIND_LABELS[kind].toLowerCase()} recorded.${canManage ? " Add the first one." : ""}`}
                     />
@@ -553,30 +555,20 @@ export function RiskDetailView({
             )}
             <AdminTable
               head={TREATMENT_HEAD}
+              cols={TREATMENT_COLS}
               rowKeys={detail.treatments.map((t) => t.id)}
               rows={detail.treatments.map((t) => [
-                wrap(t.title, "t", "font-medium"),
+                t.title,
                 ownerWords(t.owner),
-                <span key="d" className="tabular-nums" data-overdue={t.overdue ? "true" : undefined}>
-                  {dueWords(t)}
-                </span>,
-                <span key="s" data-treatment-status={t.status}>
-                  {TREATMENT_STATUS_LABELS[t.status]}
-                </span>,
-                wrap(t.progressNote ?? "No progress noted", "p"),
-                wrap(`${TREATMENT_EFFECTIVENESS_LABELS[t.effectiveness]}${t.effectivenessNote ? `: ${t.effectivenessNote}` : ""}`, "e"),
-                canManage
-                  ? actions(
-                      <Button key="u" size="sm" variant="outline" onClick={() => show({ sheet: "treatment", treatment: t })} data-update-treatment={t.id}>
-                        <Pencil /> Update task
-                      </Button>,
-                      t.status === "done" && !t.isControl ? (
-                        <Button key="c" size="sm" variant="outline" onClick={() => show({ sheet: "control", fromTask: t })} data-make-control={t.id}>
-                          <ShieldCheck /> Make this a control
-                        </Button>
-                      ) : null,
-                    )
-                  : readOnly,
+                <Clip key="d" text={dueWords(t)} className="tabular-nums" data-overdue={t.overdue ? "true" : undefined} />,
+                <Clip key="s" text={TREATMENT_STATUS_LABELS[t.status]} data-treatment-status={t.status} />,
+                t.progressNote ?? "No progress noted",
+                `${TREATMENT_EFFECTIVENESS_LABELS[t.effectiveness]}${t.effectivenessNote ? `: ${t.effectivenessNote}` : ""}`,
+                menu(
+                  t.title,
+                  { label: "Update task", onSelect: () => show({ sheet: "treatment", treatment: t }), attrs: { "data-update-treatment": t.id } },
+                  t.status === "done" && !t.isControl ? { label: "Make this a control", onSelect: () => show({ sheet: "control", fromTask: t }), attrs: { "data-make-control": t.id } } : null,
+                ),
               ])}
               empty={`No treatment tasks yet.${canManage ? " Add the first one." : ""}`}
             />
@@ -590,35 +582,26 @@ export function RiskDetailView({
             )}
             <AdminTable
               head={CONTROL_HEAD}
+              cols={CONTROL_COLS}
               rowKeys={detail.controls.map((c) => c.id)}
               rows={detail.controls.map((c) => [
-                wrap(
-                  <>
-                    {c.name}
-                    {c.retired && <span className="block text-xs font-normal text-muted-foreground">Retired{c.retired.reason ? `: ${c.retired.reason}` : ""}</span>}
-                    {c.description && <span className="block text-xs font-normal text-muted-foreground">{c.description}</span>}
-                  </>,
-                  "n",
-                  "font-medium",
-                ),
-                wrap(CONTROL_KIND_LABELS[c.kind], "k"),
-                c.lastTestedAt ?? NOT_TESTED,
-                <span key="r" data-test-result={c.testResult ?? "not_tested"}>
-                  {c.testResult ? CONTROL_TEST_LABELS[c.testResult] : NOT_TESTED}
+                <span key="n" className="block">
+                  {c.name}
+                  {c.retired && <span className="block text-xs font-normal text-muted-foreground">Retired{c.retired.reason ? `: ${c.retired.reason}` : ""}</span>}
+                  {c.description && <span className="block text-xs font-normal text-muted-foreground">{c.description}</span>}
                 </span>,
-                wrap(c.fromTask ?? "Not from a task", "f"),
+                CONTROL_KIND_LABELS[c.kind],
+                c.lastTestedAt ?? NOT_TESTED,
+                <Clip key="r" text={c.testResult ? CONTROL_TEST_LABELS[c.testResult] : NOT_TESTED} data-test-result={c.testResult ?? "not_tested"} />,
+                c.fromTask ?? "Not from a task",
+                // A retired control stays listed (its name says so) and can't be changed again: no menu.
                 c.retired
-                  ? "Retired"
-                  : canManage
-                    ? actions(
-                        <Button key="u" size="sm" variant="outline" onClick={() => show({ sheet: "control", control: c })} data-update-control={c.id}>
-                          <Pencil /> Update control
-                        </Button>,
-                        <Button key="r" size="sm" variant="outline" onClick={() => show({ sheet: "retire-control", control: c })} data-retire-control={c.id}>
-                          <Archive /> Retire control
-                        </Button>,
-                      )
-                    : readOnly,
+                  ? null
+                  : menu(
+                      c.name,
+                      { label: "Update control", onSelect: () => show({ sheet: "control", control: c }), attrs: { "data-update-control": c.id } },
+                      { label: "Retire control", onSelect: () => show({ sheet: "retire-control", control: c }), destructive: true, attrs: { "data-retire-control": c.id } },
+                    ),
               ])}
               empty={`No controls recorded.${canManage ? " Add the first one, or make one from a finished treatment task." : ""}`}
             />
@@ -632,6 +615,7 @@ export function RiskDetailView({
             )}
             <AdminTable
               head={LINKED_HEAD}
+              cols={LINKED_COLS}
               rowKeys={detail.links.map((l) => l.id)}
               rows={detail.links.map((l) => {
                 const href = linkHref(l, where)
@@ -639,20 +623,14 @@ export function RiskDetailView({
                 return [
                   LINK_TARGET_LABELS[l.targetType],
                   href && l.name ? (
-                    <Link key="i" href={href} className="underline underline-offset-2" data-linked-item={href}>
+                    <Link key="i" href={href} className="block truncate underline underline-offset-2" title={name} data-linked-item={href}>
                       {name}
                     </Link>
                   ) : (
-                    wrap(name, "i")
+                    name
                   ),
-                  wrap(l.note ?? "No note", "n"),
-                  canManage
-                    ? actions(
-                        <Button key="u" size="sm" variant="outline" onClick={() => show({ sheet: "unlink", link: l })} data-unlink={l.id}>
-                          <Unlink /> Remove link
-                        </Button>,
-                      )
-                    : readOnly,
+                  l.note ?? "No note",
+                  menu(name, { label: "Remove link", onSelect: () => show({ sheet: "unlink", link: l }), destructive: true, attrs: { "data-unlink": l.id } }),
                 ]
               })}
               empty={`Nothing linked yet.${canManage ? " Link what this risk is about." : ""}`}
@@ -662,20 +640,16 @@ export function RiskDetailView({
           <div data-risk-tab="history">
             <AdminTable
               head={HISTORY_HEAD}
+              cols={HISTORY_COLS}
               rowKeys={detail.history.map((h) => h.key)}
               rows={[...detail.history].reverse().map((h) => [
-                <span key="w" className="tabular-nums">
-                  {whenWords(h.at)}
-                </span>,
+                <Clip key="w" text={whenWords(h.at)} className="tabular-nums" />,
                 h.who,
-                wrap(
-                  <>
-                    {h.what}
-                    {h.note && <span className="block text-xs text-muted-foreground">Note: {h.note}</span>}
-                  </>,
-                  "c",
-                ),
-                wrap(beforeAfterWords(h), "s", "tabular-nums"),
+                <span key="c" className="block font-normal">
+                  {h.what}
+                  {h.note && <span className="block text-xs text-muted-foreground">Note: {h.note}</span>}
+                </span>,
+                <Clip key="s" text={beforeAfterWords(h)} className="tabular-nums" />,
               ])}
               empty="No history recorded."
             />
@@ -733,13 +707,14 @@ export function RiskDetailPage({ riskId }: { riskId: string; onBack?: () => void
 /** The same detail in a sheet, from a row of an app's or a product's register. */
 export function RiskDetailSheet({ subject, riskId, onClose, onChanged }: { subject: { type: "app" | "product"; id: string }; riskId: string | null; onClose: () => void; onChanged?: () => void }) {
   return (
-    <Sheet open={riskId !== null} onOpenChange={(o) => !o && onClose()}>
+    // A row's actions menu open inside the sheet takes Escape and outside clicks itself: the sheet stays.
+    <Sheet open={riskId !== null} onOpenChange={(o) => !o && !rowMenuOpen() && onClose()}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-5xl" data-risk-detail-sheet={riskId ?? undefined}>
         <SheetHeader>
           <SheetTitle>Risk</SheetTitle>
           <SheetDescription>Its scores and what explains them, the work that brings it down, what keeps it down, what it&apos;s about, and every change.</SheetDescription>
         </SheetHeader>
-        <div className="flex min-h-0 flex-1 flex-col px-4 pb-6">{riskId && <RiskDetailLoader key={riskId} subject={subject} riskId={riskId} onClose={onClose} onChanged={onChanged} />}</div>
+        <div className="flex flex-1 flex-col px-4 pb-6">{riskId && <RiskDetailLoader key={riskId} subject={subject} riskId={riskId} onClose={onClose} onChanged={onChanged} />}</div>
       </SheetContent>
     </Sheet>
   )

@@ -1,18 +1,20 @@
 "use client"
 
 // Platform admin → Platform settings → Key vault (lib/platform-settings.ts; GET and POST /api/admin/keys): every key
-// Mynt's own server uses, as ONE table filling the page under one toolbar (search, Filters, Export CSV). One row per
-// key type: what it's for, who uses it, where it comes from (Key vault, Server environment or Not set), who set it
-// and when, its fingerprint, and when a change takes effect.
+// Mynt's own server uses, as ONE table under one toolbar (search, Filters, Export CSV). One row per key type, with
+// only what's scanned for: its name, its type, where it comes from (Key vault, Server environment or Not set, and
+// "Read-only" where it can't be changed here), when it was set and its fingerprint. Everything else about a key (what
+// it's for, who uses it, how it's checked, who set it, when a change takes effect, why it's read-only) is in its
+// details, which a click on the row opens (View details in its menu).
 //
 // No value is ever on this page: Mynt never sends one back, the rows have no field for one, and the export has no
 // column for one. A key goes in once, through Set key or Replace key (a sheet with one password field, emptied the
-// moment it's sent), and comes out only by Remove key (a sheet that needs the key's type typed out). A key the
-// server's environment sets, and the keys that can only live on the server, are read-only rows that say so.
+// moment it's sent), and comes out only by Remove key (a sheet that needs the key's type typed out); they are in the
+// row's actions menu and at the foot of its details. A key the server's environment sets, and the keys that can only
+// live on the server, are read-only: their menu has View details alone.
 import { useCallback, useMemo, useState } from "react"
-import { KeyRound, Trash2 } from "lucide-react"
 
-import { AdminList, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, type RowAction } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { Button } from "@/components/ui/button"
@@ -20,7 +22,10 @@ import { csvOf } from "@/lib/admin"
 import { KEY_CSV_HEAD, KEY_SOURCE_LABELS, keyActions, keyCsvRow, setByWords, setOnWords, takesEffectWords, type KeySource, type KeyVault, type PlatformKey } from "@/lib/platform-settings"
 
 const ROUTE = "/api/admin/keys"
-export const KEY_VAULT_HEAD = ["Key", "Used by", "Source", "Set on", "Set by", "Fingerprint", "Takes effect", "Action"] as const
+export const KEY_VAULT_HEAD = ["Key", "Type", "Source", "Set on", "Fingerprint", ACTIONS] as const
+// The fingerprint gives way first on a narrow page, then the type; both are in the key's details.
+const KEY_VAULT_COLS = ["w-[30%]", HIDE.wide, "w-60", "w-36", `w-28 ${HIDE.wider}`, null] as const
+export const VAULT_NOT_READY = "This server can't seal keys yet"
 const SOURCES: KeySource[] = ["vault", "environment", "none"]
 const EFFECTS = [
   { value: "now", label: "At once" },
@@ -149,6 +154,15 @@ export function KeyVaultView({ vault, onChanged = () => undefined, fetcher, open
   const [effect, setEffect] = useState<string[]>([])
   const [setting, setSetting] = useState<PlatformKey | null>(find(opening?.set))
   const [removing, setRemoving] = useState<PlatformKey | null>(find(opening?.remove))
+  const [peek, setPeek] = useState<PlatformKey | null>(null)
+  // What a key's row can do, in its menu and at the foot of its details: nothing for a read-only key.
+  const actionsOf = (k: PlatformKey): RowAction[] => {
+    const can = keyActions(k)
+    return [
+      ...(can.set ? [{ label: can.set, onSelect: () => setSetting(k), disabled: !vault.vaultReady, why: VAULT_NOT_READY, attrs: { "data-set-key": k.type } } satisfies RowAction] : []),
+      ...(can.remove ? [{ label: "Remove key", onSelect: () => setRemoving(k), destructive: true, attrs: { "data-remove-key": k.type } } satisfies RowAction] : []),
+    ]
+  }
   const [dirty, setDirty] = useState(false)
   const close = () => {
     setSetting(null)
@@ -168,7 +182,7 @@ export function KeyVaultView({ vault, onChanged = () => undefined, fetcher, open
   )
   const paged = usePaged(rows)
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-key-vault>
+    <div className="flex min-w-0 flex-1 flex-col" data-key-vault>
       <AdminList
         id="platform-keys"
         search={query}
@@ -183,7 +197,7 @@ export function KeyVaultView({ vault, onChanged = () => undefined, fetcher, open
         onExport={() => downloadCsv("platform-keys.csv", csvOf(KEY_CSV_HEAD, rows.map(keyCsvRow)))}
         exportDisabled={!rows.length}
         // No description under the toolbar; only the warning when keys can't be set here at all.
-        note={vault.vaultReady ? undefined : "This server can't seal keys yet: its vault key (MYNT_VAULT_KEY) isn't set. Ask whoever runs the server to set it; until then keys can only be set on the server."}
+        note={vault.vaultReady ? undefined : `${VAULT_NOT_READY}: its vault key (MYNT_VAULT_KEY) isn't set. Ask whoever runs the server to set it; until then keys can only be set on the server.`}
         page={paged.page}
         pages={paged.pages}
         total={rows.length}
@@ -191,23 +205,23 @@ export function KeyVaultView({ vault, onChanged = () => undefined, fetcher, open
       >
         <AdminTable
           head={KEY_VAULT_HEAD}
+          cols={KEY_VAULT_COLS}
           rowKeys={paged.shown.map((k) => k.type)}
+          onRow={(i) => setPeek(paged.shown[i])}
           rows={paged.shown.map((k) => {
-            const can = keyActions(k)
+            const readOnly = keyActions(k).readOnly
             return [
-              <span key="k" className="flex min-w-56 flex-col whitespace-normal" data-key-name>
-                <span>{k.label}</span>
-                <code className="text-xs font-normal text-muted-foreground">{k.type}</code>
-                <span className="text-xs font-normal text-muted-foreground">{k.purpose}</span>
-              </span>,
-              <span key="u" className="block min-w-32 whitespace-normal">
-                {k.usedBy}
-              </span>,
-              <span key="s" data-key-source={k.source}>
+              <Clip key="k" text={k.label} data-key-name />,
+              <Clip key="t" text={k.type} className="font-mono text-xs" />,
+              <Clip key="s" text={readOnly ? `${KEY_SOURCE_LABELS[k.source]}. Read-only: ${readOnly}` : KEY_SOURCE_LABELS[k.source]} data-key-source={k.source}>
                 {KEY_SOURCE_LABELS[k.source]}
-              </span>,
+                {readOnly && (
+                  <span className="text-xs text-muted-foreground" data-key-read-only>
+                    {" · Read-only"}
+                  </span>
+                )}
+              </Clip>,
               setOnWords(k),
-              setByWords(k),
               k.fingerprint ? (
                 <code key="f" className="text-xs" data-key-fingerprint>
                   {k.fingerprint}
@@ -215,28 +229,35 @@ export function KeyVaultView({ vault, onChanged = () => undefined, fetcher, open
               ) : (
                 "None"
               ),
-              takesEffectWords(k),
-              can.readOnly ? (
-                <span key="a" className="block min-w-40 text-xs whitespace-normal text-muted-foreground" data-key-read-only>
-                  {can.readOnly}
-                </span>
-              ) : (
-                <span key="a" className="flex flex-wrap justify-end gap-2" data-key-actions>
-                  <Button size="sm" variant="outline" disabled={!vault.vaultReady} onClick={() => setSetting(k)} data-set-key={k.type}>
-                    <KeyRound /> {can.set}
-                  </Button>
-                  {can.remove && (
-                    <Button size="sm" variant="outline" onClick={() => setRemoving(k)} data-remove-key={k.type}>
-                      <Trash2 /> Remove key
-                    </Button>
-                  )}
-                </span>
-              ),
+              <RowActions key="a" name={k.label} actions={[{ label: "View details", onSelect: () => setPeek(k), attrs: { "data-view-key": k.type } }, ...actionsOf(k)]} />,
             ]
           })}
           empty="No key matches."
         />
       </AdminList>
+      <AdminPeek
+        open={peek !== null}
+        id="key"
+        title={peek?.label ?? ""}
+        status={peek ? `${KEY_SOURCE_LABELS[peek.source]}${keyActions(peek).readOnly ? " · Read-only" : ""}` : ""}
+        facts={
+          peek
+            ? [
+                ["Type", <code key="t" className="text-xs">{peek.type}</code>],
+                ["Source", KEY_SOURCE_LABELS[peek.source]],
+                ["Set on", setOnWords(peek)],
+                ["Set by", setByWords(peek)],
+                ["Fingerprint", peek.fingerprint ? <code key="f" className="text-xs">{peek.fingerprint}</code> : "None"],
+                ["Takes effect", takesEffectWords(peek)],
+                ["Used by", peek.usedBy || "Not stated"],
+                ["Checked", peek.validation ?? "By its format"],
+              ]
+            : []
+        }
+        notes={peek ? [["What it's for", peek.purpose], ["Why it's read-only", keyActions(peek).readOnly]] : []}
+        actions={peek ? actionsOf(peek) : []}
+        onClose={() => setPeek(null)}
+      />
       <SetKeySheet key={`s${setting?.type ?? ""}`} target={setting} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
       <RemoveKeySheet key={`r${removing?.type ?? ""}`} target={removing} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
     </div>

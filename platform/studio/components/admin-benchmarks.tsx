@@ -9,11 +9,17 @@
 // pick which tasks to run, and says what the cap covers of them before anything starts. A run's page (/platform/benchmarks/<id>) is a
 // metadata card, then Tasks, Failures, Cost and Compare, each a table; Stop run is a labelled button with a sheet.
 // A figure Mynt didn't measure reads "Not measured" with why, never 0.
+//
+// The tables fit their page (components/admin-kit.tsx): a row is one line with what's scanned for, and its long text
+// is one step away. A run's row opens its page (Open in its actions menu); a task set's row opens its details (the
+// ceiling against the cap in full, why a run can't start, what a run needs), and so does a task's row on a run's
+// page (what Mynt recorded, its checks, its cost by part). The why of a figure that wasn't measured is in the cell's
+// title and in those details.
 import { useCallback, useMemo, useRef, useState } from "react"
 import { CircleStop, Play } from "lucide-react"
 
 import { AskBenchmarkRunner } from "@/components/admin-ask-benchmark-runner"
-import { AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { Button } from "@/components/ui/button"
@@ -49,9 +55,15 @@ import {
 } from "@/lib/benchmarks"
 
 const ROUTE = "/api/admin/benchmarks"
-export const RUNS_HEAD = ["Run", "Agent", "Status", "Passed", "Pass rate", "Infrastructure failures", "Cost", "Model", "Started", "Action"] as const
-export const TASK_SETS_HEAD = ["Agent", "Task set", "Tasks", "Ceiling against the cap", "Can a run start now?", "What a run needs"] as const
+// Infrastructure failures and the model are on the run's page (and in the CSV); the pass rate and the start give way
+// on a narrow page.
+export const RUNS_HEAD = ["Run", "Agent", "Status", "Passed", "Pass rate", "Cost", "Started", ACTIONS] as const
+const RUNS_COLS = ["w-[22%]", "w-28", "w-24", "w-28", `w-28 ${HIDE.wider}`, null, `w-40 ${HIDE.wide}`, null] as const
+// The ceiling against the cap in full, why a run can't start and what a run needs are in the set's details.
+export const TASK_SETS_HEAD = ["Agent", "Task set", "File", "Tasks", "Ceiling", "Can a run start now?", ACTIONS] as const
+const TASK_SETS_COLS = ["w-[18%]", "w-[26%]", HIDE.wider, "w-16", null, null, null] as const
 export const RECORDS_HEAD = ["Kind", "Name", "Status", "Made", "Id"] as const
+const RECORDS_COLS = ["w-[16%]", "w-[30%]", null, null, HIDE.wide] as const
 export const NO_RECORDS_NOTE = "No benchmark run has made any record yet. A coding run makes an account nobody can sign in as and one app per task; a product-desk run makes a stand-in firm with one draft product per task. They are listed here and nowhere else."
 export const NO_RUNS_NOTE =
   "No benchmark run has been made yet, so nothing has been measured. A run is started here by a Mynt admin, with a cap in US dollars: it puts one agent's task set through the same sandboxes and the same checks by Mynt as real work, and spends money on the model and on sandboxes. What each agent's run needs, and whether one could start now, is on the Task sets tab."
@@ -71,7 +83,9 @@ export type RunTab = (typeof RUN_TABS)[number]["id"]
 
 const runName = (r: BenchmarkRun) => r.label ?? `${agentLabel(r.agent)} run`
 const statusWords = (status: string) => RUN_STATUS_LABELS[status] ?? status
-const wrap = (text: string | null) => <span className="block min-w-56 font-normal whitespace-normal">{text ?? "None"}</span>
+// A set's ceiling in a few words; in full (against the cap) in the cell's title and the set's details.
+const ceilingShort = (a: BenchmarkAgentInfo) => (a.budget.setCeilingUsd === null ? notMeasured(null) : `US$${a.budget.setCeilingUsd.toFixed(2)} at most`)
+const readyWords = (a: BenchmarkAgentInfo) => (a.ready ? "Yes" : `No. ${a.whyNot ?? "Mynt didn't say why."}`)
 
 /** Start run: which agent, the cap (required), what it's for. It says plainly that the run spends money. */
 export function StartRunSheet({ open, agents, maxCapUsd, onClose, onDone, fetcher }: { open: boolean; agents: BenchmarkAgentInfo[]; maxCapUsd: number | null; onClose: () => void; onDone: (id: string | null) => void; fetcher?: typeof fetch }) {
@@ -230,6 +244,7 @@ export function BenchmarksView({ list, onOpen, onChanged = () => undefined, fetc
   const [tab, setTab] = useState<ListTab>(initialTab)
   const [query, setQuery] = useState("")
   const [starting, setStarting] = useState(false)
+  const [peek, setPeek] = useState<BenchmarkAgentInfo | null>(null)
   const runs = useMemo(() => list.runs.filter((r) => matches(query, r.label, agentLabel(r.agent), r.agent, statusWords(r.status), r.model, r.id)), [list.runs, query])
   const sets = useMemo(() => list.agents.filter((a) => matches(query, agentLabel(a.agent), a.agent, a.title, a.taskSet, a.whyNot, ...a.needs)), [list.agents, query])
   const pagedRuns = usePaged(runs)
@@ -243,7 +258,7 @@ export function BenchmarksView({ list, onOpen, onChanged = () => undefined, fetc
     </Button>
   )
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3" data-benchmarks>
+    <div className="flex min-w-0 flex-1 flex-col gap-3" data-benchmarks>
       <TabList aria-label="Agent benchmarks">
         {LIST_TABS.map((t) => (
           <Tab key={t.id} selected={tab === t.id} data-benchmarks-tab={t.id} onClick={() => setTab(t.id)}>
@@ -277,32 +292,25 @@ export function BenchmarksView({ list, onOpen, onChanged = () => undefined, fetc
         >
           <AdminTable
             head={RUNS_HEAD}
+            cols={RUNS_COLS}
             empty={list.runs.length ? "No run matches the search." : "No benchmark run has been made yet."}
             rowKeys={pagedRuns.shown.map((r) => r.id)}
             onRow={(i) => onOpen(pagedRuns.shown[i].id)}
             rows={pagedRuns.shown.map((r) => [
-              <span key="n" className="font-medium">
-                {runName(r)}
-              </span>,
+              <Clip key="n" text={runName(r)} />,
               agentLabel(r.agent),
-              <span key="s" data-run-status={r.status} title={r.stopReason ?? undefined}>
+              <Clip key="s" text={r.stopReason ? `${statusWords(r.status)}: ${r.stopReason}` : statusWords(r.status)} data-run-status={r.status}>
                 {statusWords(r.status)}
-              </span>,
-              <span key="p" data-run-passed>
-                {scoredWords(r.scoreboard)}
-              </span>,
-              <span key="r" data-run-pass-rate>
-                {rateWords(r.scoreboard.passRate, r.scoreboard.passRateNote)}
-              </span>,
-              String(r.scoreboard.infrastructureFailures),
-              <span key="c" data-run-cost>
-                {usdWords(r.scoreboard.costUsd, r.scoreboard.costNote)} of a US${r.capUsd} cap
-              </span>,
-              r.model ?? "Not recorded",
+              </Clip>,
+              <Clip key="p" text={scoredWords(r.scoreboard)} data-run-passed />,
+              <Clip key="r" text={rateWords(r.scoreboard.passRate, r.scoreboard.passRateNote)} data-run-pass-rate>
+                {rateWords(r.scoreboard.passRate)}
+              </Clip>,
+              <Clip key="c" text={`${usdWords(r.scoreboard.costUsd, r.scoreboard.costNote)} of a US$${r.capUsd} cap`} data-run-cost>
+                {r.scoreboard.costUsd === null ? notMeasured(null) : `${usdWords(r.scoreboard.costUsd)} of a US$${r.capUsd} cap`}
+              </Clip>,
               whenWords(r.createdAt),
-              <Button key="o" variant="outline" size="sm" onClick={() => onOpen(r.id)} data-open-run={r.id}>
-                Open
-              </Button>,
+              <RowActions key="o" name={runName(r)} actions={[{ label: "Open", onSelect: () => onOpen(r.id), attrs: { "data-open-run": r.id } }]} />,
             ])}
           />
         </AdminList>
@@ -322,18 +330,15 @@ export function BenchmarksView({ list, onOpen, onChanged = () => undefined, fetc
         >
           <AdminTable
             head={RECORDS_HEAD}
+            cols={RECORDS_COLS}
             empty={list.records.length ? "No record matches the search." : "No benchmark run has made any record yet."}
             rowKeys={pagedRecords.shown.map((r) => `${r.kind}:${r.id}`)}
             rows={pagedRecords.shown.map((r) => [
               r.kind,
-              <span key="n" className="font-medium" data-benchmark-record={r.kind}>
-                {r.name}
-              </span>,
+              <Clip key="n" text={r.name} data-benchmark-record={r.kind} />,
               r.status ?? "Not applicable",
               whenWords(r.createdAt),
-              <code key="i" className="text-xs">
-                {r.id}
-              </code>,
+              <Clip key="i" text={r.id} className="font-mono text-xs" />,
             ])}
           />
         </AdminList>
@@ -341,32 +346,57 @@ export function BenchmarksView({ list, onOpen, onChanged = () => undefined, fetc
         <AdminList id="benchmark-task-sets" search={query} onSearch={setQuery} searchLabel="Search task sets by agent or what a run needs" importable={false} cta={startRun} page={pagedSets.page} pages={pagedSets.pages} total={sets.length} onPage={pagedSets.setPage}>
           <AdminTable
             head={TASK_SETS_HEAD}
+            cols={TASK_SETS_COLS}
             empty="This Mynt has no benchmark task sets."
             rowKeys={pagedSets.shown.map((a) => a.agent)}
+            onRow={(i) => setPeek(pagedSets.shown[i])}
             rows={pagedSets.shown.map((a) => [
-              <span key="a" className="font-medium">
-                {agentLabel(a.agent)}
-              </span>,
-              <span key="t" className="block min-w-40 font-normal whitespace-normal">
-                {a.title}
-                <code className="block text-xs text-muted-foreground">{a.taskSet}</code>
-              </span>,
+              agentLabel(a.agent),
+              <Clip key="t" text={a.title} className="font-normal" />,
+              <Clip key="f" text={a.taskSet} className="font-mono text-xs" />,
               String(a.tasks),
-              <span key="c" data-agent-ceiling={a.budget.fitsWholeSet ? "fits" : a.budget.tasksCoveredInFull > 0 ? "part" : "none"} className="block min-w-56 font-normal whitespace-normal" title={a.budget.note ?? undefined}>
-                {ceilingWords(a.budget, a.tasks)}
-              </span>,
-              <span key="r" data-agent-ready={a.ready ? "yes" : "no"} className="block min-w-56 font-normal whitespace-normal">
-                {a.ready ? "Yes" : `No. ${a.whyNot ?? "Mynt didn't say why."}`}
-              </span>,
-              <ul key="n" className="min-w-72 list-disc pl-4 font-normal whitespace-normal">
-                {a.needs.map((n) => (
-                  <li key={n}>{n}</li>
-                ))}
-              </ul>,
+              <Clip key="c" text={a.budget.note ?? ceilingWords(a.budget, a.tasks)} data-agent-ceiling={a.budget.fitsWholeSet ? "fits" : a.budget.tasksCoveredInFull > 0 ? "part" : "none"}>
+                {ceilingShort(a)}
+              </Clip>,
+              <Clip key="r" text={readyWords(a)} data-agent-ready={a.ready ? "yes" : "no"}>
+                {a.ready ? "Yes" : "No"}
+              </Clip>,
+              <RowActions key="a" name={`${agentLabel(a.agent)} task set`} actions={[{ label: "View details", onSelect: () => setPeek(a), attrs: { "data-view-task-set": a.agent } }]} />,
             ])}
           />
         </AdminList>
       )}
+      <AdminPeek
+        open={peek !== null}
+        id="task-set"
+        title={peek ? `${agentLabel(peek.agent)}: ${peek.title}` : ""}
+        status={peek ? (peek.ready ? "A run can start now" : "A run can't start now") : ""}
+        facts={
+          peek
+            ? [
+                ["Agent", agentLabel(peek.agent)],
+                ["File", <code key="f" className="text-xs">{peek.taskSet}</code>],
+                ["Tasks", String(peek.tasks)],
+                ["Model", peek.model ?? "Not recorded"],
+                ["One task's cap", peek.maxTaskUsd === null ? notMeasured("this agent's per-task cap isn't set on this Mynt") : `US$${peek.maxTaskUsd}`],
+                ["Ceiling", ceilingShort(peek)],
+              ]
+            : []
+        }
+        notes={peek ? [["What it is", peek.description], ["Ceiling against the cap", peek.budget.note ?? ceilingWords(peek.budget, peek.tasks)], ["Why a run can't start", peek.ready ? null : (peek.whyNot ?? "Mynt didn't say why.")]] : []}
+        onClose={() => setPeek(null)}
+      >
+        {peek && peek.needs.length > 0 && (
+          <section className="flex flex-col gap-1" data-peek-needs>
+            <h3 className="text-xs font-medium text-muted-foreground">What a run needs</h3>
+            <ul className="max-w-prose list-disc pl-4 text-sm leading-relaxed">
+              {peek.needs.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </AdminPeek>
       {starting && (
         <StartRunSheet
           open
@@ -384,7 +414,14 @@ export function BenchmarksView({ list, onOpen, onChanged = () => undefined, fetc
   )
 }
 
-const TASKS_HEAD = ["Task", "Outcome", "Failed check", "Cost", "Duration", "Mynt's checks"] as const
+// A task's checks, what Mynt recorded and its cost by part are in its details (a click on its row).
+const TASKS_HEAD = ["Task", "Outcome", "Failed check", "Cost", "Duration", ACTIONS] as const
+const TASKS_COLS = ["w-[30%]", null, null, null, HIDE.wide, null] as const
+const FAILURES_COLS = ["w-[24%]", "w-[16%]", "w-[20%]", WRAP] as const
+const COST_COLS = ["w-[26%]", null, HIDE.wide, HIDE.wide, HIDE.wider, null] as const
+const COMPARE_COLS = ["w-[24%]", null, null, `w-[28%] ${WRAP}`, HIDE.wide, HIDE.wide] as const
+const notRunYet = (t: BenchmarkTask) => t.status === "pending" || t.status === "running" || t.status === "not_run"
+const checksWords = (t: BenchmarkTask) => (t.checks.length ? t.checks.map((c) => `${c.name}: ${c.status.replace("_", " ")}`).join(", ") : null)
 const FAILURES_HEAD = ["Task", "Failed check", "Whose failure", "What Mynt recorded"] as const
 const COST_HEAD = ["Task", "Cost", "Agent's model", "Sandboxes", "Mynt's audit", "Task budget"] as const
 const COMPARE_HEAD = ["Task", "Baseline", "This run", "Change", "Cost change", "Time change"] as const
@@ -409,15 +446,14 @@ export function CompareTable({ comparison }: { comparison: BenchmarkComparison }
       </div>
       <AdminTable
         head={COMPARE_HEAD}
+        cols={COMPARE_COLS}
         empty="The two runs have no task in common."
         rowKeys={comparison.tasks.map((t) => t.taskId)}
         rows={comparison.tasks.map((t) => [
-          <code key="t" className="text-xs">
-            {t.taskId}
-          </code>,
+          <Clip key="t" text={t.taskId} className="font-mono text-xs" />,
           t.baseline,
           t.candidate,
-          <span key="c" data-change={t.change} className="block min-w-40 font-normal whitespace-normal">
+          <span key="c" data-change={t.change} className="block font-normal">
             {CHANGE_LABELS[t.change] ?? t.change}
             {t.change === "regressed" && t.failedCheck ? `: ${t.failedCheck}` : ""}
             {t.why ? <span className="block text-xs text-muted-foreground">{t.why}</span> : null}
@@ -454,6 +490,7 @@ export function BenchmarkRunView({
 }) {
   const [tab, setTab] = useState<RunTab>(initialTab)
   const [stopping, setStopping] = useState(false)
+  const [peek, setPeek] = useState<BenchmarkTask | null>(null)
   const { run, tasks } = detail
   const s = run.scoreboard
   const failures = tasks.filter((t) => t.status === "failed")
@@ -494,65 +531,56 @@ export function BenchmarkRunView({
         {tab === "tasks" && (
           <AdminTable
             head={TASKS_HEAD}
+            cols={TASKS_COLS}
             empty="This run has no tasks."
             rowKeys={tasks.map((t) => t.taskId)}
+            onRow={(i) => setPeek(tasks[i])}
             rows={tasks.map((t) => [
-              <code key="t" className="text-xs">
-                {t.taskId}
-              </code>,
-              <span key="o" data-task-status={t.status}>
+              <Clip key="t" text={t.taskId} className="font-mono text-xs" />,
+              <Clip key="o" text={t.status === "not_run" && t.detail ? `${outcomeWords(t)}: ${t.detail}` : outcomeWords(t)} data-task-status={t.status}>
                 {outcomeWords(t)}
-                {t.status === "not_run" && t.detail ? <span className="block max-w-80 text-xs font-normal whitespace-normal text-muted-foreground">{t.detail}</span> : null}
-              </span>,
+              </Clip>,
               t.failedCheck ?? "None",
-              t.status === "pending" || t.status === "running" || t.status === "not_run" ? "Not run yet" : usdWords(t.costUsd, t.costNote),
-              t.status === "pending" || t.status === "running" || t.status === "not_run" ? "Not run yet" : durationWords(t.durationMs, "the job's start or end wasn't recorded"),
-              wrap(t.checks.length ? t.checks.map((c) => `${c.name}: ${c.status.replace("_", " ")}`).join(", ") : null),
+              notRunYet(t) ? "Not run yet" : usdWords(t.costUsd, t.costNote),
+              notRunYet(t) ? "Not run yet" : durationWords(t.durationMs, "the job's start or end wasn't recorded"),
+              <RowActions key="a" name={t.taskId} actions={[{ label: "View details", onSelect: () => setPeek(t), attrs: { "data-view-task": t.taskId } }]} />,
             ])}
           />
         )}
         {tab === "failures" && (
           <AdminTable
             head={FAILURES_HEAD}
+            cols={FAILURES_COLS}
             empty={s.scored + s.infrastructureFailures + s.harnessFailures ? "No task failed." : "No task has finished yet."}
             rowKeys={failures.map((t) => t.taskId)}
             rows={failures.map((t) => [
-              <code key="t" className="text-xs">
-                {t.taskId}
-              </code>,
+              <Clip key="t" text={t.taskId} className="font-mono text-xs" />,
               t.failedCheck ?? "Not recorded",
-              <span key="c" data-failure-class={t.failureClass ?? "unknown"}>
-                {FAILURE_CLASS_LABELS[t.failureClass ?? ""] ?? "Not recorded"}
-              </span>,
-              wrap(t.detail),
+              <Clip key="c" text={FAILURE_CLASS_LABELS[t.failureClass ?? ""] ?? "Not recorded"} data-failure-class={t.failureClass ?? "unknown"} />,
+              t.detail ?? "None",
             ])}
           />
         )}
         {tab === "cost" && (
           <AdminTable
             head={COST_HEAD}
+            cols={COST_COLS}
             empty="This run has no tasks."
             rowKeys={tasks.map((t) => t.taskId)}
             rows={tasks.map((t) => {
               const ran = t.status === "passed" || t.status === "failed"
               return [
-                <code key="t" className="text-xs">
-                  {t.taskId}
-                </code>,
-                <span key="c" data-task-cost>
-                  {ran ? usdWords(t.costUsd, t.costNote) : "Not run yet"}
-                </span>,
+                <Clip key="t" text={t.taskId} className="font-mono text-xs" />,
+                <Clip key="c" text={ran ? usdWords(t.costUsd, t.costNote) : "Not run yet"} data-task-cost />,
                 ran ? part(t, "agent_model") : "Not run yet",
                 ran ? part(t, "sandboxes") : "Not run yet",
                 ran ? part(t, "mynt_audit") : "Not run yet",
-                <span key="b" data-task-budget={t.reservedUsd !== null ? "reserved" : "plain"}>
-                  {taskBudgetWords(t)}
-                </span>,
+                <Clip key="b" text={taskBudgetWords(t)} data-task-budget={t.reservedUsd !== null ? "reserved" : "plain"} />,
               ]
             })}
           />
         )}
-        {tab === "compare" && (
+                {tab === "compare" && (
           <div data-compare-tab>
             <div className="flex flex-wrap items-center gap-2 border-b p-3 text-sm">
               <label htmlFor="benchmark-baseline">Compare against</label>
@@ -568,11 +596,36 @@ export function BenchmarkRunView({
             {comparison ? (
               <CompareTable comparison={comparison} />
             ) : (
-              <AdminTable head={COMPARE_HEAD} rows={[]} empty={others.length ? "Choose a baseline run to compare this one against." : `There is no other ${agentLabel(run.agent)} run to compare against yet. Two runs are needed: one before a change, one after.`} />
+              <AdminTable head={COMPARE_HEAD} cols={COMPARE_COLS} rows={[]} empty={others.length ? "Choose a baseline run to compare this one against." : `There is no other ${agentLabel(run.agent)} run to compare against yet. Two runs are needed: one before a change, one after.`} />
             )}
           </div>
         )}
       </AdminDetail>
+      <AdminPeek
+        open={peek !== null}
+        id="benchmark-task"
+        title={peek?.taskId ?? ""}
+        status={peek ? outcomeWords(peek) : ""}
+        facts={
+          peek
+            ? (() => {
+                const ran = peek.status === "passed" || peek.status === "failed"
+                return [
+                  ["Failed check", peek.failedCheck ?? "None"],
+                  ["Whose failure", peek.status === "failed" ? (FAILURE_CLASS_LABELS[peek.failureClass ?? ""] ?? "Not recorded") : "Not applicable"],
+                  ["Cost", ran ? usdWords(peek.costUsd, peek.costNote) : "Not run yet"],
+                  ["Agent's model", ran ? part(peek, "agent_model") : "Not run yet"],
+                  ["Sandboxes", ran ? part(peek, "sandboxes") : "Not run yet"],
+                  ["Mynt's audit", ran ? part(peek, "mynt_audit") : "Not run yet"],
+                  ["Task budget", taskBudgetWords(peek)],
+                  ["Duration", notRunYet(peek) ? "Not run yet" : durationWords(peek.durationMs, "the job's start or end wasn't recorded")],
+                ] as [string, React.ReactNode][]
+              })()
+            : []
+        }
+        notes={peek ? [["What Mynt recorded", peek.detail], ["Mynt's checks", checksWords(peek) ?? "None"]] : []}
+        onClose={() => setPeek(null)}
+      />
       {stopping && (
         <StopRunSheet
           run={run}

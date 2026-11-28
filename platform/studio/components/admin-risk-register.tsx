@@ -9,31 +9,34 @@
 //   linked to its workspace's or firm's page and a labelled Open,
 // - "Signal: <name>": what the area's signals say needs attention; a signal that is clear is one row saying so, and one
 //   Mynt doesn't measure is one row, "Not available", with why: never left out, never a 0.
-// Columns: Risk, Source, Category, the three scores Inherent (likelihood × impact), Control (how well its controls
-// work, or "Not assessed") and Residual (each level in words with its number; a signal is "Not scored"), Owner, Status
-// in words, Review by / When ("overdue" in words), Detail (cut short; in full in its title, the review sheet and the
-// CSV), Action. Sorted by residual score, highest first; Filters has the residual level. A risk's row opens its page
-// (/platform/risk-register/<id>, components/risk-detail.tsx) by a click or its labelled Open: Mynt's own to keep, an
-// app's or a product's to read. Add risk (starting on the tab's area) and Review risk open their sheets
+// Columns, only what's scanned for: Risk, Source, Residual (its level in words with its number; a signal is "Not
+// scored"), Owner, Status in words, Review by / When ("overdue" in words), and the row's actions menu. Owner and
+// Review by / When give way on a narrow page. The rest of a row (Category, the Inherent and Control scores, and its
+// Detail: the mitigation, a signal's detail, or why it isn't available) is in its details (View details in its menu;
+// a signal's row opens them on a click) and in the CSV, which keeps every column. Sorted by residual score, highest
+// first; Filters has the residual level. A risk's row opens its page (/platform/risk-register/<id>,
+// components/risk-detail.tsx) by a click or Open in its menu: Mynt's own to keep, an app's or a product's to read.
+// Add risk (starting on the tab's area) and Review risk (in the row's menu) open their sheets
 // (components/risk-register.tsx, as an app's and a product's). Server-renderable.
 import Link from "next/link"
 import { useCallback, useMemo, useState } from "react"
-import { ClipboardCheck, ExternalLink, ShieldPlus } from "lucide-react"
+import { ShieldPlus } from "lucide-react"
 
-import { AdminList, AdminNotReady, AdminTable, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminNotReady, AdminPeek, AdminTable, Clip, HIDE, RowActions, useAdminData, type RowAction } from "@/components/admin-kit"
 import { RiskDetailPage } from "@/components/risk-detail"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { RiskAreaTabs, useAreaInAddress } from "@/components/risk-area-tabs"
 import { AddRiskSheet, ReviewRiskSheet } from "@/components/risk-register"
 import { Button } from "@/components/ui/button"
-import { adminHref, csvOf } from "@/lib/admin"
+import { csvOf } from "@/lib/admin"
 import { ITEM_STATUS_LABELS, ITEM_STATUSES, levelWords, PLATFORM_SUBJECT, REGISTER_SOURCE_LABELS, REGISTER_SOURCES, registerItemsFrom, RISK_LEVELS, type RegisterAreaData, type RegisterItem } from "@/lib/admin-risks"
 import { areaWords, RISK_AREA_LABELS, type RiskArea, type RiskRow } from "@/lib/risk-register"
 
 export type RegisterFilter = "area" | "unassigned"
 
-export const REGISTER_HEAD = ["Risk", "Source", "Category", "Inherent", "Control", "Residual", "Owner", "Status", "Review by / When", "Detail", "Action"] as const
+export const REGISTER_HEAD = ["Risk", "Source", "Residual", "Owner", "Status", "Review by / When", ACTIONS] as const
+const REGISTER_COLS = ["w-[28%]", null, null, `w-32 ${HIDE.wider}`, null, `w-40 ${HIDE.wide}`, null] as const
 export const REGISTER_CSV_HEAD = ["Risk", "Source", "Category", "Risk area", "Likelihood", "Impact", "Inherent score", "Inherent level", "Control", "Residual score", "Residual level", "Residual", "Owner", "Status", "Review by / When", "Overdue", "Detail"]
 const registerCsvRow = (i: RegisterItem, area: string) => [
   i.title,
@@ -54,12 +57,6 @@ const registerCsvRow = (i: RegisterItem, area: string) => [
   i.source === "signals" || i.status === "not_available" ? "Not applicable" : i.overdue ? "Yes" : "No",
   i.detail,
 ]
-
-const wrap = (text: React.ReactNode, key: string) => (
-  <span key={key} className="block min-w-40 whitespace-normal">
-    {text}
-  </span>
-)
 
 /** One area's tab body: the list toolbar over the ONE table of the area's risk items, and Mynt's register's sheets. */
 export function RiskRegisterAreaView({
@@ -83,6 +80,7 @@ export function RiskRegisterAreaView({
   const [level, setLevel] = useState<string[]>([])
   const [adding, setAdding] = useState(false)
   const [reviewing, setReviewing] = useState<RiskRow | null>(null)
+  const [peek, setPeek] = useState<RegisterItem | null>(null)
   const unassigned = filter === "unassigned"
   const reg = unassigned ? data.unassigned : data.register
   const manage = reg.available && reg.canManage
@@ -108,9 +106,14 @@ export function RiskRegisterAreaView({
     ...(waiting > 0 ? [`${waiting === 1 ? "1 risk has" : `${waiting} risks have`} no area yet: choose Unassigned in Filters to see ${waiting === 1 ? "it" : "them"}.`] : []),
   ]
   const owners = data.register.available ? data.register.owners : reg.available ? reg.owners : []
-  const review = (i: RegisterItem) => (manage && i.risk ? () => setReviewing(i.risk) : null)
+  // What a row can do, in its menu and at the foot of its details: open the risk's page, and review one of Mynt's own.
+  const actionsOf = (i: RegisterItem): RowAction[] => [
+    ...(i.riskId ? [{ label: "Open", onSelect: () => onOpen(i.riskId!), attrs: { "data-open-risk": i.riskId } } satisfies RowAction] : []),
+    ...(manage && i.risk ? [{ label: "Review risk", onSelect: () => setReviewing(i.risk), attrs: { "data-review-risk": i.risk.id } } satisfies RowAction] : []),
+  ]
+  const details = (i: RegisterItem): RowAction => ({ label: "View details", onSelect: () => setPeek(i), attrs: { "data-view-risk": i.key } })
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-risk-register-area={data.area} data-risk-register={PLATFORM_SUBJECT.type} data-register-filter={filter}>
+    <div className="flex min-w-0 flex-1 flex-col" data-risk-register-area={data.area} data-risk-register={PLATFORM_SUBJECT.type} data-register-filter={filter}>
       <AdminList
         id="risk-register"
         search={query}
@@ -140,12 +143,12 @@ export function RiskRegisterAreaView({
       >
         <AdminTable
           head={REGISTER_HEAD}
+          cols={REGISTER_COLS}
           rowKeys={paged.shown.map((i) => i.key)}
-          onRow={(n) => paged.shown[n].riskId && onOpen(paged.shown[n].riskId!)}
-          opens={paged.shown.map((i) => i.riskId !== null)}
+          onRow={(n) => (paged.shown[n].riskId ? onOpen(paged.shown[n].riskId!) : setPeek(paged.shown[n]))}
           rows={paged.shown.map((i) => [
-            wrap(i.title, "t"),
-            <span key="src" className="block min-w-32 whitespace-normal" data-risk-source={i.source}>
+            i.title,
+            <Clip key="src" text={i.sourceWords} data-risk-source={i.source}>
               {i.subject ? (
                 <>
                   {i.subject.kind}:{" "}
@@ -160,47 +163,39 @@ export function RiskRegisterAreaView({
               ) : (
                 i.sourceWords
               )}
-            </span>,
-            i.category,
-            <span key="sc" className="tabular-nums whitespace-nowrap" data-risk-score={i.score ?? undefined} data-risk-level={i.level ?? undefined}>
-              {i.scoreWords}
-            </span>,
-            <span key="ctl" data-risk-control>
-              {i.controlWords}
-            </span>,
-            <span key="res" className="block min-w-28 tabular-nums whitespace-normal" data-risk-residual={i.residual ?? undefined} data-residual-level={i.residualLevel ?? undefined}>
-              {i.residualWords}
-            </span>,
+            </Clip>,
+            <Clip key="res" text={i.residualWords} className="tabular-nums" data-risk-residual={i.residual ?? undefined} data-residual-level={i.residualLevel ?? undefined} />,
             i.owner,
-            <span key="st" data-risk-status={i.status}>
-              {ITEM_STATUS_LABELS[i.status]}
-            </span>,
-            <span key="w" className="tabular-nums" data-overdue={i.overdue ? "true" : undefined}>
-              {i.when}
-            </span>,
-            <span key="d" className="block max-w-64 truncate" title={i.detail} data-risk-detail>
-              {i.detail}
-            </span>,
-            i.riskId ? (
-              <span key="a" className="flex justify-end gap-2">
-                <Button asChild size="sm" variant="outline">
-                  <Link href={adminHref("risk-register", i.riskId)} aria-label={`Open the risk ${i.title}`} onClick={(e) => e.stopPropagation()} data-open-risk={i.riskId}>
-                    <ExternalLink /> Open
-                  </Link>
-                </Button>
-                {review(i) && (
-                  <Button size="sm" variant="outline" onClick={(e) => (e.stopPropagation(), setReviewing(i.risk))} data-review-risk={i.risk!.id}>
-                    <ClipboardCheck /> Review risk
-                  </Button>
-                )}
-              </span>
-            ) : (
-              ""
-            ),
+            <Clip key="st" text={ITEM_STATUS_LABELS[i.status]} data-risk-status={i.status} />,
+            <Clip key="w" text={i.when} className="tabular-nums" data-overdue={i.overdue ? "true" : undefined} />,
+            // A risk's row opens its page, so Open is first; a signal's opens its details.
+            <RowActions key="a" name={i.title} actions={i.riskId ? [...actionsOf(i).slice(0, 1), details(i), ...actionsOf(i).slice(1)] : [details(i)]} />,
           ])}
           empty={all.length ? "No risks match this search and these filters." : unassigned ? "No unassigned risks: every risk on Mynt's register has an area." : `No ${label} recorded.`}
         />
       </AdminList>
+      <AdminPeek
+        open={peek !== null}
+        id="risk"
+        title={peek?.title ?? ""}
+        status={peek ? `${ITEM_STATUS_LABELS[peek.status]} · ${peek.sourceWords}` : ""}
+        facts={
+          peek
+            ? [
+                ["Source", peek.sourceWords],
+                ["Category", peek.category],
+                ["Inherent", <span key="i" data-risk-score={peek.score ?? undefined} data-risk-level={peek.level ?? undefined}>{peek.scoreWords}</span>],
+                ["Control", <span key="c" data-risk-control>{peek.controlWords}</span>],
+                ["Residual", peek.residualWords],
+                ["Owner", peek.owner],
+                ["Review by / When", peek.when],
+              ]
+            : []
+        }
+        notes={peek ? [["Detail", peek.detail]] : []}
+        actions={peek ? actionsOf(peek) : []}
+        onClose={() => setPeek(null)}
+      />
       {manage && (
         <>
           <AddRiskSheet subject={PLATFORM_SUBJECT} owners={owners} open={adding} onClose={() => setAdding(false)} onDone={() => onChanged?.()} fetcher={fetcher} area={data.area} />
@@ -214,7 +209,7 @@ export function RiskRegisterAreaView({
 /** The page: the seven area tabs, then the tab's one table (or why it isn't ready). Server-renderable with state given. */
 export function RiskRegisterView({ area, onArea, body }: { area: RiskArea; onArea: (a: RiskArea) => void; body: React.ReactNode }) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4" data-platform-risk-register>
+    <div className="flex min-w-0 flex-1 flex-col gap-4" data-platform-risk-register>
       <RiskAreaTabs area={area} onArea={onArea} label="Risk areas" />
       {body}
     </div>

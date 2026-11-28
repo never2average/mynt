@@ -1,15 +1,16 @@
 "use client"
 
-// Admin → Workspaces: every workspace on Mynt (list_all_workspaces), whichever one the sidebar has picked. A row's
-// Open shows the workspace (admin_get_workspace): its metadata card with Invite member, then Members (its members and
-// open invitations, each with Change role and Remove: components/admin-members.tsx, the same rules and identity-provider
-// organization its owners' changes go through), Apps (read-only: the platform admin has no app pages) and Activity,
-// each a table. Renaming, archiving and relinking a workspace stay its owners'. Server-renderable.
+// Admin → Workspaces: every workspace on Mynt (list_all_workspaces), whichever one the sidebar has picked. A row shows
+// its name, owner, status and counts (the counts and the date give way on a narrow page); a click on it, or Open in
+// its actions menu, shows the workspace (admin_get_workspace): its metadata card with Invite member, then Members (its
+// members and open invitations, each with Change role and Remove from workspace or Withdraw invitation in its actions
+// menu: components/admin-members.tsx, the same rules and identity-provider organization its owners' changes go
+// through), Apps (read-only: the platform admin has no app pages) and Activity, each a table. Renaming, archiving and relinking a workspace stay its owners'. Server-renderable.
 import { useCallback, useMemo, useState } from "react"
 import { UserPlus } from "lucide-react"
 
 import { InviteWorkspaceMemberSheet, WorkspaceMembersTable } from "@/components/admin-members"
-import { AdminDetail, AdminList, AdminNotReady, AdminTable, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminTable, Clip, HIDE, RowActions, useAdminData } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { StageMark, StatusDot } from "@/components/promotion-view"
@@ -32,6 +33,10 @@ export function WorkspaceStatus({ status }: { status: string }) {
   if (status === "archived") return <StatusDot tone="gray" label="Archived" data-status={status} />
   return <StatusDot tone="green" label="Active" data-status={status} />
 }
+
+export const WORKSPACES_HEAD = ["Workspace", "Owner", "Members", "Apps", "Status", "Created", ACTIONS] as const
+// Members, Apps and Created give way on a narrow page; they are on the workspace's page.
+const WORKSPACES_COLS = ["w-[28%]", null, `w-24 ${HIDE.wider}`, `w-20 ${HIDE.wider}`, null, `w-28 ${HIDE.widest}`, null] as const
 
 const ownerOf = (w: AdminWorkspace) => w.owner?.email ?? w.owner?.name ?? "—"
 
@@ -72,21 +77,21 @@ export function WorkspacesListView({ workspaces, total, onOpen }: { workspaces: 
       onPage={setPage}
     >
       <AdminTable
-        head={["Workspace", "Owner", "Members", "Apps", "Status", "Created", ""]}
+        head={WORKSPACES_HEAD}
+        cols={WORKSPACES_COLS}
         rowKeys={onPage.map((w) => w.id)}
+        onRow={(i) => onOpen(onPage[i].id)}
         rows={onPage.map((w) => [
-          <span key="n">
+          <Clip key="n" text={w.personal ? `${w.name} (personal)` : w.name}>
             {w.name}
-            {w.personal && <span className="ml-2 text-xs text-muted-foreground">Personal</span>}
-          </span>,
+            {w.personal && <span className="ml-2 text-xs font-normal text-muted-foreground">Personal</span>}
+          </Clip>,
           ownerOf(w),
           String(w.members),
           String(w.apps),
           <WorkspaceStatus key="s" status={w.status} />,
           dateOf(w.createdAt),
-          <Button key="o" size="sm" variant="outline" onClick={() => onOpen(w.id)} data-open-workspace={w.id}>
-            Open
-          </Button>,
+          <RowActions key="o" name={w.name} actions={[{ label: "Open", onSelect: () => onOpen(w.id), attrs: { "data-open-workspace": w.id } }]} />,
         ])}
         empty={workspaces.length ? "No workspaces match these filters." : "No workspaces yet."}
       />
@@ -135,6 +140,7 @@ export function WorkspaceDetailView({ detail, onBack, onChanged = () => undefine
       {tab === "apps" && (
         <AdminTable
           head={["App", "Stage", "Status", "Latest build"]}
+          cols={["w-[34%]", null, null, null]}
           rowKeys={detail.apps.map((a) => a.id)}
           rows={detail.apps.map((a) => [
             a.name,
@@ -146,7 +152,7 @@ export function WorkspaceDetailView({ detail, onBack, onChanged = () => undefine
         />
       )}
       {tab === "activity" && (
-        <AdminTable head={["When", "Action", "By", "About"]} rowKeys={detail.activity.map((e) => e.id)} rows={detail.activity.map((e) => [whenOf(e.createdAt), words(e.action), e.actor ?? "Mynt", <code key="t" className="text-xs">{e.target}</code>])} empty="No activity yet." />
+        <AdminTable head={["When", "Action", "By", "About"]} cols={["w-40", null, null, null]} rowKeys={detail.activity.map((e) => e.id)} rows={detail.activity.map((e) => [whenOf(e.createdAt), words(e.action), e.actor ?? "Mynt", <Clip key="t" text={e.target} className="font-mono text-xs" />])} empty="No activity yet." />
       )}
     </AdminDetail>
       <InviteWorkspaceMemberSheet

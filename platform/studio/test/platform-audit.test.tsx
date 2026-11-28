@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { clickAction, closeRowMenu, openRowMenu, rowMenuItems } from "./row-menu";
 
 // The platform admin's Audit trails (list, filters, date presets, export, an entry's page with Details and Related),
 // each firm's and workspace's Members tab with Invite member, Change role and Remove, the Overview's Invite person
@@ -49,7 +50,8 @@ const fetcher = () => {
   return { f: f as unknown as typeof fetch, calls };
 };
 const type = (sel: string, value: string) => fireEvent.change(document.querySelector(sel)!, { target: { value } });
-const click = async (sel: string) => act(async () => void fireEvent.click(document.querySelector(sel)!));
+// A click on what the selector names: on the page, or the item of a row's actions menu (test/row-menu.ts).
+const click = clickAction;
 const submit = (sel: string) => act(async () => void fireEvent.submit(document.querySelector(sel)!));
 
 const ENTRIES = audit.auditEntriesFrom(
@@ -71,10 +73,16 @@ describe("Audit trails: the list", () => {
     expect(order.every((i) => i > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(toolbar).toMatch(/<button[^>]*disabled=""[^>]*title="Importing a CSV comes with Mynt&#x27;s next update."[^>]*data-import/);
-    for (const s of ["When", "Action", "Class", "Actor", "Workspace / Firm", "Target", "Details"]) expect(html).toContain(`>${s}</th>`);
-    // Readable actions, classes in words, places by name; a secret-looking detail is Hidden.
-    for (const s of ["Rotate subscription secret", "App security", "Licence obligations", "Workspace: Team", "Firm: Acme Trust", "api_key: Hidden", "Mynt"]) expect(html).toContain(s);
+    // A row is one line: an entry's details are on its page (and in the CSV), not in the row.
+    expect([...html.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""))).toEqual(["When", "Action", "Class", "Actor", "Workspace / Firm", "Target", "Actions"]);
+    expect(html).toContain("table-fixed");
+    // Readable actions, classes in words, places by name; no detail, secret or not, is in the list.
+    for (const s of ["Rotate subscription secret", "App security", "Licence obligations", "Workspace: Team", "Firm: Acme Trust", "Mynt"]) expect(html).toContain(s);
+    expect(html).not.toContain("api_key");
     expect(html).not.toContain("sk-never");
+    // Each row's one button is its actions menu, named for the entry.
+    expect((html.match(/data-row-actions/g) ?? []).length).toBe(ENTRIES.length);
+    expect(html).toMatch(/aria-label="Actions for Rotate subscription secret, [^"]+"/);
   });
 
   it("filters by action, class, actor, workspace, firm and target type, as chips, over what was fetched", () => {
@@ -120,6 +128,10 @@ describe("Audit trails: the list", () => {
     expect(csv).not.toContain("Rotate subscription secret");
     await click('[data-row="a2"]');
     expect(opened).toEqual(["a2"]);
+    // Open is in the row's actions menu too, for the keyboard.
+    expect(await rowMenuItems('[data-row="a2"]')).toEqual(["Open"]);
+    await clickAction('[data-open-audit="a2"]');
+    expect(opened).toEqual(["a2", "a2"]);
   });
 });
 
@@ -134,6 +146,7 @@ describe("Audit trails: an entry's page", () => {
     await click('[data-detail-tab="related"]');
     expect(document.querySelector('[data-row="a3"]')!.textContent).toContain("Add entity member");
     const secret = renderToStaticMarkup(<AuditDetailView entry={ENTRIES[0]} related={[]} onBack={() => undefined} onOpen={() => undefined} />);
+    expect(secret).toContain("api_key");
     expect(secret).toContain("Hidden");
     expect(secret).not.toContain("sk-never");
     expect(audit.RELATED_LIMIT).toBe(50);
@@ -165,9 +178,17 @@ const WS_DETAIL = admin.workspaceDetailFrom({
 })!;
 
 describe("a firm's Members tab", () => {
-  it("name, email, role, status in words, and each row's labelled Change role and Remove", () => {
+  it("name, email, role, status in words, and in each row's actions menu Change role and Remove from firm", async () => {
     const html = renderToStaticMarkup(<FirmMembersTable firm={FIRM_ROW} />);
-    for (const s of ["Lee", "lee@example.com", "Licence provider, Consumer", "Signed in", `data-change-role="${USER}"`, `data-remove-member="${USER}"`, ">Change role<", ">Remove<"]) expect(html).toContain(s);
+    for (const s of ["Lee", "lee@example.com", "Licence provider, Consumer", "Signed in", 'aria-label="Actions for Lee"']) expect(html).toContain(s);
+    // The row has no button but its menu; its two actions are the menu's labelled items, the destructive one last.
+    render(<FirmMembersTable firm={FIRM_ROW} />);
+    expect(document.querySelectorAll("tbody button:not([data-row-actions])")).toHaveLength(0);
+    expect(await openRowMenu("tbody tr")).toEqual(["Change role", "Remove from firm"]);
+    expect(document.querySelector(`[data-row-menu] [data-change-role="${USER}"]`)!.textContent).toBe("Change role");
+    const remove = document.querySelector(`[data-row-menu] [data-remove-member="${USER}"]`)!;
+    expect([remove.textContent, remove.getAttribute("data-variant")]).toEqual(["Remove from firm", "destructive"]);
+    await closeRowMenu();
   });
 
   it("Change role: the firm's roles become the ones picked; any other role stays (Mynt admin is never offered)", async () => {
@@ -203,14 +224,21 @@ describe("a firm's Members tab", () => {
 });
 
 describe("a workspace's Members tab", () => {
-  it("members (Signed in) and open invitations (Invited, not yet signed in), each with Change role and Remove", () => {
+  it("members (Signed in) and open invitations (Invited, not yet signed in), each with Change role and its removal in the row's actions menu", async () => {
     const rows = members.workspaceMemberRows(WS_DETAIL);
     expect(rows.map((r) => [r.kind, r.email, r.status])).toEqual([["member", "ana@example.com", "signed_in"], ["invite", "new@example.com", "invited"]]);
     const html = renderToStaticMarkup(<WorkspaceMembersTable detail={WS_DETAIL} />);
-    for (const s of ["ana@example.com", "Owner", "Signed in", "new@example.com", "Invited, not yet signed in", ">Change role<", ">Remove<"]) expect(html).toContain(s);
+    for (const s of ["ana@example.com", "Owner", "Signed in", "new@example.com", "Invited, not yet signed in"]) expect(html).toContain(s);
     expect(html).not.toContain("gone@example.com");
-    // An invitation's role is changed by inviting again: its Change role is disabled with why.
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Withdraw the invitation and invite them again with another role"[^>]*data-change-role="i:/);
+    render(<WorkspaceMembersTable detail={WS_DETAIL} />);
+    const [member, invitation] = [...document.querySelectorAll("tbody tr")];
+    expect(await rowMenuItems(member)).toEqual(["Change role", "Remove from workspace"]);
+    // An invitation is withdrawn, not removed; its role is changed by inviting again, so its Change role is disabled with why.
+    expect(await openRowMenu(invitation)).toEqual(["Change role", "Withdraw invitation"]);
+    const change = document.querySelector('[data-row-menu] [data-change-role^="i:"]')!;
+    expect([change.getAttribute("aria-disabled"), change.getAttribute("aria-description")]).toEqual(["true", "Withdraw the invitation and invite them again with another role"]);
+    expect(document.querySelector('[data-row-menu] [data-remove-member^="i:"]')!.getAttribute("data-variant")).toBe("destructive");
+    await closeRowMenu();
   });
 
   it("Invite member (role owner, admin or member), Change role, Remove (confirmed) and withdrawing an invitation post to the workspace's route", async () => {

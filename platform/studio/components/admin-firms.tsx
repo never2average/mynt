@@ -7,10 +7,13 @@
 //   admins: Register regulated firm (register_firm) adds one with no members. A vendor-only firm is listed too, its
 //   type in words (Vendors → Vendor firms has their onboarding).
 // - Licences: every firm's licences and their review (components/admin-licences.tsx; it was a section of its own).
-// A row's Open shows the firm: its metadata card with Invite member (an
+// A row shows the firm, its type, status, how far its onboarding is ("5 of 7 steps done"; the next step is in the
+// cell's title and on the firm's Onboarding tab) and how many licences wait for review; the other counts, its country
+// and date give way on a narrow page. A click on the row, or Open in its actions menu, shows the firm: its metadata card with Invite member (an
 // email allowed to sign in with the roles picked, invite_user, then added to the firm, add_entity_member) and Set firm
-// status (set_entity_status), then Members (each with Change role and Remove: components/admin-members.tsx), Licences
-// (each with Verify licence, Reject licence or Suspend licence, as the Licences tab has them),
+// status (set_entity_status), then Members (each with Change role and Remove from firm in its actions menu:
+// components/admin-members.tsx), Licences (each with its details and Verify licence, Reject licence or Suspend
+// licence in its actions menu, as the Licences tab has them),
 // Offerings and Products (the firm's products, owned or sponsored: the platform admin has no products list of its own;
 // /platform/firms/<id>?tab=products opens it), Onboarding (a regulated firm's checklist towards sponsoring) and Checks
 // (every answer the public registers gave about it), each a table. The metadata card says where the real-company check
@@ -20,9 +23,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Building2, SearchCheck, ShieldAlert, UserPlus } from "lucide-react"
 
-import { LicenceActions, LicencesTab, LicenceStatus, ReviewLicenceSheet, type Decision } from "@/components/admin-licences"
+import { LicenceActions, LicencePeek, LicencesTab, LicenceStatus, ReviewLicenceSheet, type Decision } from "@/components/admin-licences"
 import { FirmMembersTable, InviteFirmMemberSheet } from "@/components/admin-members"
-import { AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { StageMark, StatusDot } from "@/components/promotion-view"
@@ -32,6 +35,16 @@ import { Tab, TabList } from "@/components/ui/tabs"
 import { conformanceWords, csvOf, dateOf, firmOnboardingWords, FIRM_TYPE_LABELS, FIRM_TYPES, FIRMS_TAB_LABELS, FIRMS_TABS, NOT_AVAILABLE, words, type AdminLicence, type AdminOffering, type AdminProduct, type Firm, type FirmsTab } from "@/lib/admin"
 import { STEP_STATUS_WORDS, type Onboarding, type RealCompanyCheck } from "@/lib/firm-area"
 import type { Stage } from "@/lib/workspaces"
+
+export const FIRMS_HEAD = ["Firm", "Type", "Status", "Onboarding", "Members", "Licences", "Awaiting review", "Country", "Created", ACTIONS] as const
+// Members, then Licences, Country and Created, give way on a narrow page; all are on the firm's page.
+const FIRMS_COLS = ["w-[24%]", null, "w-28", null, `w-24 ${HIDE.wider}`, `w-24 ${HIDE.widest}`, "w-36", `w-24 ${HIDE.widest}`, `w-28 ${HIDE.widest}`, null] as const
+/** How far a regulated firm's onboarding is, short enough for a row; the next step is in firmOnboardingWords. */
+export function onboardingShortWords(f: Pick<Firm, "onboarding">): string {
+  const o = f.onboarding
+  if (!o || o.done === null || o.total === null || o.complete) return firmOnboardingWords(f)
+  return `${o.done} of ${o.total} steps done`
+}
 
 const typesOf = (f: Firm) => f.types.map((t) => FIRM_TYPE_LABELS[t]).join(", ") || "No members yet"
 export const LEGAL_FORMS = ["company_private", "company_public", "llp", "partnership", "sole_proprietorship", "trust", "cooperative", "society", "nonprofit_company", "statutory_corporation", "government_entity", "foreign_branch"] as const
@@ -191,15 +204,17 @@ export function FirmsListView({ firms, onOpen, onChanged = () => undefined, shee
         onPage={setPage}
       >
         <AdminTable
-          head={["Firm", "Type", "Status", "Onboarding", "Members", "Licences", "Awaiting review", "Country", "Created", ""]}
+          head={FIRMS_HEAD}
+          cols={FIRMS_COLS}
           rowKeys={onPage.map((f) => f.id)}
+          onRow={(i) => onOpen(onPage[i].id)}
           rows={onPage.map((f) => [
             f.name,
             typesOf(f),
             <FirmStatus key="s" status={f.status} />,
-            <span key="o" data-firm-onboarding={f.id}>
-              {firmOnboardingWords(f)}
-            </span>,
+            <Clip key="o" text={firmOnboardingWords(f)} data-firm-onboarding={f.id}>
+              {onboardingShortWords(f)}
+            </Clip>,
             String(f.members.length),
             String(f.licences.length),
             <span key="w" data-awaiting-review={f.id}>
@@ -207,9 +222,7 @@ export function FirmsListView({ firms, onOpen, onChanged = () => undefined, shee
             </span>,
             f.country?.toUpperCase() ?? "—",
             dateOf(f.createdAt),
-            <Button key="o" size="sm" variant="outline" onClick={() => onOpen(f.id)} data-open-firm={f.id}>
-              Open
-            </Button>,
+            <RowActions key="a" name={f.name} actions={[{ label: "Open", onSelect: () => onOpen(f.id), attrs: { "data-open-firm": f.id } }]} />,
           ])}
           empty={firms.length ? "No regulated firms match these filters." : "No regulated firms yet. Register the first one."}
         />
@@ -297,6 +310,7 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
   const [open, setOpen] = useState<"invite" | "status" | "checks" | null>(sheet)
   // The licence under review and what was picked for it (Verify licence, Reject licence or Suspend licence).
   const [reviewing, setReviewing] = useState<{ licence: AdminLicence; decision: Decision } | null>(null)
+  const [peek, setPeek] = useState<AdminLicence | null>(null)
   const [dirty, setDirty] = useState(false)
   const close = () => {
     setOpen(null)
@@ -363,8 +377,10 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
         )}
         {tab === "licences" && (
           <AdminTable
-            head={["Licence", "Regulator", "Region", "Jurisdiction", "Number", "Valid to", "Review", ""]}
+            head={["Licence", "Regulator", "Region", "Jurisdiction", "Number", "Valid to", "Review", ACTIONS]}
+            cols={["w-[22%]", null, `w-20 ${HIDE.wider}`, `w-28 ${HIDE.wider}`, HIDE.wide, "w-28", "w-44", null]}
             rowKeys={f.licences.map((l) => l.id)}
+            onRow={(i) => setPeek(f.licences[i])}
             rows={f.licences.map((l) => [
               l.licenceType,
               l.regulator,
@@ -373,7 +389,7 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
               l.number ?? "—",
               dateOf(l.validTo),
               <LicenceStatus key="s" status={l.status} />,
-              <LicenceActions key="a" licence={l} onAct={(decision) => setReviewing({ licence: l, decision })} />,
+              <LicenceActions key="a" licence={l} onAct={(decision) => setReviewing({ licence: l, decision })} onView={() => setPeek(l)} />,
             ])}
             empty="No licences registered."
           />
@@ -384,6 +400,7 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
           ) : (
             <AdminTable
               head={["Offering", "Service", "Region", "Status", "Conformance"]}
+              cols={["w-[28%]", null, "w-24", "w-28", null]}
               rowKeys={detail.offerings.map((o) => o.id)}
               rows={detail.offerings.map((o) => [o.name, o.serviceName, o.region, words(o.status), conformanceWords(o.conformance)])}
               empty="This firm offers no standard services."
@@ -395,13 +412,12 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
           ) : (
             <AdminTable
               head={["Product", "This firm", "Line", "Region", "Stage", "Status", "Archived", "Sponsors"]}
+              cols={["w-[22%]", null, null, `w-20 ${HIDE.wide}`, null, "w-28", `w-24 ${HIDE.wider}`, HIDE.wider]}
               rowKeys={detail.products.map((p) => p.id)}
               rows={detail.products.map((p) => {
                 const s = p.sponsors.find((x) => x.entityId === f.id)
                 return [
-                  <span key="n" id={`product-${p.id}`} data-product={p.id}>
-                    {p.name}
-                  </span>,
+                  <Clip key="n" text={p.name} id={`product-${p.id}`} data-product={p.id} />,
                   p.firm?.id === f.id ? "Owns it" : `Sponsors it${s?.status === "pending" ? " (pending)" : ""}`,
                   words(p.productLine),
                   p.region ?? "—",
@@ -420,15 +436,14 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
           ) : (
             <AdminTable
               head={["Step", "Status", "Where it stands", "Done by"]}
+              cols={["w-[26%]", "w-32", WRAP, "w-28"]}
               rowKeys={onboarding.steps.map((s) => s.key)}
               rows={onboarding.steps.map((s) => [
                 s.informational ? `${s.title} (for information)` : s.title,
                 <span key="s" data-step-status={s.status}>
                   {STEP_STATUS_WORDS[s.status]}
                 </span>,
-                <span key="d" className="whitespace-normal">
-                  {s.detail}
-                </span>,
+                s.detail,
                 s.by === "admin" ? "Mynt" : s.by === "builder" ? "Builders" : "The firm",
               ])}
               empty="Mynt gave no steps for this firm."
@@ -440,6 +455,7 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
           ) : (
             <AdminTable
               head={["When", "Register", "Result", "Note", "Run"]}
+              cols={["w-36", "w-[20%]", "w-[18%]", WRAP, `w-44 ${HIDE.wide}`]}
               rowKeys={onboarding.checks.map((c) => c.id)}
               rows={onboarding.checks.map((c) => [
                 c.at ? c.at.slice(0, 16).replace("T", " ") : "—",
@@ -447,15 +463,14 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
                 <span key="r" data-check-result={c.status}>
                   {c.statusWords.charAt(0).toUpperCase() + c.statusWords.slice(1)}
                 </span>,
-                <span key="n" className="whitespace-normal">
-                  {c.note ?? "—"}
-                </span>,
+                c.note ?? "—",
                 c.scheduled ? "Mynt's monthly re-check" : "By an admin",
               ])}
               empty="No register has been asked about this firm yet. Run checks."
             />
           ))}
       </AdminDetail>
+      <LicencePeek licence={peek} onClose={() => setPeek(null)} onAct={(licence, decision) => setReviewing({ licence, decision })} />
       <RunChecksSheet firm={f} check={check} open={open === "checks"} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
       <InviteFirmMemberSheet firm={f} open={open === "invite"} onClose={close} onDone={() => setDirty(true)} />
       <FirmStatusSheet firm={f} open={open === "status"} onClose={close} onDone={() => setDirty(true)} />
@@ -499,7 +514,7 @@ export function FirmsTab({
   const one = useAdminData(id ? `/api/admin/firms/${encodeURIComponent(id)}` : null, pickOne)
   if (id) return one.state.kind === "ready" ? <FirmDetailView detail={one.state.data} onBack={onBack} onChanged={one.reload} initialTab={initialTab} /> : <AdminNotReady state={one.state} what="This firm" />
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3" data-admin-firms data-view={tab}>
+    <div className="flex flex-1 flex-col gap-3" data-admin-firms data-view={tab}>
       <FirmsTabs tab={tab} onTab={onTab} />
       {tab === "licences" ? <LicencesTab /> : list.state.kind === "ready" ? <FirmsListView firms={list.state.data} onOpen={onOpen} onChanged={list.reload} /> : <AdminNotReady state={list.state} what="Regulated firms" />}
     </div>

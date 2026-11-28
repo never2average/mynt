@@ -3,11 +3,12 @@
 // Admin → Overview (ops_status): what needs attention across Mynt first, in Mynt's own words; then this month's spend
 // per agent (an agent this server doesn't run is "Not measured", never $0), the agents' failures and stuck runs in
 // the window, and each area's readings (hosting, vendors, Solana, product health, covenants, workspaces, agreements,
-// backups). Read-only: acting on a line happens in its tab, or with the MCP tool it names. Server-renderable.
+// backups). Read-only: acting on a line happens in its tab, or with the MCP tool it names. Its tables fit their panels
+// (no sideways scroll): a reading's value, which is Mynt's own sentence, wraps. Server-renderable.
 import { AlertTriangle, CheckCircle2 } from "lucide-react"
 import { useCallback } from "react"
 
-import { AdminNotReady, AdminTable, useAdminData } from "@/components/admin-kit"
+import { AdminNotReady, AdminTable, useAdminData, WRAP } from "@/components/admin-kit"
 import { KpiRow } from "@/components/charts"
 import { Panel, Section } from "@/components/dashboard-panels"
 import { NOT_MEASURED, type Ops } from "@/lib/admin"
@@ -45,9 +46,10 @@ export function OverviewView({ ops }: { ops: Ops }) {
       </Panel>
       <Panel id="admin-agents">
         <Section id="agents" title="Agents" description="Failed runs and runs going too long, in the window; spend this calendar month.">
-          <div className="overflow-x-auto rounded-lg border">
+          <div className="overflow-hidden rounded-lg border">
             <AdminTable
               head={["Agent", "Failed", "Running too long", "Spend this month"]}
+              cols={["w-[34%]", null, null, null]}
               rowKeys={ops.agents.map((a) => a.name)}
               rows={ops.agents.map((a) => [a.label, a.measured ? String(a.failed) : NOT_MEASURED, a.measured ? String(a.stuck) : NOT_MEASURED, money(a.spend === null ? null : Math.round(a.spend * 100))])}
               empty="No agents."
@@ -59,8 +61,8 @@ export function OverviewView({ ops }: { ops: Ops }) {
         {ops.sections.map((s) => (
           <Panel id={`admin-${s.id}`} key={s.id}>
             <Section id={s.id} title={s.title}>
-              <div className="overflow-x-auto rounded-lg border">
-                <AdminTable head={["Reading", "Value"]} rows={s.rows.map((r) => [r.label, r.value])} empty={NOT_MEASURED} />
+              <div className="overflow-hidden rounded-lg border">
+                <AdminTable head={["Reading", "Value"]} cols={["w-[42%]", WRAP]} rows={s.rows.map((r) => [r.label, r.value])} empty={NOT_MEASURED} />
               </div>
             </Section>
           </Panel>

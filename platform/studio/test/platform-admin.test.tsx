@@ -3,6 +3,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { clickAction, rowMenuItems } from "./row-menu";
+
 // The platform admin at its own base path (/platform), in its own layout: the studio sidebar's "Platform admin" badge
 // above the account (Mynt admins only, expanded and collapsed), the platform admin's own sidebar and header (no studio
 // sidebar, no workspace switcher, no app folders), each section's address, the old /admin?tab=…&id=… and
@@ -456,8 +458,9 @@ describe("the firms section's own tabs: Regulated firms and Licences", () => {
     const link = view.querySelector<HTMLAnchorElement>(`[data-licence-firm="${FIRM}"]`)!
     expect(link.textContent).toBe("Atlas Trust Bank")
     expect(link.getAttribute("href")).toBe(`/platform/firms/${FIRM}?tab=licences`)
-    expect([...view.querySelectorAll("[data-review]")].map((b) => b.textContent)).toEqual(["Verify licence", "Reject licence"])
-    await act(async () => void fireEvent.click(view.querySelector('[data-review="verified"]')!))
+    // The review actions are in the row's actions menu, after View details.
+    expect(await rowMenuItems(`[data-admin-licences] [data-row="${LIC}"]`)).toEqual(["View details", "Verify licence", "Reject licence"])
+    await clickAction('[data-review="verified"]', `[data-row="${LIC}"]`)
     await act(async () => void fireEvent.submit(document.querySelector("[data-review-licence-form]")!))
     expect(calls.filter((c) => c.method === "POST")).toEqual([{ url: `/api/admin/licences/${LIC}`, method: "POST", body: { decision: "verified" } }])
     expect(document.querySelector("[data-sheet-result]")!.textContent).toBe("Verified. The firm may now rely on it.")
@@ -472,7 +475,7 @@ describe("the firms section's own tabs: Regulated firms and Licences", () => {
     expect(document.querySelector("[data-firms-tab]")).toBeNull()
     expect(document.querySelector('[data-detail-tab="licences"]')!.getAttribute("aria-selected")).toBe("true")
     expect(document.querySelector("[data-back]")!.textContent).toBe("Back to regulated firms")
-    expect([...document.querySelectorAll("[data-detail-table] [data-review]")].map((b) => b.textContent)).toEqual(["Verify licence", "Reject licence"])
+    expect(await rowMenuItems("[data-detail-table] tbody tr")).toEqual(["View details", "Verify licence", "Reject licence"])
     nav.pathname = "/platform"
     nav.search = ""
   })

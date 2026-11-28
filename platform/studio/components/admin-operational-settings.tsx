@@ -1,14 +1,15 @@
 "use client"
 
 // Platform admin → Platform settings → Operational settings (lib/platform-settings.ts; GET and POST
-// /api/admin/settings): the non-secret settings this Mynt runs with, as ONE table filling the page under one toolbar
-// (search, Filters, Export CSV). One row per setting: its value in effect, Mynt's default, where the value comes from
-// and what it's for. Change setting is a labelled button opening a sheet that says how the value is checked and what
-// changes; a setting the server's environment sets is a read-only row that says so. No secret is ever a setting.
+// /api/admin/settings): the non-secret settings this Mynt runs with, as ONE table under one toolbar (search, Filters,
+// Export CSV). One row per setting, with only what's scanned for: its name, its value in effect, Mynt's default and
+// where the value comes from ("Read-only" where the server's environment sets it). What it's for, who uses it, how a
+// value is checked and who set it are in the setting's details, which a click on the row opens (View details in its
+// menu). Change setting and Reset to default are in the row's actions menu and at the foot of its details; both open
+// the sheet that says how the value is checked and what changes. No secret is ever a setting.
 import { useCallback, useMemo, useState } from "react"
-import { SlidersHorizontal } from "lucide-react"
 
-import { AdminList, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, type RowAction } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { Button } from "@/components/ui/button"
@@ -16,7 +17,9 @@ import { csvOf } from "@/lib/admin"
 import { ENV_SETTING_NOTE, SETTING_CSV_HEAD, SETTING_SOURCE_LABELS, settingCsvRow, settingSourceWords, type PlatformSetting, type SettingSource } from "@/lib/platform-settings"
 
 const ROUTE = "/api/admin/settings"
-export const SETTINGS_HEAD = ["Setting", "Value", "Default", "Source", "Description", "Action"] as const
+export const SETTINGS_HEAD = ["Setting", "Value", "Default", "Source", ACTIONS] as const
+const SETTINGS_COLS = ["w-[36%]", null, HIDE.wide, null, null] as const
+export const NOT_EDITABLE_NOTE = "Changing it here comes with Mynt's next update"
 const SOURCES: SettingSource[] = ["environment", "stored", "default"]
 // A setting Mynt has no default for (a model, a price) is empty until someone sets it: said, never shown blank.
 const shown = (value: string) => (value === "" ? "Not set" : value)
@@ -97,6 +100,18 @@ export function OperationalSettingsView({ settings, editable = true, onChanged =
   const [query, setQuery] = useState("")
   const [source, setSource] = useState<string[]>([])
   const [changing, setChanging] = useState<PlatformSetting | null>(settings.find((s) => s.key === opening) ?? null)
+  const [peek, setPeek] = useState<PlatformSetting | null>(null)
+  // Why a setting can't be changed here, or null: the server's environment sets it, or this Mynt can't store one yet.
+  const readOnly = (s: PlatformSetting) => (s.source === "environment" ? ENV_SETTING_NOTE : editable ? null : NOT_EDITABLE_NOTE)
+  // What a setting's row can do, in its menu and at the foot of its details. Both open the one sheet: it has the
+  // labelled Reset to Mynt's default button for a value set in Mynt.
+  const actionsOf = (s: PlatformSetting): RowAction[] =>
+    readOnly(s)
+      ? []
+      : [
+          { label: "Change setting", onSelect: () => setChanging(s), attrs: { "data-change-setting": s.key } },
+          ...(s.source === "stored" ? [{ label: "Reset to default", onSelect: () => setChanging(s), attrs: { "data-reset-setting": s.key } } satisfies RowAction] : []),
+        ]
   const [dirty, setDirty] = useState(false)
   const close = () => {
     setChanging(null)
@@ -106,7 +121,7 @@ export function OperationalSettingsView({ settings, editable = true, onChanged =
   const rows = useMemo(() => settings.filter((s) => matches(query, s.key, s.description, s.usedBy, s.value, SETTING_SOURCE_LABELS[s.source]) && (!source.length || source.includes(s.source))), [settings, query, source])
   const paged = usePaged(rows)
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-operational-settings>
+    <div className="flex min-w-0 flex-1 flex-col" data-operational-settings>
       <AdminList
         id="operational-settings"
         search={query}
@@ -124,41 +139,49 @@ export function OperationalSettingsView({ settings, editable = true, onChanged =
       >
         <AdminTable
           head={SETTINGS_HEAD}
+          cols={SETTINGS_COLS}
           rowKeys={paged.shown.map((s) => s.key)}
+          onRow={(i) => setPeek(paged.shown[i])}
           rows={paged.shown.map((s) => [
-            <code key="k" className="text-xs">
+            <Clip key="k" text={`${s.key}: ${s.description}`} className="font-mono text-xs">
               {s.key}
-            </code>,
-            <span key="v" data-setting-value>
-              {shown(s.value)}
-            </span>,
+            </Clip>,
+            <Clip key="v" text={shown(s.value)} data-setting-value />,
             shown(s.default),
-            <span key="s" data-setting-source={s.source}>
-              {settingSourceWords(s)}
-            </span>,
-            <span key="d" className="block min-w-48 font-normal whitespace-normal">
-              {s.description}
-              {s.usedBy ? <span className="block text-xs text-muted-foreground">Used by: {s.usedBy}</span> : null}
-            </span>,
-            s.source === "environment" ? (
-              <span key="a" className="block min-w-40 text-xs whitespace-normal text-muted-foreground" data-setting-read-only>
-                {ENV_SETTING_NOTE}
-              </span>
-            ) : editable ? (
-              <span key="a" className="flex justify-end">
-                <Button size="sm" variant="outline" onClick={() => setChanging(s)} data-change-setting={s.key}>
-                  <SlidersHorizontal /> Change setting
-                </Button>
-              </span>
-            ) : (
-              <span key="a" className="block text-xs text-muted-foreground" data-setting-read-only>
-                Changing it here comes with Mynt&apos;s next update
-              </span>
-            ),
+            <Clip key="s" text={readOnly(s) ? `${settingSourceWords(s)}. Read-only: ${readOnly(s)}` : settingSourceWords(s)} data-setting-source={s.source}>
+              {SETTING_SOURCE_LABELS[s.source]}
+              {readOnly(s) && (
+                <span className="text-xs text-muted-foreground" data-setting-read-only>
+                  {" · Read-only"}
+                </span>
+              )}
+            </Clip>,
+            <RowActions key="a" name={s.key} actions={[{ label: "View details", onSelect: () => setPeek(s), attrs: { "data-view-setting": s.key } }, ...actionsOf(s)]} />,
           ])}
           empty="No setting matches."
         />
       </AdminList>
+      <AdminPeek
+        open={peek !== null}
+        id="setting"
+        title={peek?.key ?? ""}
+        status={peek ? `${SETTING_SOURCE_LABELS[peek.source]}${readOnly(peek) ? " · Read-only" : ""}` : ""}
+        facts={
+          peek
+            ? [
+                ["Value", shown(peek.value)],
+                ["Default", shown(peek.default)],
+                ["Source", settingSourceWords(peek)],
+                ["Used by", peek.usedBy || "Mynt's server"],
+                ["Checked", peek.validation ?? "By its type"],
+                ["Takes effect", peek.needsRestart ? "After a restart" : "At once"],
+              ]
+            : []
+        }
+        notes={peek ? [["What it's for", peek.description], ["Why it's read-only", readOnly(peek)]] : []}
+        actions={peek ? actionsOf(peek) : []}
+        onClose={() => setPeek(null)}
+      />
       <ChangeSettingSheet key={`c${changing?.key ?? ""}`} target={changing} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
     </div>
   )

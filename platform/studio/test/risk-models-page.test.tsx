@@ -3,9 +3,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { clickAction, rowMenuItems } from "./row-menu";
+
 // The platform admin's Risk models (/platform/risk-models): seven risk-area tabs, each a list of Mynt's own models in
-// that area (status in words, owner, version, last validated, next validation due with "overdue" in words) with a
-// labelled Add risk model; a model's page (/platform/risk-models/<id>) has its metadata card with Edit model, Record
+// that area (status and health in words, owner, next validation due with "overdue" in words; version, last validation
+// and linked risks on the model's page; a row's actions in its menu) with a labelled Add risk model; a model's page (/platform/risk-models/<id>) has its metadata card with Edit model, Record
 // validation and Retire model (each a sheet posting to its route), then Definition, Validations and Versions. Each
 // tab is ONE table; the Regulated product risk tab's also holds financial products' own risk models, read-only, with
 // a Source column linked to their firm.
@@ -42,7 +44,18 @@ const fetcher = () => {
   });
   return { f: f as unknown as typeof fetch, calls };
 };
-const click = async (sel: string) => act(async () => void fireEvent.click(document.querySelector(sel)!));
+// A click on what `sel` names: on the page, or the item of that name in a row's actions menu.
+const click = (sel: string) => clickAction(sel);
+const escape = () => act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }));
+const PEEK = '[data-admin-peek="risk-model"]';
+// A row's details (View details in its menu): its facts, in order, and its long text.
+const detailsOf = async (rowKey: string) => {
+  await clickAction("[data-view-model]", `[data-row="${rowKey}"]`);
+  const facts = [...document.querySelectorAll(`${PEEK} [data-peek-facts] dt`)].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]);
+  const out = { title: document.querySelector(`${PEEK} h2`)!.textContent, status: document.querySelector(`${PEEK} [data-peek-status]`)!.textContent, facts, why: document.querySelector(`${PEEK} [data-peek-note="Why"] p`)?.textContent ?? null, buttons: [...document.querySelectorAll(`${PEEK} [data-peek-actions] button`)].map((b) => b.textContent) };
+  await escape();
+  return out;
+};
 const submit = (sel: string) => act(async () => void fireEvent.submit(document.querySelector(sel)!));
 const change = (sel: string, value: string) => fireEvent.change(document.querySelector(sel)!, { target: { value } });
 const heads = (sel: string) => [...document.querySelectorAll(`${sel} thead th`)].map((th) => th.textContent);
@@ -126,9 +139,19 @@ describe("the list", () => {
     expect(picked).toEqual(["regulated_product"]);
   });
 
-  it("a tab's table: name, status in words, owner, version, last validated, next due with overdue in words; a labelled Add risk model and Open", () => {
+  it("a tab's table: name, status and health in words, owner, next due with overdue in words; a labelled Add risk model, and Open in each row's menu", async () => {
     const html = renderToStaticMarkup(<RiskModelsAreaView data={data()} />);
-    for (const s of ["Pool liquidity coverage", "Active: in use", "Draft: not yet in use", "Boss", "No owner", "Version 2", "2026-06-01: Passed with findings", "Never validated", "2026-09-01 (overdue)", "1 model is overdue for validation.", "data-add-risk-model", "Add risk model</button>", `data-open-model="${M1}"`, "Open</button>", "Export CSV", "Search financial risk models"]) expect(html).toContain(s);
+    for (const s of ["Pool liquidity coverage", "Active: in use", "Draft: not yet in use", "Validation overdue", "No validation yet", "Boss", "No owner", "2026-09-01 (overdue)", "1 model is overdue for validation.", "data-add-risk-model", "Add risk model</button>", 'aria-label="Actions for Pool liquidity coverage"', "Export CSV", "Search financial risk models"]) expect(html).toContain(s);
+    // The version, the last validation and the linked risks aren't in the row: they are on the model's page (its
+    // metadata card, below) and in the CSV.
+    for (const s of ["Version 2", "2026-06-01: Passed with findings", "Never validated", "2 risks"]) expect(html).not.toContain(s);
+    render(<RiskModelsAreaView data={data()} />);
+    expect(bodyRows("[data-risk-models-area]")).toEqual([
+      ["Pool liquidity coverage", "Active: in use", "Validation overdue", "Boss", "2026-09-01 (overdue)", ""],
+      ["Treasury drawdown", "Draft: not yet in use", "No validation yet", "No owner", "Not set", ""],
+    ]);
+    expect(await rowMenuItems(`[data-row="${M1}"]`)).toEqual(["Open"]);
+    cleanup();
     // Only the Regulated product risk tab lists products' own models.
     expect(html).not.toContain("data-model-source");
   });
@@ -143,7 +166,7 @@ describe("the list", () => {
     expect(document.querySelectorAll("[data-row]")).toHaveLength(1);
   });
 
-  it("every tab is exactly one table under one toolbar, filling the page: no section headings, no second table", () => {
+  it("every tab is exactly one table under one toolbar, fitted to the page: no section headings, no second table, nothing that scrolls inside the page", () => {
     const rows = models.productModelsFrom({ models: [{ product: { id: "fd", name: "Fixed deposit" }, firm: { id: FIRM, name: "Builder Inc" }, model: { id: "pd", name: "PD scorecard", purpose: "fraud_score" } }] });
     for (const area of ["financial", "compliance", "third_party", "operations", "business_process", "technology", "regulated_product"] as const) {
       const view = render(<RiskModelsView area={area} onArea={() => undefined} body={<RiskModelsAreaView data={data(area, area === "regulated_product" ? rows : null)} />} />);
@@ -151,14 +174,19 @@ describe("the list", () => {
       expect(document.querySelectorAll("[data-toolbar]"), area).toHaveLength(1);
       expect(document.querySelectorAll("[data-pager]"), area).toHaveLength(1);
       expect(document.querySelectorAll("h1, h2, h3, section"), area).toHaveLength(0);
-      expect(heads("[data-risk-models-area]"), area).toEqual(area === "regulated_product" ? ["Model", "Source", "Type", "Status", "Health", "Owner", "Version", "Last validated", "Next validation due", "Linked risks", "Action"] : ["Model", "Status", "Health", "Owner", "Version", "Last validated", "Next validation due", "Linked risks", "Action"]);
-      for (const sel of ["[data-platform-risk-models]", "[data-risk-models-area]", "[data-admin-list]"]) {
-        expect(document.querySelector(sel)!.className, `${area} ${sel}`).toContain("min-h-0");
-        expect(document.querySelector(sel)!.className, `${area} ${sel}`).toContain("flex-1");
+      expect(heads("[data-risk-models-area]"), area).toEqual(area === "regulated_product" ? ["Model", "Source", "Status", "Health", "Owner", "Next validation due", "Actions"] : ["Model", "Status", "Health", "Owner", "Next validation due", "Actions"]);
+      // The page is the one thing that scrolls: the tab, the list and its table area grow with their rows, and the
+      // table is laid out to fit, every cell one line.
+      for (const sel of ["[data-platform-risk-models]", "[data-risk-models-area]", "[data-admin-list]", "[data-table-view]"]) {
+        expect(document.querySelector(sel)!.className, `${area} ${sel}`).not.toMatch(/min-h-0|overflow-(y-)?(auto|scroll)/);
       }
-      expect(document.querySelector("[data-table-view]")!.className).toContain("overflow-auto");
+      expect(document.querySelector("[data-admin-list]")!.className).toContain("shrink-0");
+      expect(document.querySelector("table")!.className).toContain("table-fixed");
+      for (const el of document.querySelectorAll("table *")) expect(String(el.getAttribute("class") ?? ""), area).not.toMatch(/min-w-(?!0)|max-w-|whitespace-normal/);
       expect([...document.querySelectorAll("[data-toolbar] button")].map((b) => b.textContent!.trim()), area).toEqual(["Filters", "Import", "Export CSV", "Add risk model"]);
-      for (const b of document.querySelectorAll("button, a")) expect(b.textContent!.trim(), b.outerHTML).not.toBe("");
+      // Every button says what it does; a row's actions menu is the one unlabelled button, named for its row.
+      for (const b of document.querySelectorAll("button:not([data-row-actions]), a")) expect(b.textContent!.trim(), b.outerHTML).not.toBe("");
+      for (const b of document.querySelectorAll("[data-row-actions]")) expect(b.getAttribute("aria-label")).toMatch(/^Actions for \S/);
       view.unmount();
     }
   });
@@ -174,22 +202,36 @@ describe("the list", () => {
     render(<RiskModelsAreaView data={data("regulated_product", rows)} onOpen={(id) => opened.push(id)} />);
     expect(document.querySelectorAll("table")).toHaveLength(1);
     expect(bodyRows("[data-risk-models-area]")).toEqual([
-      ["Pool liquidity coverage", "Mynt model", "Not stated", "Active: in use", "Validation overdue", "Boss", "Version 2", "2026-06-01: Passed with findings", "2026-09-01 (overdue)", "2 risks", "Open"],
-      ["Treasury drawdown", "Mynt model", "Not stated", "Draft: not yet in use", "No validation yet", "No owner", "Version 1", "Never validated", "Not set", "0 risks", "Open"],
-      // A product's own model isn't validated by Mynt: its health says so, and its links aren't counted (never a 0).
-      ["PD scorecard", "Product: Fixed deposit (Builder Inc)", "Fraud score", "Declared in the product's definition", "Not assessed: the product's firm validates it", "Builder Inc", "3", "Not recorded", "Not recorded", "Not counted", "Open"],
-      ["Loss model", "Product: Reference loan (Mynt's reference product)", "Loss given default", "Declared in the product's definition", "Not assessed: the product's firm validates it", "Mynt's reference product", "Not stated", "Not recorded", "Not recorded", "Not counted", ""],
+      ["Pool liquidity coverage", "Mynt model", "Active: in use", "Validation overdue", "Boss", "2026-09-01 (overdue)", ""],
+      ["Treasury drawdown", "Mynt model", "Draft: not yet in use", "No validation yet", "No owner", "Not set", ""],
+      // A product's own model isn't validated by Mynt: its health says so.
+      ["PD scorecard", "Product: Fixed deposit (Builder Inc)", "Declared in the product's definition", "Not assessed: the product's firm validates it", "Builder Inc", "Not recorded", ""],
+      ["Loss model", "Product: Reference loan (Mynt's reference product)", "Declared in the product's definition", "Not assessed: the product's firm validates it", "Mynt's reference product", "Not recorded", ""],
     ]);
+    // A product's model has no page of its own: its type, version and the rest are in its details, and its links
+    // aren't counted (never a 0). Its menu: View details, then its firm's Products tab where it has a firm.
+    expect(await detailsOf("product:fd:pd")).toEqual({
+      title: "PD scorecard",
+      status: "Declared in the product's definition",
+      facts: [["Source", "Product: Fixed deposit (Builder Inc)"], ["Type", "Fraud score"], ["Health", "Not assessed: the product's firm validates it"], ["Owner", "Builder Inc"], ["Version", "3"], ["Last validated", "Not recorded"], ["Next validation due", "Not recorded"], ["Linked risks", "Not counted"]],
+      why: null,
+      buttons: ["Open the firm's products"],
+    });
+    const lgd = await detailsOf("product:ref:lgd");
+    expect([lgd.facts[1], lgd.facts[4], lgd.buttons]).toEqual([["Type", "Loss given default"], ["Version", "Not stated"], []]);
+    expect(await rowMenuItems('[data-row="product:fd:pd"]')).toEqual(["View details", "Open the firm's products"]);
+    expect(await rowMenuItems('[data-row="product:ref:lgd"]')).toEqual(["View details"]);
+    expect(await rowMenuItems(`[data-row="${M1}"]`)).toEqual(["Open"]);
     expect(document.querySelector("[data-pager]")!.textContent).toContain("4 rows · Page 1 of 1");
     expect([...document.querySelectorAll("[data-risk-models-area] table a")].map((a) => [a.textContent!.trim(), a.getAttribute("href")])).toEqual([
       ["Product: Fixed deposit (Builder Inc)", `/platform/firms/${FIRM}?tab=products`],
-      ["Open", `/platform/firms/${FIRM}?tab=products`],
     ]);
     expect(document.querySelector("[data-list-note]")!.textContent).toBe("1 model is overdue for validation. 2 models aren't healthy. Product models are the ones financial products declare in their own definitions. Read-only: each product's firm keeps them.");
-    // A product's row opens no model page: only Mynt's own do.
+    // A product's row opens no model page (only Mynt's own do): a click opens its details.
     await click('[data-row="product:fd:pd"]');
     expect(opened).toEqual([]);
-    expect(document.querySelector('[data-row="product:fd:pd"]')!.className).not.toContain("cursor-pointer");
+    expect(document.querySelector(`${PEEK} h2`)!.textContent).toBe("PD scorecard");
+    await escape();
     await click(`[data-row="${M1}"]`);
     expect(opened).toEqual([M1]);
     // Search covers the product and the type; Filters narrow by source and by status.
@@ -211,20 +253,25 @@ describe("the list", () => {
     expect(names()).toEqual(["Treasury drawdown"]);
   });
 
-  it("what Mynt can't answer is one row in the same table, Not available with why", () => {
+  it("what Mynt can't answer is one row in the same table, Not available with why", async () => {
     render(<RiskModelsAreaView data={{ ...data("regulated_product", { available: false, reason: "Reading financial products' own risk models comes with Mynt's next update." }), models: { available: false, reason: "Mynt didn't answer with its risk models." } }} />);
     expect(document.querySelectorAll("table")).toHaveLength(1);
-    expect(heads("[data-risk-models-area]")).toEqual(["Model", "Source", "Type", "Status", "Health", "Owner", "Version", "Last validated", "Next validation due", "Linked risks", "Action"]);
+    expect(heads("[data-risk-models-area]")).toEqual(["Model", "Source", "Status", "Health", "Owner", "Next validation due", "Actions"]);
     expect(bodyRows("[data-risk-models-area]")).toEqual([
-      ["Not available. Mynt didn't answer with its risk models.", "Mynt model", "Not available", "Not available", "Not available", "Not available", "Not available", "Not available", "Not available", "Not available", ""],
-      ["Not available. Reading financial products' own risk models comes with Mynt's next update.", "Product models", "Not available", "Not available", "Not available", "Not available", "Not available", "Not available", "Not available", "Not available", ""],
+      ["Not available. Mynt didn't answer with its risk models.", "Mynt model", "Not available", "Not available", "Not available", "Not available", ""],
+      ["Not available. Reading financial products' own risk models comes with Mynt's next update.", "Product models", "Not available", "Not available", "Not available", "Not available", ""],
     ]);
+    // The reason is one line in the row (whole in its title) and in full in the row's details; nothing there is a 0.
+    expect(document.querySelector('[data-row="product:none"] [data-not-available]')!.getAttribute("title")).toBe("Not available. Reading financial products' own risk models comes with Mynt's next update.");
+    const none = await detailsOf("product:none");
+    expect([none.title, none.status, none.why]).toEqual(["Product models", "Not available", "Not available. Reading financial products' own risk models comes with Mynt's next update."]);
+    expect(none.facts.map((f) => f[1])).toEqual(["Product models", ...Array(7).fill("Not available")]);
     expect(document.querySelector("[data-add-risk-model]")).toBeNull();
     expect((document.querySelector("[data-export]") as HTMLButtonElement).disabled).toBe(true);
     cleanup();
     // Another tab has no Source column; Mynt's models it can't read are still one row with why, never an empty table.
     render(<RiskModelsAreaView data={{ ...data("financial"), models: { available: false, reason: "Mynt didn't answer with its risk models." } }} />);
-    expect(bodyRows("[data-risk-models-area]")).toEqual([["Not available. Mynt didn't answer with its risk models.", "Not available", "Not available", "Not available", "Not available", "Not available", "Not available", "Not available", ""]]);
+    expect(bodyRows("[data-risk-models-area]")).toEqual([["Not available. Mynt didn't answer with its risk models.", "Not available", "Not available", "Not available", "Not available", ""]]);
   });
 
   it("what Mynt can't answer is Not available, with why; an empty area says so in words", () => {

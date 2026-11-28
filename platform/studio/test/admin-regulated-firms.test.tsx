@@ -85,7 +85,16 @@ describe("the Regulated firms list's Onboarding column", () => {
       />,
     );
     expect(html).toContain(">Onboarding</th>");
+    // The row says how far; the next step (a sentence) is in the cell's title, and on the firm's Onboarding tab.
     expect([...html.matchAll(/data-firm-onboarding="[^"]*"[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual([
+      "5 of 7 steps done",
+      "3 of 7 steps done",
+      "All 7 steps done",
+      "Not known",
+      "Not a licence provider",
+      "Not available",
+    ]);
+    expect([...html.matchAll(/<span[^>]*title="([^"]*)"[^>]*data-firm-onboarding=/g)].map((m) => m[1])).toEqual([
       "5 of 7 steps done · Next: Roster filled for your licences",
       "3 of 7 steps done · Next: Real-company check passed (waiting)",
       "All 7 steps done",

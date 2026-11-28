@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "@/lib/session-store";
 import { ADMIN_TOOLS, parseAdminCall, parseStudioCall } from "@/lib/studio-tools";
+import { clickAction, rowMenuItems } from "./row-menu";
 
 // Production code reviews in the studio: the Security & risk tab's table with its Request production review sheet
 // and a review's findings sheet, the platform admin's Audit trails → Production reviews (list, one review, Stop
@@ -371,13 +372,17 @@ describe("platform admin: Audit trails → Production reviews", () => {
     await act(async () => undefined);
     expect(urls).toEqual(["/api/admin/production-reviews"]);
     expect(document.querySelector('[data-admin-list="production-reviews"]')).not.toBeNull();
-    expect(document.querySelectorAll("[data-open-review]").length).toBe(4);
+    // One row per review, each with its actions menu (Open is in it).
+    expect(document.querySelectorAll('[data-admin-list="production-reviews"] tbody tr [data-row-actions]').length).toBe(4);
   });
 
-  it("the list: one table across workspaces, searchable and filterable, each row with a labelled Open", () => {
+  it("the list: one table across workspaces, searchable and filterable, each row one line with Open in its actions menu", async () => {
     const opened: string[] = [];
     render(<adminViews.ProductionReviewsListView data={ALL} onOpen={(id) => opened.push(id)} />);
-    expect([...document.querySelectorAll("th")].map((t) => t.textContent)).toEqual(["Workspace", "App or service", "Build", "Status", "Findings by severity", "Coverage", "Cost", "Time", "Started by", "When", ""]);
+    // Coverage, time and who started a review are on its page (and in the CSV), not in the row.
+    expect([...document.querySelectorAll("th")].map((t) => t.textContent)).toEqual(["Workspace", "App or service", "Build", "Status", "Findings by severity", "Cost", "When", "Actions"]);
+    expect([...document.querySelectorAll("th")].map((t) => t.textContent)).toEqual([...adminViews.REVIEWS_HEAD]);
+    expect(document.querySelector("table")!.className).toContain("table-fixed");
     const rows = [...document.querySelectorAll("tbody tr")];
     expect(rows.length).toBe(4);
     expect(rows[3].textContent).toContain("Elsewhere");
@@ -390,8 +395,16 @@ describe("platform admin: Audit trails → Production reviews", () => {
     for (const b of document.querySelectorAll("button")) expect((b.textContent?.trim() || b.getAttribute("aria-label") || "").length).toBeGreaterThan(0);
     expect(document.querySelector("[data-import]")).toBeNull();
     expect(document.querySelector("[data-export]")?.textContent).toContain("Export CSV");
-    fireEvent.click(document.querySelector(`[data-open-review="${R2}"]`)!);
+    expect(document.querySelector("[data-row-waiver]")!.closest("[title]")!.getAttribute("title")).toContain("Exception recorded for this build");
+    // A row's only button is its actions menu, named for the row; Open is in it, and the row opens on a click too.
+    const row = document.querySelector(`[data-row="${R2}"]`)!;
+    expect(row.querySelectorAll("button").length).toBe(1);
+    expect(row.querySelector("[data-row-actions]")!.getAttribute("aria-label")).toMatch(/^Actions for .+, build /);
+    expect(await rowMenuItems(row)).toEqual(["Open"]);
+    await clickAction(`[data-open-review="${R2}"]`);
     expect(opened).toEqual([R2]);
+    fireEvent.click(row.querySelector("td")!);
+    expect(opened).toEqual([R2, R2]);
     fireEvent.change(document.querySelector('input[aria-label^="Search production reviews"]')!, { target: { value: "ledger" } });
     expect(document.querySelectorAll("tbody tr").length).toBe(1);
   });

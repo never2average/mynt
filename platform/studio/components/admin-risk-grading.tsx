@@ -14,7 +14,7 @@
 import { useCallback, useMemo, useState } from "react"
 import { History, SlidersHorizontal } from "lucide-react"
 
-import { AdminList, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { Button } from "@/components/ui/button"
@@ -200,7 +200,14 @@ export function RestoreGradingSheet({ version, onClose, onDone, fetcher }: { ver
 }
 
 export const GRADING_HEAD = ["Rule", "Applies to", "Inherent", "Residual", "Level"] as const
-export const HISTORY_HEAD = ["Version", "When", "Who", "Why", "Residual scores moved", "Action"] as const
+// The history is read in a side sheet, so it has few columns: who made a version and how many residual scores it
+// moved are the second line of Why, and Restore this version is the row's actions menu.
+export const HISTORY_HEAD = ["Version", "When", "Why", ACTIONS] as const
+const HISTORY_COLS = ["w-24", "w-36", WRAP, null] as const
+const GRADING_COLS = ["w-44", null, "w-28", HIDE.wide, "w-28"] as const
+/** A version's second line: who made it, how many residual scores it moved, and why it can't be restored if it can't. */
+export const versionFacts = (v: GradingVersion, inForce: boolean) =>
+  [`By ${v.by ?? "Mynt"}`, `Residual scores moved: ${v.residualsChanged === null ? "Not recorded" : v.residualsChanged}`, ...(inForce ? ["In force"] : v.grading ? [] : ["Can't be read, so it can't be restored"])].join(" · ")
 export const GRADING_RULES = ["band", "method", "score"] as const
 export type GradingRule = (typeof GRADING_RULES)[number]
 export const GRADING_RULE_LABELS: Record<GradingRule, string> = { band: "Level band", method: "Residual method", score: "Likelihood × impact" }
@@ -247,28 +254,24 @@ export function GradingHistorySheet({ data, open, onClose, onRestore }: { data: 
       onClose={onClose}
       id="grading-history"
     >
-      <div className="overflow-x-auto rounded-lg border" data-grading-history>
+      <div className="overflow-hidden rounded-lg border" data-grading-history>
         <AdminTable
           head={HISTORY_HEAD}
+          cols={HISTORY_COLS}
           rowKeys={data.history.map((v) => String(v.version))}
           rows={data.history.map((v) => [
-            `Version ${v.version}${v.version === data.version ? " (in force)" : ""}`,
+            `Version ${v.version}`,
             whenOf(v.at),
-            v.by ?? "Mynt",
-            <span key="w" className="block min-w-40 font-normal whitespace-normal">
-              {v.note ?? "No reason recorded"}
-              {v.restoredFrom !== null ? ` (restored version ${v.restoredFrom})` : ""}
-            </span>,
-            v.residualsChanged === null ? "Not recorded" : String(v.residualsChanged),
-            v.version === data.version || !v.grading ? (
-              v.version === data.version ? "In force" : "Can't be read"
-            ) : (
-              <span key="a" className="flex justify-end">
-                <Button size="sm" variant="outline" onClick={() => onRestore(v)} data-restore-version={v.version}>
-                  <History /> Restore this version
-                </Button>
+            <span key="w" className="flex flex-col gap-0.5 font-normal">
+              <span data-version-why>
+                {v.note ?? "No reason recorded"}
+                {v.restoredFrom !== null ? ` (restored version ${v.restoredFrom})` : ""}
               </span>
-            ),
+              <span className="text-xs text-muted-foreground" data-version-facts>
+                {versionFacts(v, v.version === data.version)}
+              </span>
+            </span>,
+            <RowActions key="a" name={`version ${v.version}`} actions={v.version === data.version || !v.grading ? [] : [{ label: "Restore this version", onSelect: () => onRestore(v), attrs: { "data-restore-version": String(v.version) } }]} />,
           ])}
           empty="No versions yet: these are Mynt's defaults. The first change keeps them as version 1."
         />
@@ -303,7 +306,7 @@ export function RiskGradingView({ data, onChanged = () => undefined, sheet = nul
   )
   const paged = usePaged(rows)
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-risk-grading data-grading-version={data.version}>
+    <div className="flex min-w-0 flex-1 flex-col" data-risk-grading data-grading-version={data.version}>
       <AdminList
         id="risk-grading"
         search={query}
@@ -334,14 +337,13 @@ export function RiskGradingView({ data, onChanged = () => undefined, sheet = nul
       >
         <AdminTable
           head={GRADING_HEAD}
+          cols={GRADING_COLS}
           rowKeys={paged.shown.map((r) => r.key)}
           rows={paged.shown.map((r) => [
             <span key="r" data-grading-rule={r.rule}>
               {GRADING_RULE_LABELS[r.rule]}
             </span>,
-            <span key="a" className="block min-w-48 font-normal whitespace-normal">
-              {r.appliesTo}
-            </span>,
+            <Clip key="a" text={r.appliesTo} className="font-normal" />,
             r.inherent,
             r.residual,
             <span key="l" className={`rounded px-1.5 py-0.5 ${LEVEL_CLASS[r.level]}`} data-level={r.level}>

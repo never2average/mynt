@@ -4,8 +4,11 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useState } from "react";
 
-// The platform admin's Risk register (/platform/risk-register): seven risk-area tabs; each is ONE table filling the
-// page under the list toolbar (search, Filters for source, status, level and Unassigned, Import, Export CSV, Add risk
+import { clickAction, rowMenuItems } from "./row-menu";
+
+// The platform admin's Risk register (/platform/risk-register): seven risk-area tabs; each is ONE table fitted to the
+// page (a row holds what's scanned for; its category, inherent and control scores and its detail are in its details,
+// and its actions in its menu) under the list toolbar (search, Filters for source, status, level and Unassigned, Import, Export CSV, Add risk
 // starting on the tab's area). Its rows are the area's risk items from three sources, said in words: Mynt's own
 // register (a labelled Review risk on each row, opening its sheet, posting to /api/admin/risks), the open risks across
 // apps and products (read-only, linked), and the area's signals. A signal that is clear is one row saying so; what
@@ -46,7 +49,9 @@ const fetcher = () => {
   });
   return { f: f as unknown as typeof fetch, calls };
 };
-const click = async (sel: string) => act(async () => void fireEvent.click(document.querySelector(sel)!));
+// A click on what `sel` names: on the page, or the item of that name in a row's actions menu.
+const click = (sel: string) => clickAction(sel);
+const escape = () => act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }));
 const submit = (sel: string) => act(async () => void fireEvent.submit(document.querySelector(sel)!));
 const change = (sel: string, value: string) => fireEvent.change(document.querySelector(sel)!, { target: { value } });
 
@@ -65,6 +70,24 @@ const MITIGATION = "Rotate every key each quarter, keep them in the vault only, 
 const heads = (root: ParentNode, sel: string) => [...root.querySelectorAll(`${sel} thead th`)].map((th) => th.textContent);
 const bodyRows = (root: ParentNode, sel: string) => [...root.querySelectorAll(`${sel} tbody tr`)].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent));
 const TABLE = "[data-risk-register-area]";
+const PEEK = '[data-admin-peek="risk"]';
+// A row in full: what its row shows and, from its details (View details in its menu), what moved there. In the order
+// Risk, Source, Category*, Inherent*, Control*, Residual, Owner, Status, Review by / When, Detail* (*: in the details).
+const fullRows = async () => {
+  const out: (string | null)[][] = [];
+  for (const tr of [...document.querySelectorAll(`${TABLE} tbody tr[data-row]`)]) {
+    const c = [...tr.querySelectorAll("td")].map((td) => td.textContent);
+    await clickAction("[data-view-risk]", `[data-row="${tr.getAttribute("data-row")}"]`);
+    const fact = (label: string) => document.querySelector(`${PEEK} [data-peek-fact="${label}"]`)!.textContent;
+    out.push([c[0], c[1], fact("Category"), fact("Inherent"), fact("Control"), c[2], c[3], c[4], c[5], document.querySelector(`${PEEK} [data-peek-note="Detail"] p`)!.textContent]);
+    // The details repeat what the row shows.
+    expect([fact("Source"), fact("Residual"), fact("Owner"), fact("Review by / When")]).toEqual([c[1], c[2], c[3], c[5]]);
+    expect(c[6]).toBe("");
+    await escape();
+    expect(document.querySelector(PEEK)).toBeNull();
+  }
+  return out;
+};
 // A register row with its three scores, as Mynt graded them (mynt: its inherent, control and residual; left out, an
 // older Mynt: the control not assessed and the residual the same as inherent).
 const scored = <T extends { likelihood: number; impact: number }>(r: T, mynt: Record<string, unknown> = {}) => ({ ...r, ...scoresFrom(mynt, r.likelihood, r.impact) });
@@ -119,7 +142,7 @@ describe("the page", () => {
     expect(picked).toEqual(["technology"]);
   });
 
-  it("every tab is exactly one table under one toolbar, filling the page: no stacked sections, no section headings, no second table", () => {
+  it("every tab is exactly one table under one toolbar, fitted to the page: no stacked sections, no section headings, no second table, nothing that scrolls inside the page", () => {
     for (const area of RISK_AREAS) {
       const view = render(<RiskRegisterView area={area} onArea={() => undefined} body={<RiskRegisterAreaView data={data(area)} />} />);
       expect(document.querySelectorAll("table"), area).toHaveLength(1);
@@ -127,14 +150,18 @@ describe("the page", () => {
       expect(document.querySelectorAll("[data-pager]"), area).toHaveLength(1);
       expect(document.querySelectorAll("h1, h2, h3, section"), area).toHaveLength(0);
       expect(document.querySelector("[data-signal]"), area).toBeNull();
-      expect(heads(document, TABLE), area).toEqual(["Risk", "Source", "Category", "Inherent", "Control", "Residual", "Owner", "Status", "Review by / When", "Detail", "Action"]);
-      // The table takes the height the tabs and the toolbar leave, and it is what scrolls; its header stays in view.
-      for (const sel of ["[data-platform-risk-register]", "[data-risk-register-area]", "[data-admin-list]"]) {
-        expect(document.querySelector(sel)!.className, `${area} ${sel}`).toContain("min-h-0");
-        expect(document.querySelector(sel)!.className, `${area} ${sel}`).toContain("flex-1");
+      expect(heads(document, TABLE), area).toEqual(["Risk", "Source", "Residual", "Owner", "Status", "Review by / When", "Actions"]);
+      // The page is the one thing that scrolls: the tab, the list and its table area grow with their rows (none is
+      // shrunk into a scroll area of its own), and the table is laid out to fit, every cell one line.
+      for (const sel of ["[data-platform-risk-register]", "[data-risk-register-area]", "[data-admin-list]", "[data-table-view]"]) {
+        expect(document.querySelector(sel)!.className, `${area} ${sel}`).not.toMatch(/min-h-0|overflow-(y-)?(auto|scroll)/);
       }
-      expect(document.querySelector("[data-table-view]")!.className).toContain("flex-1");
-      expect(document.querySelector("[data-table-view]")!.className).toContain("overflow-auto");
+      expect(document.querySelector("[data-admin-list]")!.className).toContain("shrink-0");
+      expect(document.querySelector("[data-table-view]")!.className).toContain("grow");
+      expect(document.querySelector("table")!.className).toContain("table-fixed");
+      for (const el of document.querySelectorAll("table *")) expect(String(el.getAttribute("class") ?? ""), area).not.toMatch(/min-w-(?!0)|max-w-|whitespace-normal/);
+      // Owner and Review by / When give way on a narrow page.
+      expect([...document.querySelectorAll("thead th")].map((th) => /hidden/.test(th.className)), area).toEqual([false, false, false, true, false, true, false]);
       expect(document.querySelector("thead")!.className).toContain("sticky");
       view.unmount();
     }
@@ -149,68 +176,75 @@ describe("the page", () => {
     expect(bar.querySelector("[data-import]")!.getAttribute("title")).toBe("Importing a CSV comes with Mynt's next update.");
     expect((bar.querySelector("[data-export]") as HTMLButtonElement).disabled).toBe(false);
     expect(document.querySelector("[data-list-note]")!.textContent).toBe("1 risk on Mynt's register is overdue for review. 1 risk has no area yet: choose Unassigned in Filters to see it.");
-    // No chips as content: chips are only the Filters popover's controls (closed here). No icon-only buttons or links.
+    // No chips as content: chips are only the Filters popover's controls (closed here). No icon-only buttons or links,
+    // but each row's actions menu, which is named for its row.
     expect(document.querySelector("[data-chip]")).toBeNull();
-    for (const b of document.querySelectorAll("button, a")) expect(b.textContent!.trim(), b.outerHTML).not.toBe("");
+    for (const b of document.querySelectorAll("button:not([data-row-actions]), a")) expect(b.textContent!.trim(), b.outerHTML).not.toBe("");
+    expect([...document.querySelectorAll("[data-row-actions]")].map((b) => b.getAttribute("aria-label")).slice(0, 2)).toEqual(["Actions for Key leak", "Actions for Laptop theft"]);
   });
 
-  it("the table's rows come from all three sources, each with its three scores in words: Mynt's register by residual score, then apps' and products' by residual score, then the signals, what needs attention first", () => {
+  it("the table's rows come from all three sources, each with its three scores in words: Mynt's register by residual score, then apps' and products' by residual score, then the signals, what needs attention first", async () => {
     render(<RiskRegisterAreaView data={data("technology")} />);
-    expect(bodyRows(document, TABLE)).toEqual([
-      ["Key leak", "Mynt", "Security", "2 × 5 = 10 (High)", "Partial", "5 (Medium)", "Not assigned", "Open: not yet mitigated", "2026-01-01 (overdue)", MITIGATION, " Open Review risk"],
+    // The row itself: the risk, its source, its residual, owner, status and review date, and its menu.
+    expect(bodyRows(document, TABLE)[0]).toEqual(["Key leak", "Mynt", "5 (Medium)", "Not assigned", "Open: not yet mitigated", "2026-01-01 (overdue)", ""]);
+    expect(await fullRows()).toEqual([
+      ["Key leak", "Mynt", "Security", "2 × 5 = 10 (High)", "Partial", "5 (Medium)", "Not assigned", "Open: not yet mitigated", "2026-01-01 (overdue)", MITIGATION],
       // Not assessed: the residual is the inherent score, said in words, never a blank or a 0.
-      ["Laptop theft", "Mynt", "Security", "1 × 3 = 3 (Low)", "Not assessed", "3 (Low), same as inherent: control not assessed", "Boss", "Mitigating: work under way", "Not set", "None recorded", " Open Review risk"],
+      ["Laptop theft", "Mynt", "Security", "1 × 3 = 3 (Low)", "Not assessed", "3 (Low), same as inherent: control not assessed", "Boss", "Mitigating: work under way", "Not set", "None recorded"],
       // Highest residual first: the product's 9 before the app's critical risk a strong control (and an override) took to 4.
-      ["Patch lag", "Product: Fixed deposit", "Operational", "9 (Medium)", "Not assessed", "9 (Medium), same as inherent: control not assessed", "Not assigned", "Mitigating: work under way", "Not set", "None recorded", " Open"],
-      ["Session hijack", "App: Saver", "Security", "4 × 4 = 16 (Critical)", "Strong", "4 (Low), overridden", "Dana", "Open: not yet mitigated", "2026-12-01", "Short sessions", " Open"],
-      ["Server backups: the last run's result isn't recorded", "Signal: Backup", "Backup", "Not scored", "Not scored", "Not scored", "Mynt", "Needs attention", "Not recorded", "Last run: Not recorded. Result: Not recorded. Off-site: Uploaded off-site. Last success: Not recorded. Last restore test: Not recorded.", ""],
-      ["No security events in the last 30 days among the newest audit entries.", "Signal: Security event", "Security event", "Not scored", "Not scored", "Not scored", "Mynt", "Clear", "Not recorded", "Audit trail entries of the security class: build audits, the mainnet gate, secrets revealed or rotated, machine access, people cut off.", ""],
+      ["Patch lag", "Product: Fixed deposit", "Operational", "9 (Medium)", "Not assessed", "9 (Medium), same as inherent: control not assessed", "Not assigned", "Mitigating: work under way", "Not set", "None recorded"],
+      ["Session hijack", "App: Saver", "Security", "4 × 4 = 16 (Critical)", "Strong", "4 (Low), overridden", "Dana", "Open: not yet mitigated", "2026-12-01", "Short sessions"],
+      ["Server backups: the last run's result isn't recorded", "Signal: Backup", "Backup", "Not scored", "Not scored", "Not scored", "Mynt", "Needs attention", "Not recorded", "Last run: Not recorded. Result: Not recorded. Off-site: Uploaded off-site. Last success: Not recorded. Last restore test: Not recorded."],
+      ["No security events in the last 30 days among the newest audit entries.", "Signal: Security event", "Security event", "Not scored", "Not scored", "Not scored", "Mynt", "Clear", "Not recorded", "Audit trail entries of the security class: build audits, the mainnet gate, secrets revealed or rotated, machine access, people cut off."],
     ]);
     expect(document.querySelector("[data-pager]")!.textContent).toContain("6 rows · Page 1 of 1");
     // Another area's risk and Mynt's own on admin_list_risks aren't app or product rows.
     expect(document.body.textContent).not.toContain("Rate shock");
     expect(document.body.textContent).not.toContain("Ours");
-    // Every risk's labelled Open goes to its page; an app's or a product's also links its subject (in Source) to its workspace's or firm's page.
+    // An app's or a product's risk links its subject (in Source) to its workspace's or firm's page; nothing else in a row is a link.
     expect([...document.querySelectorAll(`${TABLE} a`)].map((a) => [a.textContent!.trim(), a.getAttribute("href")])).toEqual([
-      ["Open", `/platform/risk-register/${R1}`],
-      ["Open", `/platform/risk-register/${R3}`],
       ["Fixed deposit", `/platform/firms/${FIRM}?tab=products`],
-      ["Open", "/platform/risk-register/x2"],
       ["Saver", `/platform/workspaces/${WS}`],
-      ["Open", "/platform/risk-register/x1"],
     ]);
+    // Each row's actions are its one menu: a risk's opens its page first; Review risk only on Mynt's own; a signal's has its details.
+    const menus: string[][] = [];
+    for (const tr of document.querySelectorAll(`${TABLE} tbody tr`)) menus.push(await rowMenuItems(tr));
+    expect(menus).toEqual([["Open", "View details", "Review risk"], ["Open", "View details", "Review risk"], ["Open", "View details"], ["Open", "View details"], ["View details"], ["View details"]]);
+    expect(document.querySelectorAll(`${TABLE} tbody tr button`)).toHaveLength(6);
     // Each score cell says its level in words beside the number: colour is never the only signal.
     expect([...document.querySelectorAll("[data-risk-residual]")].map((c) => [c.getAttribute("data-risk-residual"), c.getAttribute("data-residual-level")])).toEqual([["5", "medium"], ["3", "low"], ["9", "medium"], ["4", "low"]]); // a signal has no score
-    // The detail is cut short in its cell: the whole of it is the cell's title (and the review sheet's, and the CSV's).
-    const cell = document.querySelector(`[data-row="mynt:${R1}"] [data-risk-detail]`)!;
+    // The detail isn't in the row at all (it is in the details above, the review sheet and the CSV); what is in the row
+    // is one line, cut short, with the whole of it in its title.
+    expect(document.querySelector(`[data-row="mynt:${R1}"]`)!.textContent).not.toContain(MITIGATION);
+    const cell = document.querySelector(`[data-row="mynt:${R3}"] [data-risk-residual]`)!;
     expect(cell.className).toContain("truncate");
-    expect(cell.getAttribute("title")).toBe(MITIGATION);
+    expect(cell.getAttribute("title")).toBe("3 (Low), same as inherent: control not assessed");
     // Status is in words on every row, and each row says its source.
     expect([...document.querySelectorAll("[data-risk-source]")].map((s) => s.getAttribute("data-risk-source"))).toEqual(["mynt", "mynt", "subjects", "subjects", "signals", "signals"]);
     expect([...document.querySelectorAll("[data-risk-status]")].map((s) => s.getAttribute("data-risk-status"))).toEqual(["open", "mitigating", "mitigating", "open", "needs_attention", "clear"]);
   });
 
-  it("each area's signals are rows: Source 'Signal: <name>', what needs attention, when it was seen, its detail", () => {
-    const signalRows = (area: (typeof RISK_AREAS)[number], ops: unknown = OPS, entries: Parameters<typeof risks.areaSignalsFrom>[2] = []) => {
+  it("each area's signals are rows: Source 'Signal: <name>', what needs attention, when it was seen, its detail", async () => {
+    const signalRows = async (area: (typeof RISK_AREAS)[number], ops: unknown = OPS, entries: Parameters<typeof risks.areaSignalsFrom>[2] = []) => {
       const view = render(<RiskRegisterAreaView data={{ ...data(area), signals: risks.areaSignalsFrom(area, ops, entries, new Date("2026-11-25T00:00:00.000Z")) }} />);
-      const rows = bodyRows(document, TABLE)
-        .filter((r) => r[1].startsWith("Signal: "))
+      const rows = (await fullRows())
+        .filter((r) => r[1]!.startsWith("Signal: "))
         .map((r) => [r[0], r[1], r[2], r[7], r[8]]);
       expect(document.querySelectorAll("table")).toHaveLength(1);
       view.unmount();
       return rows;
     };
-    expect(signalRows("financial")).toEqual([["1 open over_withdrawal flag(s) on real money: list_pool_flags, then resolve_pool_flag", "Signal: Pool flag", "Liquidity pools", "Needs attention", "Not recorded"]]);
-    expect(signalRows("third_party")).toEqual([["Fast KYC: conformance run failed", "Signal: Vendor conformance", "Vendor conformance", "Needs attention", "2026-11-20 10:00"]]);
+    expect(await signalRows("financial")).toEqual([["1 open over_withdrawal flag(s) on real money: list_pool_flags, then resolve_pool_flag", "Signal: Pool flag", "Liquidity pools", "Needs attention", "Not recorded"]]);
+    expect(await signalRows("third_party")).toEqual([["Fast KYC: conformance run failed", "Signal: Vendor conformance", "Vendor conformance", "Needs attention", "2026-11-20 10:00"]]);
     // Operations: the line when ops_status has no list behind it, a row per run or app when it has.
-    expect(signalRows("operations")).toEqual([["1 app(s) stopped", "Signal: Agent/hosting failure", "Hosting", "Needs attention", "Not recorded"]]);
+    expect(await signalRows("operations")).toEqual([["1 app(s) stopped", "Signal: Agent/hosting failure", "Hosting", "Needs attention", "Not recorded"]]);
     const detailed = {
       ...OPS,
       attention: ["builds: 1 failed in the last 24h", "hosting: 1 app(s) stopped", "sandbox provider: the account's allowance is used up"],
       agents: { builds: { failures: [{ id: "b1", status: "failed", error: "tests failed", created_at: "2026-11-24T08:00:00.000Z" }], stuck: [{ id: "b2", status: "running", created_at: "2026-11-24T06:30:00.000Z" }] } },
       hosting: { failed_tenants: [], stopped_apps: [{ app_id: "saver", error: "", updated_at: "2026-11-23T12:00:00.000Z" }], stuck_deploys: [] },
     };
-    expect(signalRows("operations", detailed)).toEqual([
+    expect(await signalRows("operations", detailed)).toEqual([
       ["Run b1 failed: tests failed", "Signal: Agent/hosting failure", "Builds", "Needs attention", "2026-11-24 08:00"],
       ["Run b2 still running (running)", "Signal: Agent/hosting failure", "Builds", "Needs attention", "2026-11-24 06:30"],
       ["App saver stopped", "Signal: Agent/hosting failure", "Hosting", "Needs attention", "2026-11-23 12:00"],
@@ -218,11 +252,11 @@ describe("the page", () => {
     ]);
     // Compliance: apps missing agreements and overdue audits; measured and nothing there is one row, Clear, in words.
     const comp = { ...OPS, apps: { production_without_program_agreements: [{ app_id: "a1", app_name: "Saver", missing: 2 }] }, agreement_audits: { overdue: 3, apps_flagged: 2 } };
-    expect(signalRows("compliance", comp)).toEqual([
+    expect(await signalRows("compliance", comp)).toEqual([
       ["Saver: in production without its program agreements", "Signal: Missing program agreement", "Program agreement", "Needs attention", "Not recorded"],
       ["3 oversight audits are overdue", "Signal: Overdue agreement audit", "Oversight audit", "Needs attention", "Not recorded"],
     ]);
-    expect(signalRows("compliance")).toEqual([
+    expect(await signalRows("compliance")).toEqual([
       ["Every production app has its program agreements.", "Signal: Missing program agreement", "Missing program agreement", "Clear", "Not recorded"],
       ["No oversight audit is overdue.", "Signal: Overdue agreement audit", "Overdue agreement audit", "Clear", "Not recorded"],
     ]);
@@ -232,7 +266,7 @@ describe("the page", () => {
     // and nothing failed; needing attention, saying what, otherwise).
     const entry = { id: "e1", at: "2026-11-20T09:00:00.000Z", action: "reveal_secret", class: "security", actor: { id: USER, name: "Boss", email: null }, target: "app-1" } as unknown as NonNullable<Parameters<typeof risks.areaSignalsFrom>[2]>[number];
     const good = { last_run_at: "2026-11-24T02:00:00.000Z", ok: true, last_success_at: "2026-11-24T02:00:00.000Z", offsite: "uploaded", last_verify: { at: "2026-11-22T03:00:00.000Z", ok: true } };
-    const tech = signalRows("technology", { ...OPS, backups: good }, [entry]);
+    const tech = await signalRows("technology", { ...OPS, backups: good }, [entry]);
     expect(tech).toHaveLength(2);
     expect(tech[0].slice(1, 4)).toEqual(["Signal: Security event", "Security event", "Needs attention"]);
     expect(tech[1]).toEqual(["Server backups: the last run succeeded", "Signal: Backup", "Backup", "Clear", "2026-11-24 02:00"]);
@@ -240,13 +274,13 @@ describe("the page", () => {
     expect(event.detail).toMatch(/^Actor: .*\. Target: app-1\.$/);
     expect(event.when).not.toBe("Not recorded");
     const bad = { ...good, offsite: "local_only", last_verify: { at: "2026-11-22T03:00:00.000Z", ok: false, error: "row counts differ" } };
-    expect(signalRows("technology", { ...OPS, backups: bad }).find((r) => r[1] === "Signal: Backup")).toEqual(["Server backups: the last restore test failed", "Signal: Backup", "Backup", "Needs attention", "2026-11-24 02:00"]);
+    expect((await signalRows("technology", { ...OPS, backups: bad })).find((r) => r[1] === "Signal: Backup")).toEqual(["Server backups: the last restore test failed", "Signal: Backup", "Backup", "Needs attention", "2026-11-24 02:00"]);
     // A signal Mynt doesn't measure is ONE row, Not available, its detail the reason.
-    expect(signalRows("technology", { ...OPS, backups: { status: "no status file" } }).find((r) => r[1] === "Signal: Backup")).toEqual(["Backups", "Signal: Backup", "Backup", "Not available", "Not recorded"]);
+    expect((await signalRows("technology", { ...OPS, backups: { status: "no status file" } })).find((r) => r[1] === "Signal: Backup")).toEqual(["Backups", "Signal: Backup", "Backup", "Not available", "Not recorded"]);
     expect(risks.areaSignalsFrom("technology", { ...OPS, backups: { status: "no status file" } }, []).flatMap(risks.signalItems)[1].detail).toBe("No backup has run on this server: there is no backup status file to read.");
     const bp = render(<RiskRegisterAreaView data={data("business_process")} />);
-    expect(bodyRows(document, TABLE).filter((r) => r[1] === "Signal: Drifted product")).toEqual([
-      ["Drifted products", "Signal: Drifted product", "Drifted product", "Not scored", "Not scored", "Not scored", "Mynt", "Not available", "Not recorded", "Mynt's operations status doesn't count drifted products across firms yet; each app's Security & risk tab shows its own.", ""],
+    expect((await fullRows()).filter((r) => r[1] === "Signal: Drifted product")).toEqual([
+      ["Drifted products", "Signal: Drifted product", "Drifted product", "Not scored", "Not scored", "Not scored", "Mynt", "Not available", "Not recorded", "Mynt's operations status doesn't count drifted products across firms yet; each app's Security & risk tab shows its own."],
     ]);
     bp.unmount();
     // Every signal of every area is in the table, never left out; signals come needs-attention first, then clear, then not available.
@@ -258,9 +292,9 @@ describe("the page", () => {
       const sources = items.map((i) => i.source).filter((s, n, list) => s !== list[n - 1]);
       expect(["mynt,subjects,signals", "mynt,signals"], area).toContain(sources.join(","));
     }
-  });
+  }, 60_000); // every row's details are opened and read, over several renders
 
-  it("what Mynt can't answer is one row per part, Not available with why in Detail: never a 0, never left out, still one table", () => {
+  it("what Mynt can't answer is one row per part, Not available with why in its details: never a 0, never left out, still one table", async () => {
     for (const area of RISK_AREAS) {
       const none: Data = {
         area,
@@ -274,19 +308,19 @@ describe("the page", () => {
       expect(html).not.toMatch(/\(0\)/);
       const view = render(<RiskRegisterAreaView data={none} />);
       expect(document.querySelectorAll("table")).toHaveLength(1);
-      const rows = bodyRows(document, TABLE);
+      const rows = await fullRows();
       expect(rows, area).toHaveLength(2 + none.signals.length);
-      expect(rows[0]).toEqual(["Mynt's own register", "Mynt", "Risk register", "Not available", "Not available", "Not available", "Mynt", "Not available", "Not recorded", "Mynt's own risk register comes with Mynt's next update.", ""]);
-      expect(rows[1]).toEqual(["Open risks across apps and products", "Apps and products", "Risk register", "Not available", "Not available", "Not available", "Their workspaces and firms", "Not available", "Not recorded", "Risks across apps and products come with Mynt's next update.", ""]);
+      expect(rows[0]).toEqual(["Mynt's own register", "Mynt", "Risk register", "Not available", "Not available", "Not available", "Mynt", "Not available", "Not recorded", "Mynt's own risk register comes with Mynt's next update."]);
+      expect(rows[1]).toEqual(["Open risks across apps and products", "Apps and products", "Risk register", "Not available", "Not available", "Not available", "Their workspaces and firms", "Not available", "Not recorded", "Risks across apps and products come with Mynt's next update."]);
       none.signals.forEach((spec, n) => {
         const reason = spec.id === "security" ? "This Mynt has no audit log to read." : spec.id === "drift" ? "Mynt's operations status doesn't count drifted products across firms yet; each app's Security & risk tab shows its own." : "This Mynt has no operations status (ops_status) to read.";
-        expect(rows[2 + n], `${area} ${spec.id}`).toEqual([spec.title, `Signal: ${risks.signalName(spec)}`, risks.signalName(spec), "Not scored", "Not scored", "Not scored", "Mynt", "Not available", "Not recorded", reason, ""]);
+        expect(rows[2 + n], `${area} ${spec.id}`).toEqual([spec.title, `Signal: ${risks.signalName(spec)}`, risks.signalName(spec), "Not scored", "Not scored", "Not scored", "Mynt", "Not available", "Not recorded", reason]);
       });
       for (const r of rows) for (const c of r) expect(c).not.toBe("0");
       view.unmount();
     }
     expect(risks.areaSignalsFrom("technology", OPS, null)[0].signal).toMatchObject({ available: false, reason: "This Mynt has no audit log to read." });
-  });
+  }, 60_000); // every row's details are opened and read, over several renders
 
   it("search covers the risk, its source and its detail; Filters narrow by source, status and residual level; Unassigned shows Mynt's risks with no area yet", async () => {
     function Harness() {
@@ -348,41 +382,60 @@ describe("the page", () => {
     await click("[data-filters-clear]");
     // Unassigned: Mynt's risks with no area yet, in the same table.
     await click('[data-facet="area"] [data-chip="unassigned"]');
-    expect(bodyRows(document, TABLE)).toEqual([["Something else", "Mynt", "Other", "1 × 2 = 2 (Low)", "Not assessed", "2 (Low), same as inherent: control not assessed", "Not assigned", "Open: not yet mitigated", "Not set", "None recorded", " Open Review risk"]]);
+    expect(await fullRows()).toEqual([["Something else", "Mynt", "Other", "1 × 2 = 2 (Low)", "Not assessed", "2 (Low), same as inherent: control not assessed", "Not assigned", "Open: not yet mitigated", "Not set", "None recorded"]]);
+    expect(await rowMenuItems(`${TABLE} tbody tr`)).toEqual(["Open", "View details", "Review risk"]);
     expect(document.querySelectorAll("table")).toHaveLength(1);
     expect(document.querySelector("[data-toolbar] input")!.getAttribute("aria-label")).toBe("Search unassigned risks by risk, source or detail");
+    // Reading the row's details and menu closed the Filters popover: open it again.
+    if (!document.querySelector("[data-filters-menu]")) await click("[data-filters-menu-button]");
     await click('[data-facet="area"] [data-chip="unassigned"]');
     expect(titles()).toEqual(ALL);
   });
 
-  it("a risk's row opens its page, by a click or its labelled Open; Review risk stays a labelled button opening its sheet; a signal's row opens nothing", async () => {
+  it("a risk's row opens its page, by a click or Open in its menu; Review risk is in the menu and opens its sheet; a signal's row opens its details", async () => {
     const opened: string[] = [];
     render(<RiskRegisterAreaView data={data("technology")} onOpen={(id) => opened.push(id)} />);
     const sheet = () => document.querySelector('[data-review-risk-sheet] [data-risk-field="mitigation"]') as HTMLTextAreaElement | null;
+    // A signal has no page: its row opens its details, where its whole detail is, and no page.
     await click('[data-row^="signal:backups"]');
     expect(opened).toEqual([]);
-    expect(document.querySelector('[data-row^="signal:backups"]')!.className).not.toContain("cursor-pointer");
+    expect(document.querySelector(`${PEEK} h2`)!.textContent).toBe("Server backups: the last run's result isn't recorded");
+    expect(document.querySelector(`${PEEK} [data-peek-status]`)!.textContent).toBe("Needs attention · Signal: Backup");
+    expect(document.querySelector(`${PEEK} [data-peek-note="Detail"] p`)!.textContent).toMatch(/^Last run: Not recorded\. /);
+    expect(document.querySelector(`${PEEK} [data-peek-actions]`)).toBeNull();
+    await escape();
     // Mynt's own risk and an app's or a product's both open the risk's page.
     expect(document.querySelector(`[data-row="mynt:${R1}"]`)!.className).toContain("cursor-pointer");
     await click(`[data-row="mynt:${R1}"]`);
     await click('[data-row="subject:x2"]');
     expect(opened).toEqual([R1, "x2"]);
     expect(sheet()).toBeNull();
-    expect(document.querySelector(`[data-open-risk="${R1}"]`)!.getAttribute("href")).toBe(`/platform/risk-register/${R1}`);
-    expect(document.querySelector('[data-open-risk="x2"]')!.getAttribute("aria-label")).toBe("Open the risk Patch lag");
-    // Review risk is its own labelled action: its sheet, with the whole mitigation, and the page doesn't open too.
+    // Open in the row's menu (the keyboard's way) goes to the same page; the menu is named for the risk.
+    expect(document.querySelector('[data-row="subject:x2"] [data-row-actions]')!.getAttribute("aria-label")).toBe("Actions for Patch lag");
+    await click('[data-open-risk="x1"]');
+    expect(opened).toEqual([R1, "x2", "x1"]);
+    // Review risk is its own action in the menu: its sheet, with the whole mitigation, and the page doesn't open too.
     await click(`[data-review-risk="${R1}"]`);
     expect(sheet()!.value).toBe(MITIGATION);
-    expect(opened).toEqual([R1, "x2"]);
+    expect(opened).toEqual([R1, "x2", "x1"]);
     expect(document.querySelector(`[data-review-risk-form="${R1}"]`)).not.toBeNull();
+    await escape();
     // Only Mynt's own risks are reviewed here: an app's or a product's has no Review risk.
-    expect([...document.querySelectorAll("[data-review-risk]")].map((b) => b.getAttribute("data-review-risk"))).toEqual([R1, R3]);
+    expect(await rowMenuItems(`[data-row="mynt:${R3}"]`)).toEqual(["Open", "View details", "Review risk"]);
+    expect(await rowMenuItems('[data-row="subject:x2"]')).toEqual(["Open", "View details"]);
+    // The details' own buttons do the same: Open and Review risk, labelled.
+    await click(`[data-row="mynt:${R1}"] [data-row-actions]`);
+    await click(`[data-view-risk="mynt:${R1}"]`);
+    expect([...document.querySelectorAll(`${PEEK} [data-peek-actions] button`)].map((b) => b.textContent)).toEqual(["Open", "Review risk"]);
+    await click(`${PEEK} [data-peek-action="Review risk"]`);
+    expect(document.querySelector(PEEK)).toBeNull();
+    expect(sheet()!.value).toBe(MITIGATION);
     // Read-only (not an admin who keeps it): no Add risk, no Review risk.
     cleanup();
     const d = data("technology");
     render(<RiskRegisterAreaView data={{ ...d, register: { ...d.register, canManage: false } as Data["register"] }} />);
     expect(document.querySelector("[data-add-risk]")).toBeNull();
-    expect(document.querySelector("[data-review-risk]")).toBeNull();
+    expect(await rowMenuItems(`[data-row="mynt:${R1}"]`)).toEqual(["Open", "View details"]);
     expect(document.querySelector("[data-list-note]")!.textContent).toContain("Read-only: Mynt's admins keep Mynt's register.");
   });
 

@@ -297,7 +297,8 @@ Serve Studio on its own host, not on a parent domain that hosted apps share.
 ## Design rules
 
 - **Tabs show, actions change.** A tab is a read view. Every change is a labelled button that opens a sheet.
-- **Lists** are one toolbar row (a full-width search, one Filters popover, labelled Import and Export CSV, then the tab's own call to action, named for what it adds) over a table paged 25 rows at a time. No icon-only buttons.
+- **Lists** are one toolbar row (a full-width search, one Filters popover, labelled Import and Export CSV, then the tab's own call to action, named for what it adds) over a table paged 25 rows at a time. No icon-only buttons, with one exception: a row's actions menu in the platform admin's tables.
+- **The platform admin's tables** (`components/admin-kit.tsx`: `AdminTable` with `cols`, `RowActions`, `AdminPeek`) fit their page and never scroll sideways on a desktop window; the page is the only thing that scrolls down. A row holds a short name, a status and one or two facts, each cell one line. Its long text is in its details, which a click on the row opens. Its actions are one "more" menu at the end of the row, named "Actions for" and the row's name, each item a label saying what it does, the destructive ones last. `test/visual` has these pages as screens (`platform-…`); its `shoot.mjs` notes any table that scrolls sideways and anything inside the page that scrolls down.
 - **Details** have a metadata card on top, then a tab selector, and each tab is a table.
 - **Unmeasured is never 0.** A figure Mynt doesn't measure reads "Not measured"; a chart shows a gap.
 - **Statuses** are a coloured dot and their words, never colour alone.

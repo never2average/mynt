@@ -28,7 +28,7 @@ export default function FirmPage() {
   const { state, reload } = useAdminData("/api/firm", pick);
   return (
     <div className="@container/main flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex min-h-0 w-full flex-1 flex-col gap-4 p-4 lg:gap-5 lg:p-6">
+      <div className="flex w-full flex-1 flex-col gap-4 p-4 lg:gap-5 lg:p-6">
         {state.kind !== "ready" ? <AdminNotReady state={state} what="My firm" /> : <FirmView data={state.data} initialTab={tab} onChanged={reload} />}
       </div>
     </div>

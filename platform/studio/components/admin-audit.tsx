@@ -5,18 +5,19 @@
 // (components/admin-production-reviews.tsx). The audit log:
 // The list convention: full-width search, one Filters popover (action, class, actor, workspace, firm, target type),
 // the date range with its quick choices (past-looking), labelled Import (disabled, with why) and Export CSV, over a
-// full-height table paged 25 rows at a time. A row opens /platform/audit/<id>: its metadata card, then Details (the
+// table paged 25 rows at a time that fits its page: a row is one line (when, action, class, actor, where, target) with
+// Open in its actions menu; an entry's details are on its page (search still looks through them, and the CSV has
+// them). A row opens /platform/audit/<id>: its metadata card, then Details (the
 // entry's details as a table: secrets are never in it) and Related (other entries about the same target, newest 50).
 // Read-only: nothing here changes anything. Server-renderable for the tests.
 import { useCallback, useMemo, useState } from "react"
 
-import { AdminDetail, AdminList, AdminNotReady, AdminTable, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminTable, Clip, HIDE, RowActions, useAdminData, WRAP } from "@/components/admin-kit"
 import { ProductionReviewsTab } from "@/components/admin-production-reviews"
 import { Tab, TabList } from "@/components/ui/tabs"
 import { DateRangeFilter } from "@/components/filter-controls"
 import { downloadCsv } from "@/components/licences-view"
 import { usePaged } from "@/components/list-layout"
-import { Button } from "@/components/ui/button"
 import { csvOf } from "@/lib/admin"
 import {
   actionLabel,
@@ -41,11 +42,16 @@ import {
 
 export type AuditData = { entries: AuditEntry[]; limit: number }
 
+export const AUDIT_HEAD = ["When", "Action", "Class", "Actor", "Workspace / Firm", "Target", ACTIONS] as const
+const AUDIT_COLS = ["w-36", "w-[24%]", HIDE.wide, null, null, HIDE.wider, null] as const
+const DETAILS_COLS = ["w-[30%]", `${WRAP} break-all`] as const
+const RELATED_COLS = ["w-36", null, HIDE.wide, null, "w-[32%]", null] as const
+
 const targetCell = (e: AuditEntry) => (
-  <span className="flex min-w-0 flex-col">
-    <span className="text-xs text-muted-foreground">{TARGET_TYPE_LABELS[e.targetType]}</span>
-    <code className="truncate text-xs">{e.target || "—"}</code>
-  </span>
+  <Clip text={`${TARGET_TYPE_LABELS[e.targetType]}: ${e.target || "—"}`}>
+    <span className="text-xs text-muted-foreground">{TARGET_TYPE_LABELS[e.targetType]} </span>
+    <code className="text-xs">{e.target || "—"}</code>
+  </Clip>
 )
 
 export function AuditListView({ data, onOpen, now, initial = NO_AUDIT_FILTERS }: { data: AuditData; onOpen: (id: string) => void; now?: Date; initial?: AuditFilters }) {
@@ -77,35 +83,18 @@ export function AuditListView({ data, onOpen, now, initial = NO_AUDIT_FILTERS }:
       onPage={setPage}
     >
       <AdminTable
-        head={["When", "Action", "Class", "Actor", "Workspace / Firm", "Target", "Details", ""]}
+        head={AUDIT_HEAD}
+        cols={AUDIT_COLS}
         rowKeys={onPage.map((e) => e.id)}
         onRow={(i) => onOpen(onPage[i].id)}
         rows={onPage.map((e) => [
-          <span key="w" className="whitespace-nowrap tabular-nums">
-            {whenWords(e.at)}
-          </span>,
+          <Clip key="w" text={whenWords(e.at)} className="tabular-nums" />,
           actionLabel(e.action),
-          <span key="c" data-audit-class={e.class ?? "none"}>
-            {classLabel(e.class)}
-          </span>,
+          <Clip key="c" text={classLabel(e.class)} data-audit-class={e.class ?? "none"} />,
           actorWords(e),
           placeWords(e),
           targetCell(e),
-          <span key="d" className="text-xs text-muted-foreground">
-            {detailsShort(e)}
-          </span>,
-          <Button
-            key="o"
-            size="sm"
-            variant="outline"
-            onClick={(ev) => {
-              ev.stopPropagation()
-              onOpen(e.id)
-            }}
-            data-open-audit={e.id}
-          >
-            Open
-          </Button>,
+          <RowActions key="o" name={`${actionLabel(e.action)}, ${whenWords(e.at)}`} actions={[{ label: "Open", onSelect: () => onOpen(e.id), attrs: { "data-open-audit": e.id } }]} />,
         ])}
         empty={data.entries.length ? "No entries match these filters." : "Nothing in the audit trail yet."}
       />
@@ -141,13 +130,21 @@ export function AuditDetailView({ entry, related, onBack, onOpen, initialTab = "
       tab={tab}
       onTab={setTab}
     >
-      {tab === "details" && <AdminTable head={["Detail", "Value"]} rowKeys={entry.details.map(([k]) => k)} rows={entry.details.map(([k, v]) => [k, <span key="v" className="break-all whitespace-normal">{v}</span>])} empty="This entry has no details." />}
+      {tab === "details" && <AdminTable head={["Detail", "Value"]} cols={DETAILS_COLS} rowKeys={entry.details.map(([k]) => k)} rows={entry.details.map(([k, v]) => [k, v])} empty="This entry has no details." />}
       {tab === "related" && (
         <AdminTable
-          head={["When", "Action", "Class", "Actor", "Details"]}
+          head={["When", "Action", "Class", "Actor", "Details", ACTIONS]}
+          cols={RELATED_COLS}
           rowKeys={related.map((e) => e.id)}
           onRow={(i) => onOpen(related[i].id)}
-          rows={related.map((e) => [whenWords(e.at), actionLabel(e.action), classLabel(e.class), actorWords(e), detailsShort(e)])}
+          rows={related.map((e) => [
+            whenWords(e.at),
+            actionLabel(e.action),
+            classLabel(e.class),
+            actorWords(e),
+            detailsShort(e),
+            <RowActions key="o" name={`${actionLabel(e.action)}, ${whenWords(e.at)}`} actions={[{ label: "Open", onSelect: () => onOpen(e.id), attrs: { "data-open-audit": e.id } }]} />,
+          ])}
           empty="No other entries about this target among the newest loaded."
         />
       )}
@@ -172,7 +169,7 @@ export function AuditViewTabs({ view, onView }: { view: AuditView; onView: (v: A
 // it has Back.
 export function AuditTab({ id, onOpen, onBack, view = "log", onView = () => undefined }: { id: string | null; onOpen: (id: string) => void; onBack: () => void; view?: AuditView; onView?: (v: AuditView) => void }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3" data-admin-audit data-view={view}>
+    <div className="flex flex-1 flex-col gap-3" data-admin-audit data-view={view}>
       {!id && <AuditViewTabs view={view} onView={onView} />}
       {view === "reviews" ? <ProductionReviewsTab id={id} onOpen={onOpen} onBack={onBack} /> : <AuditLogTab id={id} onOpen={onOpen} onBack={onBack} />}
     </div>

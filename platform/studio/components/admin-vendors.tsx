@@ -5,11 +5,16 @@
 // money), and every vendor's offering of them whatever its status (list_vendor_offerings), with its last conformance
 // result and Suspend offering / Reinstate offering (suspend_vendor_offering), and each vendor firm's onboarding progress
 // (Vendor firms: get_vendor_onboarding's all_firms, read only). Changing an existing service type, and
-// its advanced fields (fixtures, what a device is told, params, quotes), stay with the MCP tool. Server-renderable.
+// its advanced fields (fixtures, what a device is told, params, quotes), stay with the MCP tool.
+// Every tab's rows are short (a name, a status, a few facts; the rest gives way on a narrow page), and a click on a
+// row, or View details in its actions menu, opens its details: a service type's description and consent purpose, an
+// offering's service key and whether it is live, a vendor firm's next step, a request's text and examples. The menu
+// has the row's actions too (Suspend offering or Reinstate offering; Define from request and Decline).
+// Server-renderable.
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Ban, Plus, RotateCcw } from "lucide-react"
+import { Ban, Plus } from "lucide-react"
 
-import { AdminList, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, type RowAction } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { StatusDot } from "@/components/promotion-view"
@@ -20,7 +25,6 @@ import { NotAvailableYet } from "@/components/not-available"
 import { conformanceWords, csvOf, dateOf, onboardingWords, words, type AdminOffering, type ServiceTypeRow, type VendorFirmRow } from "@/lib/admin"
 import { categoryLabel } from "@/lib/marketplace"
 import { SERVICE_CATEGORIES } from "@/lib/studio-tools"
-import { TypeRequestsTable } from "@/components/build-type"
 import { keyFromName, schemaFromExample, type ServiceTypeRequest } from "@/lib/services"
 
 type View = "types" | "offerings" | "firms" | "requests"
@@ -315,6 +319,10 @@ export function RequestSheet({ request, onClose, onDefine, onDecline }: { reques
   )
 }
 
+export const REQUESTS_HEAD = ["Requested", "Name", "Region", "Firm", "Requested by", "Status", ACTIONS] as const
+// Who asked, then their firm, give way on a narrow page; both are in the request's details.
+const REQUESTS_COLS = ["w-28", "w-[30%]", "w-20", HIDE.wide, HIDE.wider, "w-40", null] as const
+
 export function RequestedTypes({ requests, onChanged = () => undefined, fetcher }: { requests: ServiceTypeRequest[]; onChanged?: () => void; fetcher?: typeof fetch }) {
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState<string[]>([])
@@ -347,7 +355,30 @@ export function RequestedTypes({ requests, onChanged = () => undefined, fetcher 
         total={rows.length}
         onPage={paged.setPage}
       >
-        {requests.length && !rows.length ? <AdminTable head={["Requested", "Name", "Region", "Firm", "Requested by", "Status"]} rows={[]} empty="No requests match these filters." /> : <TypeRequestsTable admin requests={paged.shown} onOpen={setOpen} />}
+        <AdminTable
+          head={REQUESTS_HEAD}
+          cols={REQUESTS_COLS}
+          rowKeys={paged.shown.map((r) => r.id)}
+          onRow={(i) => setOpen(paged.shown[i])}
+          rows={paged.shown.map((r) => [
+            dateOf(r.requestedAt),
+            r.name,
+            r.region,
+            r.firm ?? "No firm",
+            r.requestedBy ?? "Not known",
+            <Clip key="s" text={r.statusWords} data-request-status={r.status} />,
+            <RowActions
+              key="a"
+              name={r.name}
+              actions={[
+                { label: "View details", onSelect: () => setOpen(r), attrs: { "data-open-type-request": r.id } },
+                r.status === "requested" && { label: "Define from request", onSelect: () => setDefining(r), attrs: { "data-define-from-request": r.id } },
+                r.status === "requested" && { label: "Decline", onSelect: () => setDeclining(r), destructive: true, attrs: { "data-decline-request": r.id } },
+              ]}
+            />,
+          ])}
+          empty={requests.length ? "No requests match these filters." : "Nobody has asked for a service type."}
+        />
       </AdminList>
       <RequestSheet
         request={open}
@@ -379,6 +410,16 @@ export function VendorsView({ data, initialView = "types", onChanged = () => und
   const [status, setStatus] = useState<string[]>([])
   const [adding, setAdding] = useState(sheet === "add")
   const [acting, setActing] = useState<AdminOffering | null>(null)
+  // The row whose details are open: a service type, an offering or a vendor firm.
+  const [peekType, setPeekType] = useState<ServiceTypeRow | null>(null)
+  const [peekOffering, setPeekOffering] = useState<AdminOffering | null>(null)
+  const [peekFirm, setPeekFirm] = useState<VendorFirmRow | null>(null)
+  // What an offering's row can do, in its menu and at the foot of its details.
+  const offeringActions = (o: AdminOffering): RowAction[] => [
+    o.status === "suspended"
+      ? { label: "Reinstate offering", onSelect: () => setActing(o), attrs: { "data-offering-action": "reinstate" } }
+      : { label: "Suspend offering", onSelect: () => setActing(o), destructive: true, attrs: { "data-offering-action": "suspend" } },
+  ]
   const [dirty, setDirty] = useState(false)
   const closeSheet = () => {
     setAdding(false)
@@ -408,7 +449,7 @@ export function VendorsView({ data, initialView = "types", onChanged = () => und
       ? downloadCsv("service-types.csv", csvOf(["Region", "Key", "Name", "Category", "Consent purpose", "Moves money", "Fills", "Updated"], types.map((t) => [t.region, t.key, t.name, t.category, t.consentPurpose, t.movesMoney ? "yes" : "no", t.fills.join(" "), dateOf(t.updatedAt)])))
       : downloadCsv("offerings.csv", csvOf(["Offering", "Vendor", "Region", "Service", "Status", "Conformance", "Live"], offerings.map((o) => [o.name, o.vendor, o.region, o.serviceKey, o.status, conformanceWords(o.conformance), o.liveAvailable ? "yes" : "no"])))
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3" data-admin-vendors data-view={view}>
+    <div className="flex flex-1 flex-col gap-3" data-admin-vendors data-view={view}>
       <TabList aria-label="Vendors">
         <Tab selected={view === "types"} onClick={() => setView("types")} data-vendors-view="types">
           Service types
@@ -456,42 +497,46 @@ export function VendorsView({ data, initialView = "types", onChanged = () => und
       >
         {view === "types" ? (
           <AdminTable
-            head={["Service type", "Region", "Category", "Consent purpose", "Moves money", "Updated"]}
+            head={TYPES_HEAD}
+            cols={TYPES_COLS}
             rowKeys={typesPaged.shown.map((t) => `${t.region}/${t.key}`)}
+            onRow={(i) => setPeekType(typesPaged.shown[i])}
             rows={typesPaged.shown.map((t) => [
-              <span key="n" className="flex flex-col">
-                {t.name}
-                <code className="text-xs text-muted-foreground">{t.key}</code>
-              </span>,
+              t.name,
+              <Clip key="k" text={t.key} className="font-mono text-xs" />,
               t.region,
               categoryLabel(t.category),
-              t.consentPurpose,
               t.movesMoney ? "Yes" : "No",
               dateOf(t.updatedAt),
+              <RowActions key="a" name={t.name} actions={[{ label: "View details", onSelect: () => setPeekType(t), attrs: { "data-view-service-type": `${t.region}/${t.key}` } }]} />,
             ])}
             empty={data.serviceTypes.length ? "No service types match these filters." : "No service types yet. Add the first one."}
           />
         ) : view === "firms" ? (
           <AdminTable
-            head={["Firm", "Status", "Vendor people", "Services", "Listed", "Onboarding", "Next step"]}
+            head={VENDOR_FIRMS_HEAD}
+            cols={VENDOR_FIRMS_COLS}
             rowKeys={firmsPaged.shown.map((f) => f.entityId)}
+            onRow={(i) => setPeekFirm(firmsPaged.shown[i])}
             rows={firmsPaged.shown.map((f) => [
               f.name,
               words(f.status),
-              numberWords(f.vendorMembers),
+              <Clip key="o" text={`${onboardingWords(f)}. Next step: ${nextWords(f)}`} data-onboarding={f.complete ? "complete" : "in-progress"}>
+                {onboardingWords(f)}
+              </Clip>,
               numberWords(f.services),
               numberWords(f.listed),
-              <span key="o" data-onboarding={f.complete ? "complete" : "in-progress"}>
-                {onboardingWords(f)}
-              </span>,
-              nextWords(f),
+              numberWords(f.vendorMembers),
+              <RowActions key="a" name={f.name} actions={[{ label: "View details", onSelect: () => setPeekFirm(f), attrs: { "data-view-vendor-firm": f.entityId } }]} />,
             ])}
             empty={(data.firms ?? []).length ? "No vendor firms match this search." : "No vendor firms yet. Register one and invite its people with the vendor role."}
           />
         ) : (
           <AdminTable
-            head={["Offering", "Vendor", "Region", "Service", "Status", "Conformance", ""]}
+            head={OFFERINGS_HEAD}
+            cols={OFFERINGS_COLS}
             rowKeys={offeringsPaged.shown.map((o) => o.id)}
+            onRow={(i) => setPeekOffering(offeringsPaged.shown[i])}
             rows={offeringsPaged.shown.map((o) => [
               o.name,
               o.vendor,
@@ -499,23 +544,84 @@ export function VendorsView({ data, initialView = "types", onChanged = () => und
               o.serviceName,
               <OfferingStatus key="s" status={o.status} />,
               conformanceWords(o.conformance),
-              <span key="a" className="flex justify-end">
-                <Button size="sm" variant="outline" onClick={() => setActing(o)} data-offering-action={o.status === "suspended" ? "reinstate" : "suspend"}>
-                  {o.status === "suspended" ? <RotateCcw /> : <Ban />}
-                  {o.status === "suspended" ? "Reinstate offering" : "Suspend offering"}
-                </Button>
-              </span>,
+              <RowActions key="a" name={o.name} actions={[{ label: "View details", onSelect: () => setPeekOffering(o), attrs: { "data-view-offering": o.id } }, ...offeringActions(o)]} />,
             ])}
             empty={data.offerings.length ? "No offerings match these filters." : "No vendor offers a standard service yet."}
           />
         )}
       </AdminList>
       )}
+      <AdminPeek
+        open={peekType !== null}
+        id="service-type"
+        title={peekType?.name ?? ""}
+        status={peekType ? `${categoryLabel(peekType.category)} · ${peekType.region}` : ""}
+        facts={
+          peekType
+            ? [
+                ["Key", <code key="k" className="text-xs">{peekType.key}</code>],
+                ["Region", peekType.region],
+                ["Category", categoryLabel(peekType.category)],
+                ["Moves money", peekType.movesMoney ? "Yes" : "No"],
+                ["Fills", peekType.fills.join(", ") || "Nothing"],
+                ["Updated", dateOf(peekType.updatedAt)],
+              ]
+            : []
+        }
+        notes={peekType ? [["What it does", peekType.description], ["Consent purpose", peekType.consentPurpose]] : []}
+        onClose={() => setPeekType(null)}
+      />
+      <AdminPeek
+        open={peekOffering !== null}
+        id="offering"
+        title={peekOffering?.name ?? ""}
+        status={peekOffering ? words(peekOffering.status) : ""}
+        facts={
+          peekOffering
+            ? [
+                ["Vendor", peekOffering.vendor],
+                ["Service", peekOffering.serviceName],
+                ["Service key", <code key="k" className="text-xs">{peekOffering.serviceKey}</code>],
+                ["Category", categoryLabel(peekOffering.category)],
+                ["Region", peekOffering.region],
+                ["Conformance", conformanceWords(peekOffering.conformance)],
+                ["Live", peekOffering.liveAvailable ? "Yes" : "No"],
+              ]
+            : []
+        }
+        actions={peekOffering ? offeringActions(peekOffering) : []}
+        onClose={() => setPeekOffering(null)}
+      />
+      <AdminPeek
+        open={peekFirm !== null}
+        id="vendor-firm"
+        title={peekFirm?.name ?? ""}
+        status={peekFirm ? words(peekFirm.status) : ""}
+        facts={
+          peekFirm
+            ? [
+                ["Onboarding", onboardingWords(peekFirm)],
+                ["Services", numberWords(peekFirm.services)],
+                ["Listed", numberWords(peekFirm.listed)],
+                ["Vendor people", numberWords(peekFirm.vendorMembers)],
+              ]
+            : []
+        }
+        notes={peekFirm ? [["Next step", nextWords(peekFirm)]] : []}
+        onClose={() => setPeekFirm(null)}
+      />
       <AddServiceTypeSheet open={adding} onClose={closeSheet} onDone={() => setDirty(true)} />
       <SuspendOfferingSheet offering={acting} onClose={closeSheet} onDone={() => setDirty(true)} />
     </div>
   )
 }
+
+export const TYPES_HEAD = ["Service type", "Key", "Region", "Category", "Moves money", "Updated", ACTIONS] as const
+const TYPES_COLS = ["w-[28%]", HIDE.wide, "w-20", null, "w-28", `w-28 ${HIDE.wider}`, null] as const
+export const OFFERINGS_HEAD = ["Offering", "Vendor", "Region", "Service", "Status", "Conformance", ACTIONS] as const
+const OFFERINGS_COLS = ["w-[24%]", null, `w-20 ${HIDE.wide}`, null, "w-28", HIDE.wider, null] as const
+export const VENDOR_FIRMS_HEAD = ["Firm", "Status", "Onboarding", "Services", "Listed", "Vendor people", ACTIONS] as const
+const VENDOR_FIRMS_COLS = ["w-[28%]", "w-28", null, `w-24 ${HIDE.wide}`, `w-24 ${HIDE.wide}`, `w-32 ${HIDE.wider}`, null] as const
 
 const numberWords = (n: number | null) => (n === null ? "Not known" : String(n))
 // The next step, and whether it waits on Mynt (an admin) rather than on the vendor.

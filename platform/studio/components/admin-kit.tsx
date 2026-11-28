@@ -2,22 +2,34 @@
 
 // The platform admin's building blocks (/platform, components/platform-view.tsx), in the studio's list and detail layouts:
 // a list is one toolbar row (full-width search, one Filters popover, labelled Import and Export CSV, then the tab's
-// call to action) over a full-height table paged 25 rows at a time; a detail is a metadata card on top, a tab
-// selector, and each tab a table. Tabs only show; every change is a labelled button opening a sheet (AdminSheet),
-// which posts to an /api/admin route and shows Mynt's answer in its words. Data loads platform-wide, never with the
-// sidebar's workspace (no withWorkspace here). Server-renderable for the tests.
-import { useCallback, useEffect, useState } from "react"
-import { ArrowLeft, Download, Search, Upload } from "lucide-react"
+// call to action) over a table paged 25 rows at a time; a detail is a metadata card on top, a tab selector, and each
+// tab a table. Tabs only show; every change opens a sheet (AdminSheet), which posts to an /api/admin route and shows
+// Mynt's answer in its words. Data loads platform-wide, never with the sidebar's workspace (no withWorkspace here).
+//
+// How a table stays tidy (AdminTable with `cols`):
+// - It fits its page: a fixed layout as wide as the page, every cell one line, cut short with its full text in its
+//   title. Nothing in it scrolls down: the page is the one scroller. Low-priority columns hide while the page is
+//   narrow (HIDE), and a sideways scroll is only what's left for a page too narrow for the columns that remain.
+// - A row holds what someone scans for: a short name, a status, one or two facts. Its long text (what it's for, notes,
+//   reasons) is in the row's details: a click on the row opens them (AdminPeek, or the row's own page).
+// - A row's actions are ONE "more" menu at its end (RowActions), each item a label naming what it does, the
+//   destructive ones last and apart. The toolbar's buttons stay labelled buttons.
+// Server-renderable for the tests.
+import { Fragment, useCallback, useEffect, useState } from "react"
+import { ArrowLeft, Download, MoreHorizontal, Search, Upload } from "lucide-react"
+import { DropdownMenu as MenuPrimitive } from "radix-ui"
 
 import { FiltersPopover, type Facet } from "@/components/filter-controls"
 import { ListPager, TOOLBAR_ROW, TOOLBAR_SEARCH } from "@/components/list-layout"
 import { NotReady } from "@/components/not-available"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Tab, TabList } from "@/components/ui/tabs"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { Loaded } from "@/lib/use-compliance"
+import { cn } from "@/lib/utils"
 
 export type { Loaded }
 
@@ -56,9 +68,17 @@ export function AdminNotReady<T>({ state, what }: { state: Exclude<Loaded<T>, { 
   return <NotReady state={state} what={what} />
 }
 
+// A list or detail fills what's left of its page and grows with its rows: it never shrinks into a scroll area of its
+// own (shrink-0), so the page is the only thing that scrolls down.
+const GROWS = "flex min-w-0 shrink-0 grow flex-col"
+// The bordered area a table sits in: as tall as its rows, at least 16rem, filling the page when there are few. A
+// table too wide for a narrow page scrolls sideways in shadcn's own table wrapper, inside this border.
+const TABLE_AREA = "min-h-64 shrink-0 grow overflow-hidden rounded-lg border"
+
 export const IMPORT_NOTE = "Importing a CSV comes with Mynt's next update."
 
-/** A list: one toolbar row over a full-height table and its pager. */
+/** A list: one toolbar row over its table and pager. The table area is as tall as its rows (and at least fills the
+ * page): it never scrolls down itself, the page does. */
 export function AdminList({
   id,
   search,
@@ -97,7 +117,7 @@ export function AdminList({
   onPage: (p: number) => void
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3" data-admin-list={id}>
+    <div className={`@container/main ${GROWS} gap-3`} data-admin-list={id}>
       <div className={TOOLBAR_ROW} data-toolbar>
         <div className={TOOLBAR_SEARCH}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -120,7 +140,7 @@ export function AdminList({
         {cta}
       </div>
       {note && <p className="text-xs text-muted-foreground" data-list-note>{note}</p>}
-      <div className="min-h-64 flex-1 overflow-auto rounded-lg border" data-table-view>
+      <div className={TABLE_AREA} data-table-view>
         {children}
       </div>
       <ListPager page={page} pages={pages} total={total} onPage={onPage} />
@@ -128,19 +148,57 @@ export function AdminList({
   )
 }
 
+/** The head of the column that holds each row's actions menu (RowActions): read out, not shown, and 3rem wide. */
+export const ACTIONS = "Actions"
+
+// Columns that give way on a narrow page (the list's own width, so an open sidebar counts): `wide` columns show from
+// 56rem, `wider` from 64rem, `widest` from 72rem. What a hidden column says is still in the row's details.
+export const HIDE = {
+  wide: "hidden @4xl/main:table-cell",
+  wider: "hidden @5xl/main:table-cell",
+  widest: "hidden @6xl/main:table-cell",
+} as const
+
+/** For ONE column of a detail tab's table whose rows are their text (a finding, a note, a value) and have nowhere
+ * deeper to put it: the column wraps instead of being cut short. Never for a list's rows: their long text is in
+ * the row's details. */
+export const WRAP = "whitespace-normal break-words"
+
+/** One line, cut short, with the whole text in its title: for a cell whose content isn't plain text. */
+export function Clip({ text, className, children, ...rest }: { text: string; children?: React.ReactNode } & React.ComponentProps<"span">) {
+  return (
+    <span className={cn("block truncate", className)} title={text} {...rest}>
+      {children ?? text}
+    </span>
+  )
+}
+
 /** A plain table: its head, its rows (cells), and what it says when there are none. With onRow, a row also opens on a
- * click anywhere in it (its labelled Open button stays, for the keyboard). With unavailable (why Mynt can't answer),
- * the table keeps its head and has one row, "Not available." and that reason: never an empty table, never a 0. */
-export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailable }: { head: readonly string[]; rows: React.ReactNode[][]; empty: string; rowKeys?: string[]; onRow?: (i: number) => void; opens?: boolean[]; unavailable?: string | null }) {
+ * click anywhere in it (its actions menu has the same, for the keyboard). With unavailable (why Mynt can't answer),
+ * the table keeps its head and has one row, "Not available." and that reason: never an empty table, never a 0.
+ *
+ * With cols (one entry per column: its width and when it hides, e.g. "w-[30%]" or HIDE.wide, or null), the table is
+ * laid out to fit its page: fixed layout, every cell one line and cut short (a text cell's full text is its title).
+ * A column headed ACTIONS is the rows' actions menus. */
+export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailable, cols }: { head: readonly string[]; rows: React.ReactNode[][]; empty: string; rowKeys?: string[]; onRow?: (i: number) => void; opens?: boolean[]; unavailable?: string | null; cols?: readonly (string | null)[] }) {
   // opens: which rows a click opens, when not all of them do (a table of rows from several sources).
   const open = (i: number) => Boolean(onRow) && (opens?.[i] ?? true)
+  const isActions = (j: number) => Boolean(cols) && head[j] === ACTIONS
   return (
-    <Table>
+    <Table className={cols ? "table-fixed" : undefined} data-fitted={cols ? "" : undefined}>
       <TableHeader className="sticky top-0 bg-card">
         <TableRow>
-          {head.map((h) => (
-            <TableHead key={h}>{h}</TableHead>
-          ))}
+          {head.map((h, j) =>
+            isActions(j) ? (
+              <TableHead key={h} className="w-12" data-actions-head>
+                <span className="sr-only">{h}</span>
+              </TableHead>
+            ) : (
+              <TableHead key={h} className={cols ? cn("truncate", cols[j]) : undefined} title={cols ? h : undefined}>
+                {h}
+              </TableHead>
+            ),
+          )}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -153,22 +211,169 @@ export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailab
         ) : rows.length ? (
           rows.map((cells, i) => (
             <TableRow key={rowKeys?.[i] ?? i} data-row={rowKeys?.[i]} className={open(i) ? "cursor-pointer" : undefined} onClick={open(i) ? () => onRow!(i) : undefined}>
-              {cells.map((c, j) => (
-                <TableCell key={j} className={j === 0 ? "font-medium" : undefined}>
-                  {c}
-                </TableCell>
-              ))}
+              {cells.map((c, j) =>
+                isActions(j) ? (
+                  <TableCell key={j} className="w-12 py-1 text-right" data-actions-cell>
+                    {c}
+                  </TableCell>
+                ) : (
+                  <TableCell key={j} className={cn(j === 0 && "font-medium", cols && "truncate", cols?.[j])} title={cols && (typeof c === "string" || typeof c === "number") ? String(c) : undefined}>
+                    {c}
+                  </TableCell>
+                ),
+              )}
             </TableRow>
           ))
         ) : (
           <TableRow data-empty-row>
-            <TableCell colSpan={head.length} className="py-10 text-center text-muted-foreground">
+            <TableCell colSpan={head.length} className={cn("py-10 text-center text-muted-foreground", cols && "whitespace-normal")}>
               {empty}
             </TableCell>
           </TableRow>
         )}
       </TableBody>
     </Table>
+  )
+}
+
+/** One thing a row can do: its label says what ("Replace key", "Stop run"), and choosing it opens that action's sheet. */
+export type RowAction = {
+  label: string
+  onSelect: () => void
+  destructive?: boolean // shown last, apart, in the destructive colour
+  disabled?: boolean
+  why?: string // why it's disabled, read out with it
+  attrs?: Record<`data-${string}`, string | undefined> // the item's own data attributes (data-set-key="…")
+}
+export type RowActionList = readonly (RowAction | null | undefined | false)[]
+const listed = (actions: RowActionList) => actions.filter((a): a is RowAction => Boolean(a))
+
+/** True while a row's actions menu is open. A sheet that has such rows inside it (a table in a sheet) ignores a
+ * request to close while this is true, so Escape closes the menu and not the sheet under it:
+ * `onOpenChange={(o) => !o && !rowMenuOpen() && onClose()}`. */
+export const rowMenuOpen = () => typeof document !== "undefined" && document.querySelector("[data-row-menu]") !== null
+
+// shadcn's DropdownMenuContent (components/ui/dropdown-menu.tsx), with the one thing it can't be given: where the
+// menu is put on the page (see RowActions).
+const MENU_CONTENT =
+  "z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-44 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+
+/** A row's actions, as one "more" menu at the end of the row: a button named "Actions for <the row>", opened by a
+ * click or the keyboard (Enter, Space or the down arrow; arrows move, Escape closes), each item a label. A row with
+ * nothing to do has no menu. Neither the button nor the menu opens the row itself.
+ *
+ * Two things keep it working beside sheets, whose focus trap knows nothing of this menu:
+ * - it isn't modal: an item usually opens a sheet, and a modal menu's own focus trap would fight the sheet's;
+ * - for a row inside a sheet (a table in a sheet), the menu is put inside that sheet rather than at the end of the
+ *   page, so the sheet's focus trap lets the focus into it; and Escape closes the menu itself (rowMenuOpen is what
+ *   the sheet checks, to stay open). */
+export function RowActions({ name, actions }: { name: string; actions: RowActionList }) {
+  const [open, setOpen] = useState(false)
+  const [sheet, setSheet] = useState<HTMLElement | null>(null)
+  const all = listed(actions)
+  if (!all.length) return null
+  const safe = all.filter((a) => !a.destructive)
+  const destructive = all.filter((a) => a.destructive)
+  const item = (a: RowAction) => (
+    <DropdownMenuItem key={a.label} variant={a.destructive ? "destructive" : "default"} disabled={a.disabled} aria-description={a.disabled ? a.why : undefined} title={a.disabled ? a.why : undefined} onSelect={a.onSelect} data-row-action={a.label} {...a.attrs}>
+      {a.label}
+    </DropdownMenuItem>
+  )
+  return (
+    <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Actions for ${name}`}
+          title={`Actions for ${name}`}
+          // Before it opens: the sheet this row is in, if it is in one.
+          onPointerDownCapture={(e) => setSheet(e.currentTarget.closest<HTMLElement>("[role=dialog]"))}
+          onKeyDownCapture={(e) => setSheet(e.currentTarget.closest<HTMLElement>("[role=dialog]"))}
+          onClick={(e) => e.stopPropagation()}
+          data-row-actions
+        >
+          <MoreHorizontal />
+        </Button>
+      </DropdownMenuTrigger>
+      <MenuPrimitive.Portal container={sheet ?? undefined}>
+        <MenuPrimitive.Content align="end" sideOffset={4} className={MENU_CONTENT} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === "Escape" && setOpen(false)} data-slot="dropdown-menu-content" data-row-menu>
+          {safe.map(item)}
+          {safe.length > 0 && destructive.length > 0 && <DropdownMenuSeparator />}
+          {destructive.map(item)}
+        </MenuPrimitive.Content>
+      </MenuPrimitive.Portal>
+    </DropdownMenu>
+  )
+}
+
+/** A row's details, opened by a click on the row (or "View details" in its menu): a side sheet with a short title,
+ * the row's status in a line, its facts as a two-column list, its long text (what it's for, notes, reasons) in
+ * readable lines under them, and the row's actions again as labelled buttons at the bottom. A read view: choosing
+ * an action closes the details and opens that action's sheet. */
+export function AdminPeek({
+  open,
+  id,
+  title,
+  status,
+  facts,
+  notes = [],
+  actions = [],
+  onClose,
+  children,
+}: {
+  open: boolean
+  id: string
+  title: string
+  status: string // one line under the title: where the row stands
+  facts: readonly (readonly [string, React.ReactNode] | null | false)[]
+  notes?: readonly (readonly [string, string | null | undefined] | null | false)[] // long text, each under its own small heading; empty ones are left out
+  actions?: RowActionList
+  onClose: () => void
+  children?: React.ReactNode // more of the row, under its notes (a small table)
+}) {
+  const buttons = listed(actions)
+  return (
+    <Sheet open={open} onOpenChange={(o) => !o && !rowMenuOpen() && onClose()}>
+      <SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-md" data-admin-peek={id}>
+        <SheetHeader className="pr-10">
+          <SheetTitle className="break-words">{title}</SheetTitle>
+          <SheetDescription data-peek-status>{status}</SheetDescription>
+        </SheetHeader>
+        <div className="flex flex-col gap-4 px-4 pb-4">
+          <dl className="grid grid-cols-[minmax(6rem,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg border p-3 text-sm" data-peek-facts>
+            {facts.map((f) =>
+              f ? (
+                <Fragment key={f[0]}>
+                  <dt className="text-muted-foreground">{f[0]}</dt>
+                  <dd className="min-w-0 break-words" data-peek-fact={f[0]}>
+                    {f[1]}
+                  </dd>
+                </Fragment>
+              ) : null,
+            )}
+          </dl>
+          {notes.map((n) =>
+            n && n[1] ? (
+              <section key={n[0]} className="flex flex-col gap-1" data-peek-note={n[0]}>
+                <h3 className="text-xs font-medium text-muted-foreground">{n[0]}</h3>
+                <p className="max-w-prose text-sm leading-relaxed break-words whitespace-pre-wrap">{n[1]}</p>
+              </section>
+            ) : null,
+          )}
+          {children}
+          {buttons.length > 0 && (
+            <div className="flex flex-wrap gap-2 border-t pt-4" data-peek-actions>
+              {buttons.map((a) => (
+                <Button key={a.label} size="sm" variant={a.destructive ? "destructive" : "outline"} disabled={a.disabled} aria-description={a.disabled ? a.why : undefined} title={a.disabled ? a.why : undefined} onClick={() => (onClose(), a.onSelect())} data-peek-action={a.label}>
+                  {a.label}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
   )
 }
 
@@ -197,7 +402,7 @@ export function AdminDetail<T extends string>({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4" data-admin-detail>
+    <div className={`@container/main ${GROWS} gap-4`} data-admin-detail>
       <div>
         <Button variant="ghost" size="sm" onClick={onBack} data-back>
           <ArrowLeft />
@@ -228,7 +433,7 @@ export function AdminDetail<T extends string>({
           </Tab>
         ))}
       </TabList>
-      <div className="min-h-64 flex-1 overflow-auto rounded-lg border" data-detail-table>
+      <div className={TABLE_AREA} data-detail-table>
         {children}
       </div>
     </div>
@@ -269,7 +474,7 @@ export function useAdminAction(fetcher: typeof fetch = (...a) => fetch(...a)) {
 /** An action's sheet: its title, what it does, then its form; Mynt's answer under it. */
 export function AdminSheet({ open, title, description, onClose, error, result, children, id }: { open: boolean; title: string; description: string; onClose: () => void; error?: string | null; result?: string | null; children: React.ReactNode; id: string }) {
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
+    <Sheet open={open} onOpenChange={(o) => !o && !rowMenuOpen() && onClose()}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-admin-sheet={id}>
         <SheetHeader>
           <SheetTitle>{title}</SheetTitle>

@@ -5,10 +5,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "@/lib/session-store";
 import { ADMIN_TOOLS, parseAdminCall, parseStudioCall, STUDIO_TOOLS } from "@/lib/studio-tools";
 
+import { clickAction, rowMenuItems } from "./row-menu";
+
 // One risk's detail: the platform admin's page (/platform/risk-register/<id>) and the same component in a sheet from
 // an app's Security & risk tab and a product's Risk tab. The metadata card's facts in their order, five tabs each a
-// table, every change a labelled button opening a sheet that posts to the risk's own route, and each route sending
-// that action to its own tool on Mynt (same origin, signed in, the right role, strict bodies).
+// table, every change opening a sheet that posts to the risk's own route (the card's and a tab's own are labelled
+// buttons; a row's are in its actions menu), and each route sending that action to its own tool on Mynt (same origin, signed in, the right role, strict bodies).
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined, replace: () => undefined }), usePathname: () => "/platform/risk-register", useSearchParams: () => new URLSearchParams() }));
 const fake = {
@@ -119,7 +121,13 @@ const fetcher = () => {
   });
   return { f: f as unknown as typeof fetch, calls };
 };
-const click = async (sel: string) => act(async () => void fireEvent.click(document.querySelector(sel)!));
+const click = (sel: string) => clickAction(sel);
+// Each row's actions menu, as its items' labels (a row with no menu: none).
+const menus = async (root = "[data-detail-table]") => {
+  const out: string[][] = [];
+  for (const tr of document.querySelectorAll(`${root} tbody tr`)) out.push(await rowMenuItems(tr));
+  return out;
+};
 const submit = (sel: string) => act(async () => void fireEvent.submit(document.querySelector(sel)!));
 const change = (sel: string, value: string) => fireEvent.change(document.querySelector(sel)!, { target: { value } });
 const tables = () => [...document.querySelectorAll("[data-detail-table] table")].map((t) => [...t.querySelectorAll("thead th")].map((th) => th.textContent));
@@ -152,7 +160,7 @@ describe("the metadata card", () => {
     expect(card.querySelector("h2 + p")!.textContent).toBe("Mitigating: work under way · On Mynt's own register");
   });
 
-  it("the facts grid, in its order: Status · Inherent · Control · Residual · Owner · Next review · Treatment due · Linked, every level in words", () => {
+  it("the facts grid, in its order: Status · Inherent · Control · Residual · Owner · Next review · Treatment due · Linked, every level in words; then the category and the mitigation the register's row leaves to this page", () => {
     render(<RiskDetailView data={dataOf()} where="platform" />);
     const facts = [...document.querySelectorAll("[data-metadata-card] dl > div")].map((d) => [d.querySelector("dt")!.textContent, d.querySelector("dd")!.textContent]);
     expect(facts).toEqual([
@@ -164,8 +172,10 @@ describe("the metadata card", () => {
       ["Next review", "2026-01-01 (overdue)"],
       ["Treatment due", "2026-02-01 (overdue)"],
       ["Linked", "2 items"],
+      ["Category", "Operational"],
+      ["Mitigation", "Second region"],
     ]);
-    expect([...detail.FACT_LABELS]).toEqual(facts.map((f) => f[0]));
+    expect([...detail.FACT_LABELS]).toEqual(facts.slice(0, 8).map((f) => f[0]));
   });
 
   it("what isn't recorded says so in words: control not assessed, residual the same as inherent or overridden, no owner, no dates; never a 0", () => {
@@ -198,7 +208,9 @@ describe("the metadata card", () => {
     const labels = (more: Record<string, unknown> = {}) => {
       const view = render(<RiskDetailView data={dataOf(more)} where="platform" />);
       const out = [...document.querySelectorAll("[data-detail-actions] button")].map((b) => b.textContent!.trim());
-      for (const b of document.querySelectorAll("button, a")) expect(b.textContent!.trim(), b.outerHTML).not.toBe("");
+      // Every button says what it does; a row's actions menu is the one unlabelled button, named for its row.
+      for (const b of document.querySelectorAll("button:not([data-row-actions]), a")) expect(b.textContent!.trim(), b.outerHTML).not.toBe("");
+      for (const b of document.querySelectorAll("[data-row-actions]")) expect(b.getAttribute("aria-label")).toMatch(/^Actions for \S/);
       view.unmount();
       return out;
     };
@@ -215,6 +227,8 @@ describe("the metadata card", () => {
     for (const tab of RISK_DETAIL_TABS) {
       await click(`[data-detail-tab="${tab}"]`);
       for (const sel of ["[data-add-factor]", "[data-edit-factor]", "[data-remove-factor]", "[data-add-treatment]", "[data-update-treatment]", "[data-make-control]", "[data-add-control]", "[data-update-control]", "[data-retire-control]", "[data-link-item]", "[data-unlink]"]) expect(document.querySelector(sel), `${tab} ${sel}`).toBeNull();
+      // No row has an actions menu to hold them either.
+      expect(document.querySelectorAll("[data-row-actions]"), tab).toHaveLength(0);
     }
   });
 
@@ -240,51 +254,59 @@ describe("the five tabs, each a table", () => {
     expect([...document.querySelectorAll("[data-detail-tab]")].map((t) => t.textContent)).toEqual(["Scoring", "Treatment", "Controls", "Linked", "History"]);
     // Scoring: three tables, the same columns.
     expect(tables()).toEqual([
-      ["Factor", "Score", "Rationale", "Source", "Action"],
-      ["Factor", "Score", "Rationale", "Source", "Action"],
-      ["Factor", "Score", "Rationale", "Source", "Action"],
+      ["Factor", "Score", "Rationale", "Source", "Actions"],
+      ["Factor", "Score", "Rationale", "Source", "Actions"],
+      ["Factor", "Score", "Rationale", "Source", "Actions"],
     ]);
     expect([...document.querySelectorAll("[data-factor-table] h3")].map((h) => h.textContent)).toEqual(["Impact factors", "Likelihood factors", "Control factors"]);
     await click('[data-detail-tab="treatment"]');
-    expect(tables()).toEqual([["Task", "Owner", "Due", "Status", "Progress", "Effectiveness", "Action"]]);
+    expect(tables()).toEqual([["Task", "Owner", "Due", "Status", "Progress", "Effectiveness", "Actions"]]);
     await click('[data-detail-tab="controls"]');
-    expect(tables()).toEqual([["Control", "Kind", "Last tested", "Result", "From task", "Action"]]);
+    expect(tables()).toEqual([["Control", "Kind", "Last tested", "Result", "From task", "Actions"]]);
     await click('[data-detail-tab="linked"]');
-    expect(tables()).toEqual([["Type", "Item", "Note", "Action"]]);
+    expect(tables()).toEqual([["Type", "Item", "Note", "Actions"]]);
     await click('[data-detail-tab="history"]');
     expect(tables()).toEqual([["When", "Who", "What changed", "Score before → after"]]);
   });
 
-  it("Scoring: each table's caption states its formula in words, the score it explains and the factors' average; a source is a link or a named item", () => {
+  it("Scoring: each table's caption states its formula in words, the score it explains and the factors' average; a source is a link or a named item", async () => {
     render(<RiskDetailView data={dataOf()} where="platform" />);
     const caption = (k: string) => document.querySelector(`[data-factor-caption="${k}"]`)!.textContent!;
     expect(caption("impact")).toBe("Impact is scored 1 (negligible) to 5 (severe) by the risk's keeper; these factors explain it. Inherent score = likelihood × impact. Recorded: 5 of 5. Factors' average: 4.5 of 5.");
     expect(caption("likelihood")).toMatch(/Inherent score = likelihood × impact\. Recorded: 4 of 5\. No factors yet, so no average\.$/);
     expect(caption("control")).toMatch(/Residual = inherent × \(1 − the control's reduction\).* Recorded: Partial\. Factors' average: 3 of 5\.$/);
     expect(rows('[data-factor-table="impact"]')).toEqual([
-      ["Payments stop", "5 of 5", "No transfers settle", "https://example.test/incident", "Edit factor Remove factor"],
-      ["Support load", "4 of 5", "No rationale recorded", "Risk model: Outage cost model", "Edit factor Remove factor"],
+      ["Payments stop", "5 of 5", "No transfers settle", "https://example.test/incident", ""],
+      ["Support load", "4 of 5", "No rationale recorded", "Risk model: Outage cost model", ""],
     ]);
+    // A factor's actions are its row's menu: Edit factor, then Remove factor apart.
+    expect(await menus('[data-factor-table="impact"]')).toEqual([["Edit factor", "Remove factor"], ["Edit factor", "Remove factor"]]);
+    // The tables fit the page: the rationale wraps, every other cell is one line, and nothing scrolls sideways.
+    expect(document.querySelector('[data-factor-table="impact"] table')!.className).toContain("table-fixed");
+    expect(document.querySelector('[data-factor-table="impact"] tbody td:nth-child(3)')!.className).toContain("whitespace-normal");
+    expect(document.querySelector('[data-factor-table="impact"] tbody td:nth-child(1)')!.className).toContain("truncate");
+    expect(document.querySelector("[data-factor-table] .overflow-x-auto:not([data-slot=table-container])")).toBeNull();
     expect(document.querySelector('[data-factor-source="link"]')!.getAttribute("href")).toBe("https://example.test/incident");
     expect(rows('[data-factor-table="likelihood"]')).toEqual([["No likelihood factors recorded. Add the first one."]]);
     expect(rows('[data-factor-table="control"]')[0].slice(0, 4)).toEqual(["Failover drill", "3 of 5", "Passed twice this year", "No source"]);
     expect([...document.querySelectorAll("[data-add-factor]")].map((b) => [b.getAttribute("data-add-factor"), b.textContent!.trim()])).toEqual([["impact", "Add factor"], ["likelihood", "Add factor"], ["control", "Add factor"]]);
   });
 
-  it("Treatment: status, due (overdue in words), progress and effectiveness in words; Make this a control only on a done task that isn't one yet", () => {
+  it("Treatment: status, due (overdue in words), progress and effectiveness in words; Make this a control only on a done task that isn't one yet", async () => {
     render(<RiskDetailView data={dataOf()} where="platform" initialTab="treatment" />);
     expect(rows()).toEqual([
-      ["Add a second region", "Boss", "2026-02-01 (overdue)", "Under way", "Replica is up", "Not assessed", "Update task"],
-      ["Run a failover drill", "No owner", "Not set", "Done", "No progress noted", "Worked: Cut over in four minutes", "Update task Make this a control"],
+      ["Add a second region", "Boss", "2026-02-01 (overdue)", "Under way", "Replica is up", "Not assessed", ""],
+      ["Run a failover drill", "No owner", "Not set", "Done", "No progress noted", "Worked: Cut over in four minutes", ""],
     ]);
+    expect(await menus()).toEqual([["Update task"], ["Update task", "Make this a control"]]);
     expect(document.querySelector("[data-add-treatment]")!.textContent!.trim()).toBe("Add treatment task");
     cleanup();
     const r = reply();
     render(<RiskDetailView data={dataOf({ controls: [{ ...r.controls[0], from_treatment: { id: T2, title: "Run a failover drill" } }] })} where="platform" initialTab="treatment" />);
-    expect(document.querySelector("[data-make-control]")).toBeNull();
+    expect(await menus()).toEqual([["Update task"], ["Update task"]]);
   });
 
-  it("Controls: kind and test result in words (Not tested until someone says), the task it came from; a retired one stays, with no actions", () => {
+  it("Controls: kind and test result in words (Not tested until someone says), the task it came from; a retired one stays, with no actions", async () => {
     const r = reply();
     render(
       <RiskDetailView
@@ -294,19 +316,22 @@ describe("the five tabs, each a table", () => {
       />,
     );
     expect(rows()).toEqual([
-      ["Hourly ledger backupRestorable within the hour", "Corrective: puts it right", "2026-09-01", "Gaps found", "Not from a task", "Update control Retire control"],
-      ["Run a failover drill", "Detective: notices it", "Not tested", "Not tested", "Run a failover drill", "Update control Retire control"],
-      ["Manual ledger checkRetired: Automated", "Preventive: stops it happening", "Not tested", "Not tested", "Not from a task", "Retired"],
+      ["Hourly ledger backupRestorable within the hour", "Corrective: puts it right", "2026-09-01", "Gaps found", "Not from a task", ""],
+      ["Run a failover drill", "Detective: notices it", "Not tested", "Not tested", "Run a failover drill", ""],
+      ["Manual ledger checkRetired: Automated", "Preventive: stops it happening", "Not tested", "Not tested", "Not from a task", ""],
     ]);
+    // The retired control (its name says so) has no menu.
+    expect(await menus()).toEqual([["Update control", "Retire control"], ["Update control", "Retire control"], []]);
     expect(document.querySelector("[data-add-control]")!.textContent!.trim()).toBe("Add control");
   });
 
-  it("Linked: type, the item linked where it has a page, its note; a name the reader may not see says so", () => {
+  it("Linked: type, the item linked where it has a page, its note; a name the reader may not see says so", async () => {
     render(<RiskDetailView data={dataOf()} where="platform" initialTab="linked" />);
     expect(rows()).toEqual([
-      ["Risk model", "Outage cost model", "Prices the outage", "Remove link"],
-      ["Firm", "Name not shown: it isn't yours to read, or it no longer exists", "No note", "Remove link"],
+      ["Risk model", "Outage cost model", "Prices the outage", ""],
+      ["Firm", "Name not shown: it isn't yours to read, or it no longer exists", "No note", ""],
     ]);
+    expect(await menus()).toEqual([["Remove link"], ["Remove link"]]);
     expect([...document.querySelectorAll("[data-linked-item]")].map((a) => a.getAttribute("href"))).toEqual([`/platform/risk-models/${MODEL}`]);
     expect(document.querySelector("[data-link-item]")!.textContent!.trim()).toBe("Link item");
     expect(detail.linkHref({ targetType: "product", targetId: PRODUCT }, "studio")).toBe(`/products/${PRODUCT}`);

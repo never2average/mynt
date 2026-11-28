@@ -51,8 +51,28 @@ const SHOTS = [
   ["new"],
   ["app"],
   ...["pnl", "licences", "security", "sdk", "activity"].map((t) => [`app-${t}`, "app", [click(`[data-panel-tab="${t}"]`)], "desktop"]),
+  // The platform admin (test/visual/platform.tsx), desktop only, each with its sidebar open and collapsed.
+  ...[
+    ["platform-keys"],
+    ["platform-operational"],
+    ["platform-esign"],
+    ["platform-grading"],
+    ["platform-runs", "platform-benchmarks"],
+    ["platform-risk-register"],
+    ["platform-task-sets", "platform-benchmarks", [click('[data-benchmarks-tab="task-sets"]')]],
+    ["platform-firms"],
+  ].flatMap(([name, screen = name, steps = []]) => [
+    [name, screen, steps, "desktop"],
+    [`${name}-collapsed`, screen, [...steps, click("[data-platform-header] [data-sidebar=trigger]")], "desktop"],
+  ]),
+  // A row's actions menu, and its details (a click on the row).
+  ["platform-keys-menu", "platform-keys", [click('[data-row="CLERK_WEBHOOK_SECRET"] [data-row-actions]')], "desktop"],
+  ["platform-keys-details", "platform-keys", [click('[data-row="CLERK_WEBHOOK_SECRET"] td')], "desktop"],
+  // A table in a sheet (Risk grading's version history), with a row's menu open inside it.
+  ["platform-grading-history", "platform-grading", [click("[data-grading-history-open]"), click('[data-grading-history] [data-row="1"] [data-row-actions]')], "desktop"],
 ];
-const SIZES = { desktop: { width: 1440, height: 900 }, mobile: { width: 390, height: 844 } };
+// WIDTH=<px> shoots the desktop size at another width (1280, 1920).
+const SIZES = { desktop: { width: Number(process.env.WIDTH ?? 1440), height: 900 }, mobile: { width: 390, height: 844 } };
 
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch();
@@ -92,9 +112,23 @@ for (const [name, screen = name, steps = [], onlySize] of SHOTS) {
         }
         return { page: document.documentElement.scrollWidth > W, hits: hits.slice(0, 5) };
       });
+      // The platform admin's tables: one that scrolls sideways, and anything inside the page that scrolls down
+      // while the page itself can (two scrolls where there should be one).
+      const scrolls = await page.evaluate(() => {
+        const root = document.querySelector("[data-admin-page]");
+        if (!root) return [];
+        const tag = (el) => `${el.tagName.toLowerCase()}[${[...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => a.name).slice(0, 2).join(",")}]`;
+        const hits = [];
+        for (const el of root.querySelectorAll("*")) {
+          const cs = getComputedStyle(el);
+          if (/auto|scroll/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1 && el.querySelector("table")) hits.push(`sideways ${tag(el)} ${el.scrollWidth}>${el.clientWidth}`);
+          if (/auto|scroll/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) hits.push(`down ${tag(el)} ${el.scrollHeight}>${el.clientHeight}`);
+        }
+        return hits.slice(0, 5);
+      });
       const file = `${name}.${size}.${theme}.png`;
       await page.screenshot({ path: join(out, file) });
-      notes.push({ file, errors, wide });
+      notes.push({ file, errors, wide, scrolls });
       await page.close();
     }
   }
@@ -102,5 +136,5 @@ for (const [name, screen = name, steps = [], onlySize] of SHOTS) {
 await browser.close();
 server.close();
 await writeFile(join(out, "notes.json"), JSON.stringify(notes, null, 1));
-for (const n of notes) if (n.errors.length || n.wide.page || n.wide.hits.length) console.log(n.file, JSON.stringify({ errors: n.errors, wide: n.wide }));
+for (const n of notes) if (n.errors.length || n.wide.page || n.wide.hits.length || n.scrolls.length) console.log(n.file, JSON.stringify({ errors: n.errors, wide: n.wide, scrolls: n.scrolls }));
 console.log(`${notes.length} screenshots in ${out}`);

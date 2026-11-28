@@ -6,7 +6,7 @@ Mynt Studio is a web app on top of Mynt's MCP (Model Context Protocol) server. Y
 
 Two rules hold on every page:
 
-- **Tabs show, actions change.** A tab only shows information. Anything that changes state (promoting, inviting, signing, archiving) is a labelled button that opens a sheet.
+- **Tabs show, actions change.** A tab only shows information. Anything that changes state (promoting, inviting, signing, archiving) is a labelled button that opens a sheet. In the platform admin's tables, a row's actions are the labelled items of the row's actions menu instead (see [Its tables](platform-admin.md#its-tables)).
 - **Nothing unmeasured is shown as 0.** A figure Mynt doesn't measure reads "Not measured", and a part whose tool this Mynt lacks says it isn't available yet, with the reason.
 
 ## Sidebar
@@ -555,7 +555,7 @@ The platform admin (`/platform`) is for Mynt admins only. It has its own layout,
 
 In Studio, only accounts Mynt says hold the `admin` role get the **Platform admin** entry above their name in the sidebar. For everyone else `/platform` is a 404.
 
-Each section is described in [The platform admin in Studio](platform-admin.md#the-platform-admin-in-studio). Three of its pages are about risk:
+Each section is described in [The platform admin in Studio](platform-admin.md#the-platform-admin-in-studio). Its tables all follow [the same layout](platform-admin.md#its-tables): they fit the page without scrolling sideways, a row holds a short name, a status and one or two facts, a click on a row opens its details, and a row's actions are one actions menu at its end. Four of its pages:
 
 | Page | What it is |
 | --- | --- |

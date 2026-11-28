@@ -2,18 +2,20 @@
 
 // Platform admin → Audit trails → Production reviews (/platform/audit?tab=reviews): every workspace's production code
 // reviews (lib/production-reviews.ts), newest first. The list convention: full-width search, one Filters popover
-// (status, workspace), labelled Export CSV, over a full-height table paged 25 rows at a time. A row opens
+// (status, workspace), labelled Export CSV, over a table paged 25 rows at a time that fits its page: a row is one line
+// (workspace, app or service, build, status, findings, cost, when) with Open in its actions menu; its coverage, time,
+// who started it and why it ended are on its page and in the CSV. A row opens
 // /platform/audit/<review>?tab=reviews: its metadata card, then Findings and Coverage, each a table. Its changes are
-// labelled buttons opening a sheet: Stop review (a review in progress) and Record exception (one build may go to
-// Production without a complete review; the reason is required, kept in the audit trail and shown on the app's
-// promotion checks). Server-renderable for the tests.
+// labelled buttons on that card opening a sheet: Stop review (a review in progress) and Record exception (one build
+// may go to Production without a complete review; the reason is required, kept in the audit trail and shown on the
+// app's promotion checks). Server-renderable for the tests.
 import { useCallback, useMemo, useState } from "react"
 import { ShieldAlert, Square } from "lucide-react"
 
-import { AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Field, fieldClass, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { usePaged } from "@/components/list-layout"
-import { ReviewStatusMark, reviewCells } from "@/components/production-reviews"
+import { ReviewStatusMark } from "@/components/production-reviews"
 import { Button } from "@/components/ui/button"
 import { csvOf } from "@/lib/admin"
 import {
@@ -25,7 +27,6 @@ import {
   NOT_MEASURED,
   REVIEW_STATUS_LABELS,
   REVIEW_STATUSES,
-  REVIEW_TABLE_HEAD,
   sentReview,
   sentReviews,
   shortId,
@@ -39,6 +40,12 @@ import {
 } from "@/lib/production-reviews"
 
 export const WAIVER_REASON_MIN = 20
+// The list's columns. A review's coverage, time, who started it and why it ended are on its page (and in the CSV).
+export const REVIEWS_HEAD = ["Workspace", "App or service", "Build", "Status", "Findings by severity", "Cost", "When", ACTIONS] as const
+const REVIEWS_COLS = ["w-[16%]", "w-[22%]", `w-24 ${HIDE.wider}`, null, null, `w-28 ${HIDE.wide}`, "w-36", null] as const
+const FINDINGS_COLS = ["w-24", WRAP, "w-[26%]", `w-[18%] ${HIDE.wide}`] as const
+const COVERAGE_COLS = ["w-[30%]", "w-24", WRAP] as const
+export const WAIVED_ROW_NOTE = "Exception recorded for this build"
 const CSV_HEAD = ["Workspace", "App or service", "Build", "Status", "Findings by severity", "Coverage", "Cost (USD)", "Time", "Started by", "When", "Why", "Review id"]
 const csvRow = (r: ProductionReview) => [
   r.workspaceName ?? r.workspaceId ?? "",
@@ -97,40 +104,37 @@ export function ProductionReviewsListView({ data, onOpen }: { data: ProductionRe
       onPage={setPage}
     >
       <AdminTable
-        head={["Workspace", "App or service", ...REVIEW_TABLE_HEAD, ""]}
+        head={REVIEWS_HEAD}
+        cols={REVIEWS_COLS}
         rowKeys={onPage.map((r) => r.id)}
         onRow={(i) => onOpen(onPage[i].id)}
         rows={onPage.map((r) => {
           const waiver = waiverOf(data.waivers, r.appId, r.buildId)
-          const [build, mark, ...rest] = reviewCells(r)
+          const name = r.appName ?? r.appId
+          const kind = r.appKind === "service" ? "Service" : "App"
           return [
             r.workspaceName ?? r.workspaceId ?? "—",
-            <span key="a" className="flex min-w-0 flex-col">
-              <span className="truncate">{r.appName ?? r.appId}</span>
-              <span className="text-xs text-muted-foreground">{r.appKind === "service" ? "Service" : "App"}</span>
-            </span>,
-            build,
-            <span key="s" className="flex flex-col gap-0.5">
-              {mark}
+            <Clip key="a" text={`${name} (${kind})`}>
+              {name}
+              <span className="text-xs text-muted-foreground"> · {kind}</span>
+            </Clip>,
+            <Clip key="b" text={r.buildId} className="font-mono text-xs">
+              {shortId(r.buildId)}
+            </Clip>,
+            <span key="s" className="flex min-w-0 items-center gap-2" title={waiver ? `${REVIEW_STATUS_LABELS[r.status]}. ${WAIVED_ROW_NOTE}` : REVIEW_STATUS_LABELS[r.status]}>
+              <span className="truncate">
+                <ReviewStatusMark status={r.status} />
+              </span>
               {waiver && (
-                <span className="text-xs text-muted-foreground" data-row-waiver>
-                  Exception recorded for this build
+                <span className="shrink-0 text-xs text-muted-foreground" data-row-waiver>
+                  Exception
                 </span>
               )}
             </span>,
-            ...rest,
-            <Button
-              key="o"
-              size="sm"
-              variant="outline"
-              onClick={(ev) => {
-                ev.stopPropagation()
-                onOpen(r.id)
-              }}
-              data-open-review={r.id}
-            >
-              Open
-            </Button>,
+            <Clip key="f" text={findingsText(r.findings)} data-review-findings />,
+            <Clip key="$" text={usdText(r.costUsd)} className="tabular-nums" data-review-cost />,
+            <Clip key="w" text={whenText(r.at)} className="tabular-nums" />,
+            <RowActions key="o" name={`${name}, build ${shortId(r.buildId)}`} actions={[{ label: "Open", onSelect: () => onOpen(r.id), attrs: { "data-open-review": r.id } }]} />,
           ]
         })}
         empty={data.reviews.length ? "No reviews match these filters." : "No production code review has been requested yet."}
@@ -207,8 +211,9 @@ export function ProductionReviewDetailView({
       {tab === "findings" && (
         <AdminTable
           head={FINDING_TABLE_HEAD}
+          cols={FINDINGS_COLS}
           rowKeys={findings.map((f, i) => `${i}:${f.title}`)}
-          rows={findings.map((f) => [<span key="s" className="capitalize">{f.severity}</span>, <span key="t" className="whitespace-normal">{f.title}</span>, f.file ? <code key="f" className="text-xs">{f.file}</code> : "—", f.workflow ?? "—"])}
+          rows={findings.map((f) => [<span key="s" className="capitalize">{f.severity}</span>, f.title, f.file ? <Clip key="f" text={f.file} className="font-mono text-xs" /> : "—", f.workflow ?? "—"])}
           empty={isActive(review.status) ? "No finding recorded so far." : "No finding recorded."}
           unavailable={review.findings === null ? "This review wrote no report, so its findings weren't measured." : null}
         />
@@ -216,8 +221,9 @@ export function ProductionReviewDetailView({
       {tab === "coverage" && (
         <AdminTable
           head={["Workflow", "Reviewed", "Why not"]}
+          cols={COVERAGE_COLS}
           rowKeys={[...(cover?.reviewed ?? []), ...(cover?.notReviewed.map((s) => s.workflow) ?? [])]}
-          rows={[...(cover?.reviewed ?? []).map((w) => [w, "Yes", "—"]), ...(cover?.notReviewed ?? []).map((s) => [s.workflow, "No", <span key="y" className="whitespace-normal">{[s.kind, s.reason].filter(Boolean).join(": ") || "Not said"}</span>])]}
+          rows={[...(cover?.reviewed ?? []).map((w) => [w, "Yes", "—"]), ...(cover?.notReviewed ?? []).map((s) => [s.workflow, "No", [s.kind, s.reason].filter(Boolean).join(": ") || "Not said"])]}
           empty="The review names no workflow."
           unavailable={cover === null ? "This review wrote no report, so its coverage wasn't measured." : null}
         />
