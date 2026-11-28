@@ -7,11 +7,24 @@ import { boxOutput, type HostingCommandKind } from "./boxes.js";
 import { UsageMeter, usageSampleMs } from "./usage-meter.js";
 import { serialLoop } from "./worker.js";
 import { EDGE_KEY_HEADER, edgePlaceholder, FreestyleProvider, isDirect, type DirectHostingProvider } from "./freestyle.js";
-import { CA_BUNDLE, checkCompose, composeOverride, COMPOSE_FILES, type ComposeCheck } from "./compose.js";
+import { CA_BUNDLE, checkCompose, composeOverride, COMPOSE_FILES, releaseCompose, type ComposeCheck } from "./compose.js";
+import { getRelease, shortDigest, verifyRelease, type BuildRelease } from "./build-releases.js";
+import { imageStoreFromEnv, type ImageStore } from "./image-store.js";
+import { releaseKey, type ReleaseKey } from "./release.js";
+import type { ConfidentialHost } from "./confidential/host.js";
 
 // Hosted runtime: developers' apps (their financial part: the server that holds the app key, calls
-// contract actions and handles webhooks) run on an isolated VM per developer, built from the exact commit
-// Mynt verified. A VM is never reachable from the internet and never on the platform's network:
+// contract actions and handles webhooks) run on an isolated VM per developer, from a build Mynt verified.
+//
+// Build once, deploy by digest. On a Mynt that keeps images (an image store is set up), a machine never builds: it
+// is handed the release manifest Mynt signed, Mynt's public key, and one short-lived link per image archive. It
+// checks the signature, fetches each archive, checks its sha256 against the signed manifest, and only then loads and
+// starts it; anything that doesn't match stops the deploy before a container is touched, and what was running keeps
+// running. The machine holds no credential for the store, and reaches it only while a deploy runs. On a Mynt with no
+// image store the machine fetches the verified commit and builds it, as before (the legacy path below), and the
+// record of what is online says which of the two it was.
+//
+// A VM is never reachable from the internet and never on the platform's network:
 //
 // - It boots, installs Docker, gVisor and WireGuard, generates its own WireGuard key (the private key never
 //   leaves it), and registers with a one-time bootstrap token. Mynt gives it a tunnel address and an agent
@@ -169,7 +182,25 @@ export interface HostedApp {
   services?: HostedService[];
   // Set on a copy that went online beside another (deployCandidate): it is served at an address of its own.
   address_tag?: string;
+  // What runs, when it came from Mynt's image store: the release and each image's digests. Absent when the machine
+  // built the images itself from the verified commit.
+  release?: OnlineRelease;
   updated_at: string;
+}
+// The release a hosted copy runs, as Mynt recorded it when it handed the machine the signed manifest. `loaded` is
+// what the machine reported after it verified and loaded each archive (null until it has).
+export interface OnlineRelease {
+  build_id: string;
+  key_id: string;
+  manifest_sha256: string;
+  images: { service: string; image_digest: string; archive_sha256: string; archive_bytes: number; tag: string }[];
+  verified_on_machine_at: string | null;
+  loaded: { tag: string; archive_sha256: string; image_id: string }[] | null;
+}
+// A build's release, checked against Mynt's release key, ready to hand to a machine.
+export interface DeployRelease {
+  release: BuildRelease;
+  key: ReleaseKey;
 }
 // A second copy of an app, put online beside the one serving so it can be tested before anything is switched to it
 // (deployCandidate). It has a VM and an address of its own; promoteCandidate makes it the copy the app is served from,
@@ -286,6 +317,20 @@ const TABLES = `
     updated_at timestamptz NOT NULL DEFAULT now()
   );
   CREATE UNIQUE INDEX IF NOT EXISTS hosted_candidates_active_idx ON financial_products.hosted_candidates (app_id) WHERE status IN ('deploying', 'running');
+  -- The release a copy runs (OnlineRelease), when it came from Mynt's image store.
+  ALTER TABLE financial_products.hosted_apps ADD COLUMN IF NOT EXISTS release jsonb;
+  ALTER TABLE financial_products.hosted_candidates ADD COLUMN IF NOT EXISTS release jsonb;
+  -- Every build that went online for an app, in order: what rollback_deploy goes back to, and what retention keeps.
+  CREATE TABLE IF NOT EXISTS financial_products.hosted_releases (
+    id uuid PRIMARY KEY,
+    app_id uuid NOT NULL,
+    build_id uuid NOT NULL,
+    commit_sha text NOT NULL,
+    release jsonb,
+    how text NOT NULL,
+    went_online_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS hosted_releases_app_idx ON financial_products.hosted_releases (app_id, went_online_at DESC);
 `;
 
 // gVisor's release, pinned and checked against its published SHA-512.
@@ -333,6 +378,62 @@ else
 fi
 ls -1dt "$HOME/apps/$NAME"/*/ 2>/dev/null | tail -n +3 | xargs -r rm -rf
 echo "running $NAME at $SHA"`;
+
+// Runs a release: nothing is built here. RELEASE_MANIFEST is the manifest Mynt signed (sha256sum format),
+// RELEASE_SIGNATURE its Ed25519 signature (base64), RELEASE_PUBLIC_KEY Mynt's public release key (PEM), and
+// RELEASE_IMAGES one line per image: "<sha256> <file> <tag> <link>", the link reading that one archive from Mynt's
+// image store for a few minutes. Order matters and is the point:
+//   1. the signature on the manifest is checked with openssl, before anything is fetched;
+//   2. each archive must be named in the signed manifest with exactly that sha256;
+//   3. each archive is fetched and hashed, and loaded only if the hash is the manifest's;
+//   4. only then is anything stopped or started, from the loaded images by their tags, never pulled, never built.
+// A refusal (exit 41 to 45, with a line saying which) leaves whatever was running as it was. A tag is
+// mynt-release/<name>:<first 16 of the archive's sha256>, made here only after that archive passed, so an image
+// already on the machine under that tag is one that passed before.
+export const DIRECT_DEPLOY_RELEASE = `set -euo pipefail
+umask 077
+DIR="$HOME/releases/$NAME"
+mkdir -p "$DIR" && cd "$DIR"
+printf '%s' "$RELEASE_MANIFEST" > SHA256SUMS
+printf '%s' "$RELEASE_SIGNATURE" | base64 -d > SHA256SUMS.sig
+printf '%s' "$RELEASE_PUBLIC_KEY" > mynt-release-key.pem
+openssl pkeyutl -verify -pubin -inkey mynt-release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig >/dev/null 2>&1 \\
+  || { echo "refused: Mynt's signature on the release manifest doesn't verify on this machine ($(openssl version 2>&1 | cut -c1-40))"; exit 41; }
+echo "verified Mynt's signature on the release manifest"
+printf '%s\\n' "$RELEASE_IMAGES" | while read -r SUM FILE TAG URL; do
+  [ -n "$SUM" ] || continue
+  grep -qxF "$SUM  $FILE" SHA256SUMS || { echo "refused: $FILE isn't in the signed manifest with that sha256"; exit 42; }
+  if ! docker image inspect "$TAG" >/dev/null 2>&1; then
+    curl -fsSL "$URL" -o "$FILE.part" 2>/dev/null || { rm -f "$FILE.part"; echo "refused: $FILE couldn't be fetched from Mynt's image store"; exit 45; }
+    GOT=$(sha256sum "$FILE.part" | cut -d' ' -f1)
+    [ "$GOT" = "$SUM" ] || { rm -f "$FILE.part"; echo "refused: $FILE hashes to $GOT, not the $SUM the signed manifest lists"; exit 43; }
+    LOADED=$(docker load -i "$FILE.part" | sed -n 's/^Loaded image\\( ID\\)\\{0,1\\}: //p' | head -1)
+    rm -f "$FILE.part"
+    [ -n "$LOADED" ] || { echo "refused: $FILE didn't load as an image"; exit 44; }
+    docker tag "$LOADED" "$TAG"
+  fi
+  echo "image $TAG $SUM $(docker image inspect -f '{{.Id}}' "$TAG")"
+done
+if [ -n "$COMPOSE_TEXT" ]; then
+  printf '%s' "$COMPOSE_TEXT" > compose.mynt.json
+  printf '%s' "$COMPOSE_OVERRIDE" > .mynt-override.json
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker compose -p "$NAME" --project-directory "$DIR" -f compose.mynt.json -f .mynt-override.json up -d --no-build --pull never --remove-orphans --wait --wait-timeout 300
+else
+  TAG=$(printf '%s\\n' "$RELEASE_IMAGES" | head -1 | cut -d' ' -f3)
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker run -d --name "$NAME" --pull never --runtime "$RUNTIME" --restart unless-stopped --read-only --tmpfs /tmp --cap-drop ALL \\
+    --security-opt no-new-privileges --memory 1g --cpus 1 -p "$PORT:8080" -e MYNT_API_KEY -e MYNT_BASE_URL -e MYNT_VENDOR_SIGNING_SECRET \\
+    -v /etc/ssl/certs/ca-certificates.crt:${CA_BUNDLE}:ro -e SSL_CERT_FILE=${CA_BUNDLE} -e NODE_EXTRA_CA_CERTS=${CA_BUNDLE} \\
+    -e REQUESTS_CA_BUNDLE=${CA_BUNDLE} -e CURL_CA_BUNDLE=${CA_BUNDLE} "$TAG" >/dev/null
+fi
+# Images nothing runs any more (an earlier release's) go; a rollback fetches and checks its archives again.
+docker image prune -af >/dev/null 2>&1 || true
+rm -rf "$HOME/apps/$NAME" 2>/dev/null || true
+echo "running $NAME from release $RELEASE_ID"`;
+
+// The tag a release's image gets on a machine once its archive passed.
+export const releaseTag = (name: string, archiveSha256: string) => `mynt-release/${name}:${archiveSha256.slice(0, 16)}`;
 
 // One line per compose service: its state and since when, health, how often Docker restarted it, its image.
 const SERVICE_STATUS =
@@ -418,6 +519,7 @@ const toHostedApp = (r: Record<string, unknown>): HostedApp => ({
   ...(r.services ? { services: (typeof r.services === "string" ? JSON.parse(r.services) : r.services) as HostedService[] } : {}),
   ...(r.deployed_by ? { deployed_by: r.deployed_by as string } : {}),
   ...(r.address_tag ? { address_tag: r.address_tag as string } : {}),
+  ...(r.release ? { release: (typeof r.release === "string" ? JSON.parse(r.release) : r.release) as OnlineRelease } : {}),
   updated_at: iso(r.updated_at)!,
 });
 const toCandidate = (r: Record<string, unknown>): HostedCandidate => ({
@@ -451,7 +553,7 @@ set -euo pipefail
 exec >>/var/log/mynt-tenant.log 2>&1
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq docker.io wireguard-tools jq curl
+apt-get install -yq docker.io wireguard-tools jq curl openssl
 curl -fsSL https://gvisor.dev/archive.key | gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
 echo "deb [signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" >/etc/apt/sources.list.d/gvisor.list
 apt-get update -q && apt-get install -yq runsc
@@ -490,7 +592,30 @@ while true; do
   done
   echo "$POLICY" | jq -c '.apps[]' | while read -r app; do
     NAME=$(echo "$app" | jq -r .name); SHA=$(echo "$app" | jq -r .commit_sha); IMG="mynt/$NAME:$SHA"
-    if ! docker image inspect "$IMG" >/dev/null 2>&1; then
+    REL=$(echo "$app" | jq -r '.release.id // empty')
+    if [ -n "$REL" ]; then
+      # A release from Mynt's image store: nothing is built here. Mynt's signature on the manifest is checked first,
+      # then the archive's sha256 against the signed manifest; only an archive that passes both is loaded and run.
+      IMG="mynt-release/$NAME:$REL"
+      if ! docker image inspect "$IMG" >/dev/null 2>&1; then
+        D=$(mktemp -d)
+        echo "$app" | jq -j .release.manifest >"$D/SHA256SUMS"
+        echo "$app" | jq -r .release.signature | base64 -d >"$D/SHA256SUMS.sig"
+        echo "$app" | jq -j .release.public_key >"$D/key.pem"
+        SUM=$(echo "$app" | jq -r .release.image.sha256); FILE=$(echo "$app" | jq -r .release.image.file)
+        if openssl pkeyutl -verify -pubin -inkey "$D/key.pem" -rawin -in "$D/SHA256SUMS" -sigfile "$D/SHA256SUMS.sig" >/dev/null 2>&1 \\
+          && grep -qxF "$SUM  $FILE" "$D/SHA256SUMS" \\
+          && curl -fsSL -x "$PROXY" "$(echo "$app" | jq -r .release.image.url)" -o "$D/image" 2>/dev/null \\
+          && [ "$(sha256sum "$D/image" | cut -d' ' -f1)" = "$SUM" ]; then
+          LOADED=$(docker load -i "$D/image" | sed -n 's/^Loaded image\\( ID\\)\\{0,1\\}: //p' | head -1)
+          [ -n "$LOADED" ] && docker tag "$LOADED" "$IMG"
+        else
+          echo "refused the release of $NAME: its signature or its archive's sha256 didn't verify"
+        fi
+        rm -rf "$D"
+      fi
+      docker image inspect "$IMG" >/dev/null 2>&1 || continue
+    elif ! docker image inspect "$IMG" >/dev/null 2>&1; then
       DIR=$(mktemp -d)
       curl -fsSL -x "$PROXY" -H "Authorization: Bearer $(echo "$app" | jq -r .source_token)" "$(echo "$app" | jq -r .source_url)" | tar -xz -C "$DIR" --strip-components=1
       docker build -q -t "$IMG" "$DIR" && rm -rf "$DIR"
@@ -573,6 +698,87 @@ export class HostingService {
   ) {
     await db.exec(TABLES);
     return new HostingService(db, provider, config, sourceToken, await UsageMeter.open(db));
+  }
+
+  // ---- releases: what a machine runs when Mynt keeps images (build-releases.ts) ----
+
+  // Where the release key lives and where verified images are kept. Both set: machines run releases and never build.
+  confidential: ConfidentialHost | null = null;
+  imageStore: () => ImageStore | null = () => imageStoreFromEnv();
+  // How long a machine's link to one archive works: long enough to fetch a large image, short enough to be useless later.
+  static RELEASE_URL_SECONDS = 20 * 60;
+
+  /** Whether this Mynt deploys by digest (it has an image store and a release key). */
+  get deploysReleases() {
+    return !!this.confidential && !!this.imageStore();
+  }
+
+  /**
+   * The release of a verified build, checked now against Mynt's release key: its manifest's signature, its
+   * provenance, its verification summary (the build passed), and that each stored image is the one they name. Null on
+   * a Mynt that keeps no images. Throws, saying why, when this Mynt deploys by digest and the build can't be.
+   */
+  async releaseFor(buildId: string): Promise<DeployRelease | null> {
+    if (!this.confidential || !this.imageStore()) return null;
+    const short = buildId.slice(0, 8);
+    const release = await getRelease(this.db, buildId);
+    if (!release || (!release.stored && !release.manifest))
+      throw new Error(`Build ${short} has no stored images: it was verified before Mynt built images once and kept them. Start a new build with continue_from this build; Mynt builds, signs and stores its images, and that build can go online`);
+    const key = await releaseKey(this.confidential);
+    const verdict = verifyRelease(release, key, { released: true });
+    if (!verdict.ok) throw new Error(`Build ${short} can't go online from Mynt's image store: ${verdict.problems.join("; ")}${release.collected_at ? ". Start a new build with continue_from this build" : ""}`);
+    if (!release.images.length) throw new Error(`Build ${short} ships no container image, so there is nothing to host`);
+    return { release, key };
+  }
+
+  /** What to start, read from the release itself (the Compose file as it is in the verified source). */
+  planRelease(d: DeployRelease): { composeFile: string | null; check: ComposeCheck | null } {
+    const c = d.release.compose;
+    if (!c) return { composeFile: null, check: null };
+    const check = checkCompose(c.text);
+    const missing = check.services.filter((s) => !d.release.images.some((i) => i.service === s));
+    return { composeFile: c.file, check: missing.length ? { ...check, errors: [...check.errors, ...missing.map((s) => `${s}: the build's release has no image for this service`)] } : check };
+  }
+
+  private onlineRelease(d: DeployRelease): OnlineRelease {
+    return {
+      build_id: d.release.build_id,
+      key_id: d.key.key_id,
+      manifest_sha256: hash(d.release.manifest!),
+      images: d.release.images.map((i) => ({ service: i.service, image_digest: i.image_id, archive_sha256: i.archive.sha256, archive_bytes: i.archive.size, tag: releaseTag(i.name, i.archive.sha256) })),
+      verified_on_machine_at: null,
+      loaded: null,
+    };
+  }
+
+  // Each build that went online for an app, in order.
+  private async wentOnline(appId: string, buildId: string, commitSha: string, release: unknown, how: "deploy" | "switch") {
+    await this.db.query("INSERT INTO financial_products.hosted_releases (id, app_id, build_id, commit_sha, release, how) VALUES ($1, $2, $3, $4, $5, $6)", [
+      randomUUID(),
+      appId,
+      buildId,
+      commitSha,
+      release == null ? null : typeof release === "string" ? release : JSON.stringify(release),
+      how,
+    ]);
+  }
+
+  /** The build that was online for the app before the one that is now: what rollback_deploy puts back. */
+  async previousOnline(appId: string): Promise<{ build_id: string; commit_sha: string; went_online_at: string } | null> {
+    const r = await this.one(
+      `SELECT d.build_id::text AS build_id, d.commit_sha, d.went_online_at FROM financial_products.hosted_releases d
+       WHERE d.app_id::text = $1 AND d.build_id <> COALESCE((SELECT build_id FROM financial_products.hosted_apps WHERE app_id::text = $1), '00000000-0000-0000-0000-000000000000'::uuid)
+       ORDER BY d.went_online_at DESC LIMIT 1`,
+      [appId],
+    );
+    return r ? { build_id: r.build_id as string, commit_sha: r.commit_sha as string, went_online_at: iso(r.went_online_at)! } : null;
+  }
+
+  /** The builds that went online for an app, newest first. */
+  async onlineHistory(appId: string, limit = 10) {
+    return (
+      await this.db.query("SELECT build_id::text AS build_id, commit_sha, how, went_online_at, release FROM financial_products.hosted_releases WHERE app_id::text = $1 ORDER BY went_online_at DESC LIMIT $2", [appId, limit])
+    ).rows.map((r) => ({ build_id: r.build_id as string, commit_sha: r.commit_sha as string, how: r.how as string, went_online_at: iso(r.went_online_at)!, from_image_store: r.release != null }));
   }
 
   // ---- what each hosted app's VM costs, over time (usage-meter.ts) ----
@@ -828,15 +1034,17 @@ export class HostingService {
   }
 
   // An app's VM reaches exactly its allowlist; calls to Mynt's API get the app's key added at the edge.
-  private async syncEgress(p: DirectHostingProvider, vmId: string, ref: CopyRef) {
+  // `during`: hosts allowed only while a deploy runs (the image store), dropped again when it has ended.
+  private async syncEgress(p: DirectHostingProvider, vmId: string, ref: CopyRef, during: string[] = []) {
     const row = await this.one(`SELECT egress, app_key_sealed FROM financial_products.${ref.table} WHERE ${ref.key} = $1`, [ref.id]);
-    const hosts = ((typeof row?.egress === "string" ? JSON.parse(row.egress) : row?.egress) ?? []) as string[];
+    const hosts = [...(((typeof row?.egress === "string" ? JSON.parse(row.egress) : row?.egress) ?? []) as string[]), ...during];
     const mynt = this.config?.publicUrl ? new URL(this.config.publicUrl).host : null;
     const inject = mynt ? { [mynt]: { [EDGE_KEY_HEADER]: this.appKey(row).key } } : {};
     await p.setEgress(vmId, [...new Set(hosts)].filter((h) => h !== mynt).sort(), inject);
   }
 
-  // Builds and runs the verified commit on the VM; secrets travel as the job's environment, never its text.
+  // Runs a release on the VM (nothing is built there), or, on a Mynt that keeps no images, builds and runs the
+  // verified commit. Secrets and the store's links travel as the job's environment, never its text.
   private async deployDirect(
     p: DirectHostingProvider,
     tenant: Tenant,
@@ -846,6 +1054,7 @@ export class HostingService {
     plan: { composeFile: string | null; check: ComposeCheck | null },
     settings: Record<string, string> = {},
     ref: CopyRef = servingRef(hosted.app_id),
+    release: DeployRelease | null = null,
   ) {
     const second = ref.table === "hosted_candidates";
     // The serving copy stops with the reason. A second copy that didn't start is removed, VM and all: the copy that
@@ -855,20 +1064,51 @@ export class HostingService {
       await this.db.query("UPDATE financial_products.hosted_candidates SET status = 'failed', error = $2, app_key_sealed = '', updated_at = now() WHERE id = $1 AND status = 'deploying'", [ref.id, message.slice(0, 1000)]);
       await this.cleanupCopies().catch(() => undefined);
     };
+    let closeStore: () => Promise<unknown> = async () => undefined;
     try {
       const { vmId, runtime } = await this.appVm(p, hosted, ref);
-      await this.syncEgress(p, vmId, ref);
-      const token = await this.sourceToken(hosted.deployed_by ?? tenant.developer_id ?? "", hosted.repository);
       const services = hosted.services ?? [];
       const origin = this.config?.publicUrl ?? "";
-      const r = await this.runJob(p, vmId, DIRECT_DEPLOY, {
+      const store = release ? this.imageStore() : null;
+      if (release && !store) return void (await fail("Mynt's image store isn't set up any more, so the release can't be fetched"));
+      // The machine reaches the image store only while this deploy runs.
+      await this.syncEgress(p, vmId, ref, store ? [store.host] : []);
+      if (store) closeStore = () => this.syncEgress(p, vmId, ref).catch(() => undefined);
+      const token = release ? null : await this.sourceToken(hosted.deployed_by ?? tenant.developer_id ?? "", hosted.repository);
+      const links: string[] = [];
+      let how: Record<string, string>;
+      if (release && store) {
+        const online = this.onlineRelease(release);
+        const tags = Object.fromEntries(release.release.images.map((i) => [i.service, releaseTag(i.name, i.archive.sha256)]));
+        const compose = release.release.compose ? releaseCompose(release.release.compose.text, tags) : null;
+        if (compose?.errors.length) return void (await fail(`The release's compose file can't be run: ${compose.errors.join("; ")}`));
+        const lines: string[] = [];
+        for (const i of release.release.images) {
+          const url = await store.downloadUrl(i.archive.key, HostingService.RELEASE_URL_SECONDS);
+          links.push(url);
+          lines.push(`${i.archive.sha256} ${i.archive.file} ${releaseTag(i.name, i.archive.sha256)} ${url}`);
+        }
+        how = {
+          RELEASE_ID: online.manifest_sha256.slice(0, 16),
+          RELEASE_MANIFEST: release.release.manifest!,
+          RELEASE_SIGNATURE: release.release.manifest_signature!.signature,
+          RELEASE_PUBLIC_KEY: release.key.pem,
+          RELEASE_IMAGES: lines.join("\n"),
+          COMPOSE_TEXT: compose?.text ?? "",
+        };
+      } else {
+        how = {
+          SHA: hosted.commit_sha,
+          SOURCE_URL: `https://api.github.com/repos/${hosted.repository}/tarball/${hosted.commit_sha}`,
+          SOURCE_TOKEN: token ?? "",
+          COMPOSE_FILE_NAME: plan.composeFile ?? "",
+        };
+      }
+      const r = await this.runJob(p, vmId, release ? DIRECT_DEPLOY_RELEASE : DIRECT_DEPLOY, {
         RUNTIME: runtime,
         NAME: containerName(hosted.app_id),
-        SHA: hosted.commit_sha,
         PORT: String(hosted.port),
-        SOURCE_URL: `https://api.github.com/repos/${hosted.repository}/tarball/${hosted.commit_sha}`,
-        SOURCE_TOKEN: token ?? "",
-        COMPOSE_FILE_NAME: plan.composeFile ?? "",
+        ...how,
         COMPOSE_OVERRIDE: plan.check ? composeOverride(plan.check, Object.fromEntries(services.map((x) => [x.expose, x.port])), runtime, true) : "",
         // The app never holds its key: SDKs get a placeholder of the right shape, and the edge adds the real one.
         MYNT_API_KEY: edgePlaceholder(sandbox),
@@ -878,14 +1118,32 @@ export class HostingService {
         // The app's own hosted settings (its vendor signing secret): in the job's environment like the rest, never its text.
         ...settings,
       });
-      if (r.exitCode !== 0) return void (await fail(boxOutput(r.output, [appKey, token ?? "", ...Object.values(settings)]).slice(-1000) || "The build was killed by its time limit"));
+      // The deploy has ended, however it ended: the image store is off the machine's allowlist again.
+      await closeStore();
+      closeStore = async () => undefined;
+      const shown = boxOutput(r.output, [appKey, token ?? "", ...links, ...Object.values(settings)]);
+      if (r.exitCode !== 0) {
+        // A release the machine refused says which check failed (DIRECT_DEPLOY_RELEASE); nothing was started.
+        const refused = release ? shown.match(/^refused: .*$/m)?.[0] : null;
+        return void (await fail(refused ? `The machine refused the release and started nothing: ${refused.slice(9)}` : shown.slice(-1000) || (release ? "The deploy was killed by its time limit" : "The build was killed by its time limit")));
+      }
+      let online: OnlineRelease | null = null;
+      if (release) {
+        // What the machine says it verified and loaded, beside what Mynt handed it.
+        const loaded = [...r.output.matchAll(/^image (\S+) ([0-9a-f]{64}) (\S+)$/gm)].map((m) => ({ tag: m[1], archive_sha256: m[2], image_id: m[3] }));
+        online = { ...this.onlineRelease(release), verified_on_machine_at: /^verified Mynt's signature on the release manifest$/m.test(r.output) ? new Date().toISOString() : null, loaded: loaded.length ? loaded : null };
+        if (!online.verified_on_machine_at || loaded.length !== release.release.images.length) return void (await fail("The machine didn't report verifying the release's signature and loading every image, so the deploy doesn't count"));
+      }
       for (const x of services.length ? services : [{ port: hosted.port, domain: this.appDomain(hosted.app_id, "web", hosted.address_tag ?? null) }]) if (x.domain) await p.setRoute(vmId, x.domain, x.port);
       // A second copy that was dropped while it deployed stays dropped.
-      await this.db.query(`UPDATE financial_products.${ref.table} SET status = 'running', error = NULL, updated_at = now() WHERE ${ref.key} = $1 AND commit_sha = $2${second ? " AND status = 'deploying'" : ""}`, [
-        ref.id,
-        hosted.commit_sha,
-      ]);
+      const ran = await this.db.query(
+        `UPDATE financial_products.${ref.table} SET status = 'running', error = NULL, release = $3, updated_at = now() WHERE ${ref.key} = $1 AND commit_sha = $2${second ? " AND status = 'deploying'" : ""} RETURNING build_id::text AS build_id`,
+        [ref.id, hosted.commit_sha, online ? JSON.stringify(online) : null],
+      );
+      // The serving copy is online from this moment (a second copy is recorded when it is switched to).
+      if (!second && ran.rows.length) await this.wentOnline(hosted.app_id, hosted.build_id, hosted.commit_sha, online, "deploy");
     } catch (e) {
+      await closeStore();
       await fail((e as Error).message);
     }
   }
@@ -968,11 +1226,17 @@ export class HostingService {
     deployedBy: string | null = null,
     // Hosted settings only Mynt may hand the app (HOSTED_SETTINGS): today its vendor signing secret.
     settings: Record<string, string> = {},
+    // The build's release (releaseFor): the machine runs its images by digest and builds nothing. Null only on a
+    // Mynt that keeps no images.
+    release: DeployRelease | null = null,
   ): Promise<HostedApp> {
     const unknown = Object.keys(settings).filter((k) => !HOSTED_SETTINGS.includes(k));
     if (unknown.length) throw new Error(`Not a hosted setting: ${unknown.join(", ")}`);
+    if (release && release.release.build_id !== build.id) throw new Error("The release isn't this build's");
+    if (!release && this.deploysReleases) throw new Error("This Mynt runs releases from its image store: a build goes online by its release, never by building on the machine");
     if (plan.check?.errors.length) throw new Error(`The compose file isn't accepted: ${plan.check.errors.join("; ")}`);
     if (plan.composeFile && !isDirect(this.provider)) throw new Error("Compose apps need direct hosting (Freestyle)");
+    if (release && !isDirect(this.provider) && release.release.images.length !== 1) throw new Error("The gateway mode runs one container per app");
     // Deploying in place replaces the serving copy, so a second copy still being tested beside it is dropped.
     await this.dropCandidate(app.id, "A newer deploy replaced it");
     const free = await this.freePorts(tenant.id, app.id);
@@ -989,13 +1253,17 @@ export class HostingService {
       [app.id, tenant.id, build.id, build.repository, build.commit_sha, port, seal(appKey, sandbox) + (sandbox ? ":sandbox" : ":live"), deployedBy],
     );
     void r;
+    // Under direct hosting what is online is recorded when the machine has verified and loaded it. The gateway's
+    // agent reconciles on its own, so there the release is recorded as handed over.
+    const direct = isDirect(this.provider);
     const hosted = toHostedApp(
       (await this.one(
-        "UPDATE financial_products.hosted_apps SET egress = $2, error = NULL, compose_file = $3, services = $4 WHERE app_id = $1 RETURNING *",
-        [app.id, JSON.stringify(egress), plan.composeFile, services.length ? JSON.stringify(services) : null],
+        "UPDATE financial_products.hosted_apps SET egress = $2, error = NULL, compose_file = $3, services = $4, release = CASE WHEN $6 THEN release ELSE $5::jsonb END WHERE app_id = $1 RETURNING *",
+        [app.id, JSON.stringify(egress), plan.composeFile, services.length ? JSON.stringify(services) : null, !direct && release ? JSON.stringify(this.onlineRelease(release)) : null, direct],
       ))!,
     );
-    if (isDirect(this.provider)) this.pending = this.deployDirect(this.provider, tenant, hosted, appKey, sandbox, plan, settings);
+    if (isDirect(this.provider)) this.pending = this.deployDirect(this.provider, tenant, hosted, appKey, sandbox, plan, settings, servingRef(app.id), release);
+    else await this.wentOnline(app.id, build.id, build.commit_sha, release ? this.onlineRelease(release) : null, "deploy");
     return hosted;
   }
 
@@ -1046,11 +1314,14 @@ export class HostingService {
     plan: { composeFile: string | null; check: ComposeCheck | null } = { composeFile: null, check: null },
     deployedBy: string | null = null,
     settings: Record<string, string> = {},
+    release: DeployRelease | null = null,
   ): Promise<HostedCandidate> {
     const p = this.provider;
     if (!isDirect(p)) throw new Error("A second copy beside the one serving needs direct hosting: the gateway mode runs one container per app on one VM");
     const unknown = Object.keys(settings).filter((k) => !HOSTED_SETTINGS.includes(k));
     if (unknown.length) throw new Error(`Not a hosted setting: ${unknown.join(", ")}`);
+    if (release && release.release.build_id !== build.id) throw new Error("The release isn't this build's");
+    if (!release && this.deploysReleases) throw new Error("This Mynt runs releases from its image store: a build goes online by its release, never by building on the machine");
     if (plan.check?.errors.length) throw new Error(`The compose file isn't accepted: ${plan.check.errors.join("; ")}`);
     // One at a time: a newer build takes the place of one still being tested.
     await this.dropCandidate(app.id, "A newer build was put online in its place");
@@ -1065,7 +1336,7 @@ export class HostingService {
       [id, app.id, tenant.id, build.id, build.repository, build.commit_sha, port, seal(appKey, sandbox) + (sandbox ? ":sandbox" : ":live"), JSON.stringify(egress), plan.composeFile, services.length ? JSON.stringify(services) : null, tag, deployedBy],
     ))!;
     const copy: HostedApp = { app_id: app.id, tenant_id: tenant.id, build_id: build.id, repository: build.repository, commit_sha: build.commit_sha, port, status: "deploying", ...(services.length ? { services } : {}), address_tag: tag, ...(deployedBy ? { deployed_by: deployedBy } : {}), updated_at: iso(row.updated_at)! };
-    this.pending = this.deployDirect(p, tenant, copy, appKey, sandbox, plan, settings, candidateRef(id));
+    this.pending = this.deployDirect(p, tenant, copy, appKey, sandbox, plan, settings, candidateRef(id), release);
     return toCandidate(row);
   }
 
@@ -1083,9 +1354,17 @@ export class HostingService {
       const routes = parsed<HostedService[]>(old.services, []).map((x) => x.domain);
       await tx.query(
         `UPDATE financial_products.hosted_apps SET tenant_id = $2, build_id = $3, repository = $4, commit_sha = $5, port = $6, app_key_sealed = $7, status = 'running', error = NULL, egress = $8,
-           compose_file = $9, services = $10, vm_id = $11, runtime = $12, address_tag = $13, deployed_by = $14, updated_at = now() WHERE app_id = $1`,
-        [c.app_id, c.tenant_id, c.build_id, c.repository, c.commit_sha, c.port, c.app_key_sealed, c.egress == null ? null : JSON.stringify(parsed(c.egress, [])), c.compose_file, c.services == null ? null : JSON.stringify(parsed(c.services, [])), c.vm_id, c.runtime, c.address_tag, c.deployed_by],
+           compose_file = $9, services = $10, vm_id = $11, runtime = $12, address_tag = $13, deployed_by = $14, release = $15, updated_at = now() WHERE app_id = $1`,
+        [c.app_id, c.tenant_id, c.build_id, c.repository, c.commit_sha, c.port, c.app_key_sealed, c.egress == null ? null : JSON.stringify(parsed(c.egress, [])), c.compose_file, c.services == null ? null : JSON.stringify(parsed(c.services, [])), c.vm_id, c.runtime, c.address_tag, c.deployed_by, c.release == null ? null : JSON.stringify(parsed(c.release, null))],
       );
+      // The copy is what the app is served from, from this moment: the same images it was tested on, by their digests.
+      await tx.query("INSERT INTO financial_products.hosted_releases (id, app_id, build_id, commit_sha, release, how) VALUES ($1, $2, $3, $4, $5, 'switch')", [
+        randomUUID(),
+        c.app_id,
+        c.build_id,
+        c.commit_sha,
+        c.release == null ? null : JSON.stringify(parsed(c.release, null)),
+      ]);
       // The VM is the app's now. What served until this moment is kept by name, to be removed after the drain.
       await tx.query("UPDATE financial_products.hosted_candidates SET status = 'promoted', vm_id = NULL, app_key_sealed = '', replaced_vm_id = $2, replaced_routes = $3, updated_at = now() WHERE id = $1", [
         candidateId,
@@ -1201,9 +1480,26 @@ export class HostingService {
       const stored = String(row?.app_key_sealed ?? "");
       const sandbox = stored.endsWith(":sandbox");
       const appKey = open(stored.replace(/:(sandbox|live)$/, ""), sandbox);
+      // A release (this Mynt keeps images): the agent verifies and loads it, and builds nothing. The link to its
+      // archive is minted for each answer and stops working within minutes.
+      let release: Record<string, unknown> | null = null;
+      const store = h.release ? this.imageStore() : null;
+      if (h.release && store) {
+        const full = await getRelease(this.db, h.release.build_id);
+        const image = full?.images[0];
+        if (full?.manifest && full.manifest_signature && this.confidential && image)
+          release = {
+            id: h.release.manifest_sha256.slice(0, 16),
+            manifest: full.manifest,
+            signature: full.manifest_signature.signature,
+            public_key: (await releaseKey(this.confidential)).pem,
+            image: { file: image.archive.file, sha256: image.archive.sha256, url: await store.downloadUrl(image.archive.key, HostingService.RELEASE_URL_SECONDS) },
+          };
+      }
       out.push({
         name: containerName(h.app_id),
         app_id: h.app_id,
+        ...(release ? { release } : {}),
         commit_sha: h.commit_sha,
         source_url: `https://api.github.com/repos/${h.repository}/tarball/${h.commit_sha}`,
         source_token: await this.sourceToken(h.deployed_by ?? tenant.developer_id ?? "", h.repository),

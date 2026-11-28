@@ -9,6 +9,9 @@ import { coveredStates, US_STATE_NAMES } from "./workspace-compliance.js";
 import { lockAppStage } from "./promotion-schema.js";
 import { reviewCounts, reviewStanding, seriousOf, type ReviewStanding } from "./production-review-records.js";
 import { appRole, frozenReason, isUuid, memberApp, type AppStage } from "./workspaces.js";
+import { getRelease, verifyRelease } from "./build-releases.js";
+import { imageStoreMissing } from "./image-store.js";
+import { currentReleaseKey } from "./release.js";
 
 // Promoting an app between the studio's folders: idea → staging → production, one step at a time, and back down.
 //
@@ -308,6 +311,57 @@ function findingsCheck(appId: string, s: State, strict: boolean, standing?: Revi
   return { ...base, status: "pass", detail: "None in the latest audited build" };
 }
 
+// ---- the images that run: built once, signed, and the ones that are online ----
+
+const short12 = (d: unknown) => String(d ?? "").replace(/^sha256:/, "").slice(0, 12);
+
+/**
+ * "Runs the images Mynt verified and signed", for one build. The build's release is checked here, now, with the
+ * release key from the confidential host (never the copy on the build's record): the manifest's signature, the signed
+ * provenance, the verification summary, and that each stored image is the one they name. `online`: also that what is
+ * online for the app is that release, by digest, as its machine verified and loaded it.
+ *
+ * On a Mynt with no image store nothing is kept or signed, so there is nothing to pass or fail: the check warns, and
+ * says what is missing. Once the store is set up, it is required.
+ */
+async function signedImagesCheck(q: Q, app: Pick<App, "id" | "kind">, build: Row | undefined, hosted: Row | undefined, o: { online: boolean }): Promise<PromotionCheck> {
+  const base = { id: "signed_images", label: "Runs the images Mynt verified and signed" };
+  const href = app.kind === "service" ? `/services/${app.id}` : `/${app.id}`;
+  const missing = imageStoreMissing();
+  if (missing.length)
+    return {
+      ...base,
+      status: "warn",
+      detail: "This Mynt has no image store, so it keeps no images: hosting builds each app on its own machine from the verified commit, and nothing is signed. A Mynt admin sets the image store up in Platform settings",
+    };
+  if (!build) return { ...base, status: "pending", detail: "Waits for a build Mynt verified" };
+  const name = `Build ${short(build.id)}`;
+  const again = { label: "Start a build", href, tool: "start_build" };
+  const release = await getRelease(q, build.id as string);
+  if (!release?.manifest)
+    return { ...base, status: "fail", detail: `${name} has no signed release: ${release?.problem ?? "it was verified before Mynt built images once and kept them"}. Build again from it (continue_from); Mynt builds its images once, signs them and stores them`, fix: again };
+  const key = await currentReleaseKey().catch(() => null);
+  if (!key) return { ...base, status: "fail", detail: "Mynt's release key can't be read just now, so the release's signatures can't be checked" };
+  const verdict = verifyRelease(release, key, { released: true });
+  if (!verdict.ok) return { ...base, status: "fail", detail: `${name}'s release doesn't verify with Mynt's release key: ${verdict.problems.join("; ")}`, fix: again };
+  const signed = `${name}: ${release.images.length} image(s) built once, signed by Mynt (release key ${key.key_id.slice(0, 12)}), with a signed provenance statement`;
+  if (!o.online) return { ...base, status: "pass", detail: signed };
+  const deploy = { label: app.kind === "service" ? "Put the build online" : "Deploy the build", href, tool: "deploy_app" };
+  if (!hosted) return { ...base, status: "pending", detail: `${signed}. Nothing is online yet to compare with it`, fix: deploy };
+  const online = (typeof hosted.release === "string" ? JSON.parse(hosted.release) : hosted.release) as { build_id?: string; verified_on_machine_at?: string | null; images?: { service: string; archive_sha256: string }[]; loaded?: { archive_sha256: string }[] | null } | null;
+  if (!online) return { ...base, status: "fail", detail: `${signed}. What is online was built on the app's machine, not run from Mynt's image store: put the verified build online again`, fix: deploy };
+  if (online.build_id !== build.id) return { ...base, status: "fail", detail: `${signed}. What is online is build ${short(online.build_id)}'s release, not this one's`, fix: deploy };
+  if (hosted.status === "deploying" || !online.verified_on_machine_at || !online.loaded) return { ...base, status: "pending", detail: `${signed}. Its machine hasn't reported verifying and loading it yet` };
+  const loaded = new Set(online.loaded.map((l) => l.archive_sha256));
+  const off = release.images.filter((i) => !loaded.has(i.archive.sha256) || !(online.images ?? []).some((x) => x.service === i.service && x.archive_sha256 === i.archive.sha256));
+  if (off.length || loaded.size !== release.images.length) return { ...base, status: "fail", detail: `${signed}. What is online doesn't match it: ${off.map((i) => i.service).join(", ") || "a different set of images"}. Put the verified build online again`, fix: deploy };
+  return {
+    ...base,
+    status: "pass",
+    detail: `${signed}. Its machine checked Mynt's signature on ${String(online.verified_on_machine_at).slice(0, 10)} and runs exactly those images (${release.images.map((i) => `${i.service} ${short12(i.archive.sha256)}`).join(", ")})`,
+  };
+}
+
 // ---- the production code review of the build that goes online ----
 
 const reviewHref = (appId: string, service = false) => (service ? `/services/${appId}?tab=security` : `/${appId}?tab=security`);
@@ -514,7 +568,8 @@ export async function productionBlockers(store: Store, appId: string, buildId: s
   const on: State = { ...s, verified: build, newestFinished: build };
   const standing = await reviewStanding(q, app.id, build.id as string);
   const review = reviewCheck(app, build, standing);
-  const checks = [...(await serviceChecks(q, store, app, on)).filter((c) => c.id !== "service_conformance"), auditCheck(on, { production: true, strict: false }), findingsCheck(app.id, on, false, standing)];
+  // Its release, signed and verified: the copy beside the serving one was put online from it, by digest.
+  const checks = [...(await serviceChecks(q, store, app, on)).filter((c) => c.id !== "service_conformance"), auditCheck(on, { production: true, strict: false }), findingsCheck(app.id, on, false, standing), await signedImagesCheck(q, app, build, undefined, { online: false })];
   // The review of this very build: one still running stops it as a failed one does.
   return [...checks.filter((c) => c.status === "fail"), ...(review.status === "pass" ? [] : [review])].map((c) => `${c.label}: ${c.detail}`);
 }
@@ -529,6 +584,9 @@ export async function productionBlockers(store: Store, appId: string, buildId: s
  * - it has no open critical or high audit findings;
  * - its own production code review is complete, with no critical or high finding (or a Mynt admin recorded an
  *   exception for this build): a new build can't go online on the strength of an older build's review;
+ * - on a Mynt that keeps images, it has a release Mynt signed (its images built once, its provenance, its
+ *   verification summary) that verifies now with Mynt's release key. That it is these images that go online is the
+ *   deploy's own job: the machine checks the signature and each digest before it starts anything;
  * - when the app moves value (Solana programs, or a product on an approved money rail), a Mynt admin signed off this
  *   very build, and what made the sign-off necessary hasn't changed since. In Production the sign-off is asked before
  *   the build is online (requestSignoff), because it can't go online without it.
@@ -557,7 +615,7 @@ export async function productionDeployBlockers(store: Store, app: App, buildId: 
   const { reasons, basis } = await signoffReasons(q, on, await programsOf(q, app.id, on), moneyFirms);
   const needs = reasons.length > 0;
   const standing = await reviewStanding(q, app.id, build.id as string);
-  const checks = [auditCheck(on, { production: true, strict: needs }), findingsCheck(app.id, on, needs, standing), reviewCheck(app, build, standing)];
+  const checks = [auditCheck(on, { production: true, strict: needs }), findingsCheck(app.id, on, needs, standing), reviewCheck(app, build, standing), await signedImagesCheck(q, app, build, undefined, { online: false })];
   if (needs) checks.push(await signoffCheck(q, app.id, on, await signoffFor(q, app.id, build), reasons, basis));
   return checks.filter((c) => c.status === "fail" || c.status === "pending");
 }
@@ -585,7 +643,8 @@ export async function stageChecks(q: Q, store: Store, app: App, from: AppStage, 
 // A warning that doesn't block. Staging: every warning is advisory. Production: only these (a newer build that failed
 // while the verified one runs; no independent audit, and so no findings to read, when the app moves no value; a build
 // that was online in Production before code reviews were required, which is the only time that check warns).
-export const ADVISORY_PRODUCTION_CHECKS = ["build_verified", "audit_passed", "audit_findings", "production_code_review"] as const;
+// And the signed-images check on a Mynt with no image store, which is the only time it warns.
+export const ADVISORY_PRODUCTION_CHECKS = ["build_verified", "audit_passed", "audit_findings", "production_code_review", "signed_images"] as const;
 
 async function evaluate(q: Q, store: Store, app: App, from: AppStage, to: "staging" | "production") {
   const s = await readState(q, app.id);
@@ -607,7 +666,7 @@ async function evaluate(q: Q, store: Store, app: App, from: AppStage, to: "stagi
   if (to === "staging") checks = [buildCheck(app.id, s), auditCheck(s, { production: false, strict: false }), hostingCheck(app.id, s, false, app.kind === "service")];
   else if (app.kind === "service") {
     // A service: conformance on the build online, terms, licence, then the security and hosting checks an app has.
-    checks = [...(await serviceChecks(q, store, app, s)), buildCheck(app.id, s), auditCheck(s, { production: true, strict: false }), findingsCheck(app.id, s, false, findingsOn), review(), hostingCheck(app.id, s, true, true)];
+    checks = [...(await serviceChecks(q, store, app, s)), buildCheck(app.id, s), auditCheck(s, { production: true, strict: false }), findingsCheck(app.id, s, false, findingsOn), review(), hostingCheck(app.id, s, true, true), await signedImagesCheck(q, app, reviewed, s.hosted, { online: true })];
   } else {
     const { check, moneyFirms } = await licenceCheck(store, app, s);
     const programs = await programsOf(q, app.id, s);
@@ -617,6 +676,8 @@ async function evaluate(q: Q, store: Store, app: App, from: AppStage, to: "stagi
       buildCheck(app.id, s),
       auditCheck(s, { production: true, strict: needs }),
       hostingCheck(app.id, s, true),
+      // The build that goes online (or, for an app already in Production, the one that is): signed, and the one running.
+      await signedImagesCheck(q, app, reviewed, s.hosted, { online: true }),
       check,
       await programAgreementsCheck(q, store, app, s),
       await webhookCheck(q, app),

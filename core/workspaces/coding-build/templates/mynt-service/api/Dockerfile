@@ -4,11 +4,12 @@
 FROM node:22.23.5-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
 WORKDIR /app
 COPY . .
-# npm ci when the lockfile is committed (the same versions everywhere this is built). --no-audit only leaves npm's
-# advisory printout out of the install; the dependency gate is `npm run audit` (package.json), which fails on a high
-# or critical advisory and which Mynt runs on every build.
+# npm ci installs exactly what the committed package-lock.json lists, and fails without one or when it is out of
+# step with a package.json: there is no unlocked install. After changing a dependency, run npm install and commit
+# the lockfile. --no-audit only leaves npm's advisory printout out of the install; the dependency gate is
+# `npm run audit` (package.json), which fails on a high or critical advisory and which Mynt runs on every build.
 # The last step installs again without the build tools, so only what the api runs with ships.
-RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund -w api; else npm install --no-audit --no-fund -w api; fi \
+RUN npm ci --no-audit --no-fund -w api \
  && npm run build -w api \
  && npm ci --omit=dev --no-audit --no-fund -w api
 

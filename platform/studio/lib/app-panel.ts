@@ -4,6 +4,7 @@
 // Tabs show information; anything that changes state (promoting, moving back, setting target
 // states) is a labelled action elsewhere (the top bar's Promote button and its sheet). Pure: the
 // route reads Mynt's replies into these shapes, and the tabs and the tests share them.
+import type { BuildRelease, NoRelease } from "./build-release";
 import type { ProductionReviews, ReviewsUnavailable } from "./production-reviews";
 import type { AppSignals, RiskRegister, Unavailable } from "./risk-register";
 import { esignOf, esignStatusLine, SIGNED_IN_TEST_MODE, signedInTestMode, type EsignInfo } from "./agreement-esign";
@@ -395,8 +396,11 @@ export type AppSecurity = {
   checksReason: string | null;
   // Mynt's production code reviews of this app's builds (lib/production-reviews.ts), or why they can't be shown.
   reviews: ProductionReviews | ReviewsUnavailable;
+  // The newest verified build's release: its images with their digests, signatures, scans and SBOMs
+  // (lib/build-release.ts), or why there is none to show. Absent from a Mynt that doesn't send it yet.
+  release?: BuildRelease | NoRelease;
 };
-export const SECURITY_CHECKS = ["build_verified", "audit_passed", "audit_findings", "production_code_review", "program_gate"];
+export const SECURITY_CHECKS = ["build_verified", "audit_passed", "audit_findings", "production_code_review", "signed_images", "program_gate"];
 
 export function eventsFrom(reply: unknown, appId: string): PanelEvent[] {
   return (isObj(reply) ? arr(reply.events) : [])

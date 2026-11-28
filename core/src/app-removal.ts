@@ -43,6 +43,8 @@ export const APP_REMOVAL_STEPS: { table: string; where: string; list?: string }[
   { table: "hosting_commands", where: "t.app_id = $1" },
   // The record of second copies that were tested beside the serving one (hosting.ts): history only, once their VMs are gone.
   { table: "hosted_candidates", where: "t.app_id = $1" },
+  // Which builds went online for it, in order (hosting.ts): history only.
+  { table: "hosted_releases", where: "t.app_id = $1" },
   { table: "solana_program_events", where: `t.program IN ${PROGRAMS}` },
   { table: "solana_program_versions", where: `t.program IN ${PROGRAMS}` },
   { table: "solana_program_flags", where: `t.program IN ${PROGRAMS}` },
@@ -57,6 +59,9 @@ export const APP_REMOVAL_STEPS: { table: string; where: string; list?: string }[
   { table: "build_events", where: `t.build_id IN ${BUILDS}` },
   // The source Mynt kept of a build that didn't ship (build-sources.ts).
   { table: "build_sources", where: `t.build_id IN ${BUILDS}` },
+  // What Mynt signed about each build's images (build-releases.ts). The images themselves are in the image store:
+  // with no record naming them, its next retention round removes them.
+  { table: "build_releases", where: `t.build_id IN ${BUILDS}` },
   // What each build's agents, and each production code review's, spent on models (the meter's run key).
   {
     table: "agent_spend",

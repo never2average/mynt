@@ -210,6 +210,26 @@ export const PLATFORM_KEY_TYPES: readonly PlatformKeyType[] = [
     check: shaped(/^[0-9a-fA-F]{32,64}$/, "a P-256 private key: 64 hex characters"),
   },
   ...esignTypes(),
+  // The image store (image-store.ts): one access key for the bucket verified images are kept in. It stays on Mynt's
+  // server: a machine that runs an app is handed a link to one archive that expires, never this key.
+  {
+    key: "IMAGE_STORE_ACCESS_KEY_ID",
+    label: "Image store access key id",
+    purpose: "Names the access key Mynt signs its requests to the image store with (with the store's address and bucket, which are operational settings)",
+    used_by: "Build verification and hosting",
+    validation: "One line of 8 to 200 characters, without spaces",
+    needs_restart: false,
+    check: token(8, 200),
+  },
+  {
+    key: "IMAGE_STORE_SECRET_ACCESS_KEY",
+    label: "Image store secret access key",
+    purpose: "Signs Mynt's requests to the image store, and the short-lived links it hands a machine for one image archive. Never sent to a sandbox or to a machine that runs an app",
+    used_by: "Build verification and hosting",
+    validation: "One line of 16 to 500 characters, without spaces",
+    needs_restart: false,
+    check: token(16),
+  },
   {
     key: "MYNT_PSEUDONYM_SECRET",
     label: "Product-request pseudonym key",

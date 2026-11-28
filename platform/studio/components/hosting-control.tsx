@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { CloudUpload, ExternalLink, FolderGit2 } from "lucide-react"
 
+import { OnlineImagesTable } from "@/components/build-images"
 import { StatusDot } from "@/components/promotion-view"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -132,6 +133,13 @@ export function PutOnlineView({ meta, busy = false, error = null, result = null,
         </Fact>
       </dl>
 
+      {online.state !== "not_online" && online.release && (
+        <div className="flex flex-col gap-2" data-what-is-online>
+          <p className="text-sm font-medium">What is online</p>
+          <OnlineImagesTable online={online.release} />
+        </div>
+      )}
+
       {ready ? (
         <div className="flex flex-col gap-2" data-what-happens>
           <p className="text-sm font-medium">What happens</p>
@@ -228,7 +236,7 @@ export function PutOnlineView({ meta, busy = false, error = null, result = null,
       )}
       {already && online.state === "deploying" && (
         <p className="text-sm text-muted-foreground" data-deploying-note>
-          Deploying commit {shortCommit(online.commitSha)}. Mynt&apos;s hosting is building it; its address shows here once it answers.
+          Deploying commit {shortCommit(online.commitSha)}. The app&apos;s machine is fetching and checking its images; its address shows here once it answers.
         </p>
       )}
     </div>

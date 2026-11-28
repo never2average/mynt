@@ -158,17 +158,20 @@ The agent doesn't grade its own work. When it finishes, Mynt verifies the build 
    | Check | What Mynt runs | Fails when |
    |---|---|---|
    | `source` | the package's SHA-256 | it isn't the one Mynt recorded |
-   | `tests` | `npm ci`, then `npm test` (or `pytest`) | a test fails, or there are none |
+   | `tests` | `npm ci` from the committed `package-lock.json`, then `npm test` (or `pytest`) | a test fails, there are none, or a `package.json` has no lockfile (nothing is ever installed unlocked) |
    | `lint_typecheck` | the app's `lint` and `typecheck` scripts | either fails (a warning when the app has neither) |
    | `secrets_scan` | `gitleaks` over the files of the source | any secret is found |
    | `secrets_history` | `gitleaks` over the repository's history | never: a secret only in the history is a warning to rotate it |
    | `dependency_audit` | `npm audit --omit=dev --audit-level=high` on the source's lockfile (or `pip-audit`) | a production dependency has a high or critical advisory |
    | `static_scan` | `njsscan` and `bandit`, test files left out | a high-severity finding |
    | `sbom` | `syft`: a CycloneDX SBOM of the source, and one of every image built for `image_scan` | the source or an image has no SBOM with components |
-   | `image_scan` | the app's images built with `docker build`, then `grype` over each image's SBOM | see [The image scan](#the-image-scan) |
+   | `image_scan` | the app's images built with `docker build`, once, then `grype` over each image's SBOM | see [The image scan](#the-image-scan) |
    | `disclosures` | a search of the source for every disclosure the app's products require | one is missing |
+   | `release` | on a Mynt that keeps images: each image stored by digest, the release manifest and its provenance signed, both checked by Mynt and by `cosign` | an image couldn't be stored, or a signature doesn't verify; see [Build once: the release](#build-once-the-release) |
 
-   `gitleaks`, `syft` and `grype` are pinned by version and by the SHA-256 of their release archive, both kept in `core/src/verify-script.ts`; a download that doesn't match is not used and its check fails. `njsscan` and `bandit` are pinned by version. To move a scanner, change its version and its two hashes (x86-64 and arm64) together.
+   `gitleaks`, `syft`, `grype` and `cosign` are pinned by version and by the SHA-256 of their release archive (for `cosign`, of its release binary), both kept in `core/src/verify-script.ts`; a download that doesn't match is not used and its check fails. `njsscan` and `bandit` are pinned by version. To move a scanner, change its version and its two hashes (x86-64 and arm64) together.
+
+   Every gate's rule is written down in Mynt's policy, [`core/schemas/build-verification-policy.json`](../../core/schemas/build-verification-policy.json): what blocks, at which severity, and each exception with its conditions and why it exists. The code enforces it, a test fails when the two disagree, and every pipeline record cites it by version and by the SHA-256 of its text.
 
    The dependency gate is Mynt's command, run whatever the app's own scripts and install flags say. An install's `--no-audit` only leaves npm's advisory printout out of that install. The starter has the same command as `npm run audit`, so a developer and CI can run the gate Mynt runs.
 3. **Independent audit**, only with `BUILD_AUDIT=maxwell`. See [The independent audit](#the-independent-audit).
@@ -194,18 +197,62 @@ An app that ships as containers has its images built and scanned by Mynt, in the
   - a high or critical vulnerability with no fixed version yet;
   - one in a library compiled into a program that came with the base image (a Go or Rust executable its publisher built), which only a newer build of that image can fix;
   - a base image named by tag without a digest.
-- **What it doesn't cover.** Mynt's hosting builds the images again on the app's own machine, from the same verified commit. The images scanned are builds of the same source and Dockerfiles, not the deployed bytes; they aren't pushed to a registry or signed. Base images pinned by digest and a committed lockfile are what keep the two builds the same, and the starter has both.
+- **Why two kinds only warn.** The policy file says so in its own words (`image_scan.exceptions`: `no-fix-available` and `publisher-compiled`), with each one's conditions: it is listed by id on every build, and it fails the build from the first build after the build can fix it. Nothing a build can change removes either kind, so failing on them would stop every app on that base image without making one safer. The pipeline record carries the rule and both exceptions on the gate's row, so an auditor reads the exact bar, not a rounder one.
+- **What is scanned is what runs.** On a Mynt that keeps images, the image that was scanned is exported, stored and signed, and those bytes are what hosting starts (see [Build once: the release](#build-once-the-release)). On a Mynt with no image store, hosting builds the images again on the app's own machine from the same verified commit: the images scanned are then builds of the same source and Dockerfiles, not the deployed bytes, and the record says so.
 - **What it costs.** The image builds, the SBOMs and the scan run with the other checks, so their machine time counts toward the build's cap. No model is involved. The scanner downloads its vulnerability database on every build; it took 3.6 GB of the sandbox's disk when this was written (November 2026).
 - **Without docker.** If the verification sandbox has no docker, nothing can be built. Mynt then scans the base images the Dockerfiles name, read from their registries, and the check is a warning at best: what each Dockerfile adds is covered only by `dependency_audit` and the source's SBOM.
 
-The starter's Dockerfiles pin their base images by digest, apply Alpine's security updates in the shipped stage, and leave npm out of the image that runs the api. To move a base image, change its tag and its digest together.
+The starter's Dockerfiles pin their base images by digest, install with `npm ci` only (a build without the committed `package-lock.json`, or with one out of step, fails: there is no unlocked install), apply Alpine's security updates in the shipped stage, install no other system package, and leave npm out of the image that runs the api. The starter commits its lockfile and an automated update configuration (`.github/dependabot.yml`: weekly pull requests for the npm dependencies and for each Dockerfile's base image, tag and digest together). An update reaches hosting only as a new build that passes every check. To move a base image by hand, change its tag and its digest together.
+
+### Build once: the release
+
+With an image store set up, Mynt ships exactly the images it verified: each is built once, stored by its digest, signed, and described by a signed provenance statement, and hosting runs those bytes. Nothing is built on an app's machine.
+
+1. **Built before any of the app's code runs on the machine.** Right after the source is fetched (and after Mynt's Solana build, when there is one), the image stage runs on its own: `verify.sh --images`. The app's Dockerfiles run only inside build containers. Each image is listed (`syft`), scanned (`grype`) and exported (`docker save`, gzipped), and the Compose file's text is recorded. Mynt reads the result back at once and keeps its own copy; the `image_scan` row and every later record come from that copy, never from the file left in the sandbox, which the app's tests could rewrite.
+2. **Stored under Mynt's own digest.** Mynt's server streams each archive out of the sandbox into the image store and hashes it on the way (`core/src/build-releases.ts`). The object's name is that SHA-256 (`images/sha256/<hex>.tar.gz`). An archive that doesn't hash to what the image stage reported is refused and the build fails. Each image's SBOM is stored with the build.
+3. **Signed when the checks are in.** Mynt signs two documents with one Ed25519 key that exists only inside the [confidential host](confidential-computing.md) (`release-signer`; the service's `policy.json` lets Mynt's server ask it to sign and read its public half, nothing else):
+   - **the manifest**, in `sha256sum`'s own format: each image archive, each SBOM, the Compose file and the source package. Its signature is the raw Ed25519 signature over the manifest's bytes;
+   - **the provenance**: an in-toto Statement v1 with a SLSA provenance v1 predicate, in a DSSE envelope. Subjects: each archive and each image's own digest. Materials: the verified source package by its SHA-256, and each base image by the digest its Dockerfile pins (an unpinned base is listed without one, never guessed). It names the builder (this Mynt), the tools and their versions, the policy, and every check with its result.
+4. **Checked twice.** Mynt's server verifies both signatures itself. Then `cosign` (pinned) checks them in the verification sandbox with the public key, as anyone outside Mynt would: `cosign verify-blob` for the manifest, `cosign verify-blob-attestation --type slsaprovenance1` for the provenance against each archive. Either failing fails the build's `release` check.
+5. **Released only when the build is verified.** When the build ends `succeeded` (every check, and the audit when one is required), Mynt signs a SLSA verification summary for the release. Hosting requires it, so a build that was signed for the auditor to read and then blocked can never go online.
+
+**The public key** is served at `/.well-known/mynt-release-key.pem` (and, with what it signs and where it lives, at `/.well-known/mynt-release-key.json`). `get_build_release` returns a build's images with their digests, sizes, scans and SBOMs and whether Mynt's signature verifies; with `documents: true` it also returns the manifest, its signature, both envelopes, the key and a ten-minute link to each SBOM. With those files:
+
+```
+cosign verify-blob --key mynt-release-key.pem --signature SHA256SUMS.sig --insecure-ignore-tlog=true SHA256SUMS
+cosign verify-blob-attestation --key mynt-release-key.pem --signature provenance.dsse.json --type slsaprovenance1 --insecure-ignore-tlog=true <image archive>
+```
+
+**The SLSA level Mynt claims is Build L2**: the build runs on Mynt's hosted verification, not on anyone's workstation, and its provenance is generated and signed by Mynt's server, outside the build. It does not claim Build L3. What is missing, in the policy file's words:
+
+- the images are exported by a Mynt script on the same sandbox machine and container engine as the build containers that run the app's Dockerfile. They are separated by container isolation and by order, which has not been independently assessed as the isolation L3 asks for;
+- until the operator deploys the confidential service, the signing key is derived inside Mynt's own server process (the local confidential host), not in attested hardware;
+- signatures are not recorded in a public transparency log (which is why the `cosign` commands turn that check off).
+
+**The image store** is S3-compatible object storage (`core/src/image-store.ts` is the interface, `core/src/image-stores/object-storage.ts` the adapter). Mynt chose it over an OCI registry because it needs the least from an operator and keeps credentials off machines: a registry is one more service to run or rent, and a machine that pulls from it needs a registry login. A bucket needs one access key that stays on Mynt's server; a machine is handed a link to one archive that expires in twenty minutes (a presigned GET), with which it can read that object and do nothing else. What a registry would add (sharing layers between images, pulling only what changed) is paid for in bytes: each archive is whole.
+
+| Setting | Default | What it is |
+|---|---|---|
+| `IMAGE_STORE_ENDPOINT` | Not set | The storage service's https address, without a path or the bucket's name |
+| `IMAGE_STORE_BUCKET` | Not set | The bucket: private, used for nothing else |
+| `IMAGE_STORE_REGION` | `us-east-1` | The region requests are signed for, as the provider names it |
+| `IMAGE_MAX_MB` | 2048 | The largest one image archive may be (at most 5000); a larger image fails the image stage and says so |
+| `IMAGE_KEEP_DAYS` | 14 | How long a verified build's images are kept when nothing runs them |
+
+These are operational settings, and the store's access key is two keys in the key vault: `IMAGE_STORE_ACCESS_KEY_ID` and `IMAGE_STORE_SECRET_ACCESS_KEY` (see [Platform settings](platform-admin.md)). With the address, the bucket and both keys set, the next build is built once; until then Mynt keeps no images, hosting builds on each app's machine, and `ops_status` says which.
+
+**Retention.** Every hour Mynt removes from the store what nothing can run any more. Kept, whatever their age: the images of every build that is online (or going online beside one), of the build that was online before it for each app (so `rollback_deploy` always has something to go back to), and of each app's newest verified build. Kept for `IMAGE_KEEP_DAYS`: every other verified build's. Removed at the next round: the images of a build that ended blocked or failed, and archives no build names. A build's record, signatures and provenance stay; `get_build_release` then says its images were removed, when and why, and putting it online is refused with what to do (start a new build with `continue_from` it).
+
+**What it costs.** Per build: the export and its hashing (about as long as the images are large; a few hundred megabytes take tens of seconds), the transfer through Mynt's server into the store, and a `cosign` download of about 100 MB. The machine time counts toward the build's cap like the other checks; no model is involved. In the store: an app with an api and a web image is typically a few hundred megabytes per build, kept as above, so two to three builds per app at any time plus two weeks of recent ones.
+
+**`continue_from`** starts a new build, which gets a release of its own. A build verified before Mynt kept images has none and can't go online on a Mynt that keeps them: continue from it.
 
 ### The independent audit
 
 With `BUILD_AUDIT=maxwell`, a separate, audit-only Claude Code run (`core/workspaces/build-audit/`) executes the Maxwell workflows in `BUILD_AUDIT_WORKFLOWS` on its own copy of the source.
 
 - **Its copy.** The copy is a fresh extraction of the hash-checked archive, made read-only, that Mynt's checks never touched. Mynt hashes every file of that copy before the audit and again after it, keeping the first hash itself. Git's own `.git` folders and `node_modules` aren't source and are left out. A file changed, added or deleted blocks the build and is named.
-- **The pipeline's record.** An app Mynt builds has no pipeline files of its own: its pipeline is Mynt's verification, which an auditor reading only the source can't see. So before the audit starts, Mynt writes `job/pipeline-evidence.json` into the auditor's job folder (`core/src/pipeline-evidence.ts`), from its own files in the verification sandbox. It lists every check Mynt ran, with its tool and version, the command, the bar it holds a build to, its result and when it ran; every image Mynt built, with its base images, scan counts, each high or critical vulnerability by id, and the path of its SBOM; what the scan left out; and how the images reach production. Nothing in it comes from the coding agent, and it states results only: a warning is listed as a warning. The auditor's workspace tells it what the file is and to register the pipeline in Maxwell as the file records it. A production code review, which runs later in a sandbox of its own, gets no such file: the checks did not run there.
+- **The pipeline's record.** An app Mynt builds has no pipeline files of its own: its pipeline is Mynt's verification, which an auditor reading only the source can't see. So before the audit starts, Mynt writes `job/pipeline-evidence.json` into the auditor's job folder (`core/src/pipeline-evidence.ts`), from its own files in the verification sandbox. It lists every check Mynt ran, with its tool and version, the command, the bar it holds a build to, its result and when it ran; every image Mynt built, with its base images, scan counts, each high or critical vulnerability by id, and the path of its SBOM; what the scan left out; and how the images reach production. Nothing in it comes from the coding agent, and it states results only: a warning is listed as a warning. The auditor's workspace tells it what the file is and to register the pipeline in Maxwell as the file records it. On a Mynt that keeps images the record also gives the release: each image's digest and the SHA-256 of its stored archive, the signed manifest and provenance (as files in the sandbox, with the public key), what Mynt's own check and `cosign` said of them, where the key lives, the SLSA level claimed with what the next one needs, and how the images reach an app's machine. And every gate's row carries the policy's rule for it, with each written exception. A production code review, which runs later in a sandbox of its own, gets the same record written from what Mynt kept when it verified the build (the checks, what produced each, the images and their scans, the signed release, each image's SBOM fetched from the image store and checked): it says the checks did not run again there, and gives a path only for a file that is really in that sandbox. A build verified before Mynt kept its results has no record, and the reviewer registers only what the checkout shows.
 - **The tool.** Maxwell is fetched from `BUILD_MAXWELL_REPO` at the commit in `BUILD_MAXWELL_COMMIT`. The default is a commit pinned in `core/src/builds.ts`, the last one whose own checks pass; an empty value takes the default branch. Before any workflow runs, the audit's script (`scripts/audit.mjs` in the workspace) installs Maxwell and runs Maxwell's own checks. A commit that fails them blocks the build at once, before anything is spent on a workflow, and `next_step` tells a Mynt admin to pin a working commit.
 - **How a workflow runs.** The auditor registers the application in Maxwell. The script then launches each workflow through Maxwell's own headless launcher, in the background, with Mynt's pinned Claude Code, the audit's model and what is left of its budget, and with Maxwell's folder marked trusted so Claude Code honours Maxwell's own permission rules. It watches each run. A run that makes no model call in the two minutes after its launch, or none for eleven minutes later on (longer than any one command a Maxwell agent may run), is ended as stuck. A run still going at the time limit is ended there, and the workflows after it aren't started.
 - **The report.** The script rewrites the report from Maxwell's ledger every few seconds, so findings appear as Maxwell records them and an audit that is cut short still reports what it found. Each workflow that didn't finish is listed with why: `time`, `budget`, `tool`, `refused`, `stalled` or `failed`. The report is marked `complete` only when every configured workflow finished. It counts only when it exists, says `complete: true`, has counts, and lists every configured workflow under `workflows_run`. A missing or partial report never counts as a pass.
@@ -299,7 +346,8 @@ Operational settings: a Mynt admin changes them in the platform admin's [Operati
 
 | Tool | Shows |
 | --- | --- |
-| `get_build` | Phase, timeline, cost against the cap, Maxwell summary, readiness and links |
+| `get_build` | Phase, timeline, cost against the cap, Maxwell summary, readiness and links; and, when Mynt kept its images, its `release` |
+| `get_build_release` | The build's [release](#build-once-the-release): each image's digest, the SHA-256 and size of its stored archive, whether Mynt's signature verifies, its scan and SBOM; with `documents: true`, the signed files themselves |
 | `get_build_activity` | The agent's activity |
 | `steer_build` | Sends the agent a message |
 | `stop_build` | Stops the build |
@@ -725,7 +773,20 @@ There are two modes:
 - **Direct hosting on Freestyle** is the default whenever `FREESTYLE_API_KEY` is set.
 - The legacy **gateway mode** (`HOSTING_GATEWAY_*`) is used only without Freestyle.
 
-A workspace's owners and admins turn hosting on with `request_hosting`, and `hosting_status` shows the workspace's hosting, the apps it hosts and each one's public address. `deploy_app(app_id, build_id)` takes only a build that passed Mynt's verification.
+A workspace's owners and admins turn hosting on with `request_hosting`, and `hosting_status` shows the workspace's hosting, the apps it hosts, each one's public address and what runs (`online`: each image by its digest, as the app's machine verified and loaded it). `deploy_app(app_id, build_id)` takes only a build that passed Mynt's verification.
+
+**Deploy by digest.** On a Mynt that keeps images, a build goes online by its [release](#build-once-the-release), and the app's machine builds nothing:
+
+1. Mynt checks the release against its release key again: the manifest's signature, the provenance, the verification summary, and that each stored image is the one they name. A build without a release, with one that no longer verifies, or whose images were removed is refused before any machine is asked.
+2. Mynt hands the machine the signed manifest, its signature, the public key, the Compose file as it is in the verified source (pointed at the release's images, never to pull or build), and one link per image archive that works for twenty minutes.
+3. The machine checks the signature with `openssl` before it fetches anything, fetches each archive, checks its SHA-256 against the signed manifest, and only then loads it. A signature or a digest that doesn't match stops the deploy with a line saying which, and nothing that was running is touched.
+4. Only then are the containers started, from the loaded images.
+
+The machine holds no credential for the image store and reaches it only while a deploy runs. It needs neither GitHub nor a package or container registry, so none of them is on its allowlist. A Compose file that reads files from the repository at run time (`env_file`, or a config or secret from a file) can't run this way and is refused by name: the machine has the images, not the source.
+
+**Rolling back.** `rollback_deploy(app_id)` puts back the build that was online before the one that is now, from the same stored archives, verified again; nothing is rebuilt. Who may, and what the build must pass, are `deploy_app`'s rules. It is refused when no other build has been online, or when that build's release no longer verifies. (`rollback_app` is a different tool: it restores an earlier release of the app's definition.)
+
+**Apps already online** keep running as they are. On a Mynt that starts keeping images, an app that was built on its machine shows `online.from: built_on_machine` until its next deploy, which must be of a build that has a release.
 
 ### Who puts a build online
 
@@ -765,7 +826,7 @@ A production app that stops meeting any of them is flagged in `get_workspace_att
 
 In Mynt Studio, the app's top bar shows where the app stands: Online at its address, Deploying or Not online. Beside it is the Put online button.
 
-1. Put online opens a sheet. It shows the app's newest verified build, the repository and commit it deploys, and what happens.
+1. Put online opens a sheet. It shows the app's newest verified build, the repository and commit it deploys, what happens and, once the app is online, what is online: each image with its digest, the SHA-256 of its archive and its size, and when the app's machine checked Mynt's signature (or that the machine built the commit itself, on a Mynt that keeps no images).
 2. Confirming turns the workspace's hosting on if needed (`request_hosting`, for owners and admins), then hosts the build with `deploy_app`.
 3. The sheet follows the deploy until the app answers at its address.
 
@@ -796,9 +857,10 @@ With `FREESTYLE_API_KEY` set, Mynt drives [Freestyle](https://www.freestyle.sh) 
 
 - Its first boot may reach only gVisor's release host, to install its pinned, checksummed release.
 - After that its egress is exactly the app's allowlist, as per-domain rules that pass TLS straight through. Only Mynt's host is terminated, to add the key.
-- The npm registries, which Freestyle's edge can't carry yet, are allowed by their own addresses instead.
+- The image store's host is added only while a deploy runs, and removed when it ends, whether it passed or was refused.
+- On a Mynt that keeps no images, the hosts a build needs (GitHub and the package and container registries) are on the allowlist too; the npm registries, which Freestyle's edge can't carry yet, are allowed by their own addresses.
 
-**Deploying** builds the verified commit on the app's VM as a detached job. The source token travels as the job's environment, never its text. Containers run under gVisor, read-only, with no capabilities and limited CPU and memory, and the VM is a Firecracker microVM of its own.
+**Deploying** runs the build's release on the app's VM as a detached job (see [Hosting](#hosting): the signature and each digest are checked before anything starts). The store's links travel as the job's environment, never its text, and are scrubbed from anything shown. On a Mynt that keeps no images the job fetches the verified commit and builds it instead, and the source token travels the same way. Containers run under gVisor, read-only, with no capabilities and limited CPU and memory, and the VM is a Firecracker microVM of its own.
 
 **Serving.** Each app (each labelled Compose service) gets a public HTTPS route, `https://mynt-<app>.style.dev` or `<app>.<HOSTING_APPS_DOMAIN>`, straight to its port.
 
@@ -815,7 +877,7 @@ Gateway mode gives each builder one VM that is never reachable from the internet
 - **First boot.** The VM installs Docker, gVisor and WireGuard, then generates its own WireGuard key, which never leaves it.
 - **Registration.** It registers with a one-time token (`POST /v1/hosting/bootstrap`). Mynt then locks its cloud firewall down to WireGuard to the gateway, and nothing else in or out.
 - **All traffic goes through the tunnel.** The gateway forwards nothing directly. Its egress proxy reaches only Mynt's API, GitHub, package registries and the hand-off hosts of the app's products.
-- **Deploying.** The VM's agent polls its policy (`GET /v1/hosting/policy`), which gives it the verified commit, a read-only, short-lived token to fetch it, and the app's dedicated key (stored sealed). The agent builds the image and runs it under gVisor: read-only, with no capabilities, and limited CPU and memory.
+- **Deploying.** The VM's agent polls its policy (`GET /v1/hosting/policy`). On a Mynt that keeps images the policy carries the build's release: the signed manifest, its signature, the public key and a link to the image's archive that works for twenty minutes (minted for each answer, fetched through the gateway's proxy). The agent checks the signature, then the archive's SHA-256 against the manifest, and only then loads and runs it; it builds nothing. Otherwise the policy gives it the verified commit and a read-only, short-lived token to fetch it, and the agent builds the image. Either way it gets the app's dedicated key (stored sealed) and runs the app under gVisor: read-only, with no capabilities, and limited CPU and memory.
 - **Serving.** Customers reach the app at `<app>.<HOSTING_APPS_DOMAIN>`, through the edge and the tunnel.
 - **The kill switch.** A Mynt admin's `suspend_tenant` takes the VM off the gateway at once (peers, routes and egress) and powers it off. `resume_tenant` brings it back, and `undeploy_app` stops a single app. `list_tenants` lists every hosting VM with its status, its tunnel address and the apps it runs.
 

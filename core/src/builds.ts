@@ -20,8 +20,12 @@ import { isManagedRepository, refuseManagedRepository, type GitRepoHost } from "
 import { APPROVED, PENDING, REJECTED, approvalColumns, connectionApproval, reapprovalOnConflict, requireApproved } from "./repo-approvals.js";
 import { GoogleServiceAccount } from "./google-auth.js";
 import { generateSdk, SDK_LANGUAGES, type SdkProduct } from "./sdk.js";
-import { VERIFY_APP, VERIFY_AUDIT_SRC, VERIFY_DIR, VERIFY_SCRIPT } from "./verify-script.js";
-import { writePipelineEvidence } from "./pipeline-evidence.js";
+import { VERIFY_APP, VERIFY_AUDIT_SRC, VERIFY_DIR, VERIFY_RELEASE_DIR, VERIFY_SCRIPT, VERIFY_TOOLS } from "./verify-script.js";
+import { PIPELINE_EVIDENCE_PATH, storedPipelineEvidence, writePipelineEvidence, type PipelineRelease } from "./pipeline-evidence.js";
+import { BUILD_RELEASES_DDL, collectImages, finaliseRelease, getRelease, recordImages, recordToolCheck, releaseProblem, releaseView, signRelease, storedKey, storeRelease, verifyRelease, type BuildRelease, type ImagesReport } from "./build-releases.js";
+import { imageKeepDays, imageMaxBytes, imageStoreFromEnv, type ImageStore } from "./image-store.js";
+import { MYNT_VERSION, RELEASE_KEY_JSON_PATH, RELEASE_KEY_PATH, releaseKey, SLSA_BUILD_LEVEL, SLSA_BUILD_LEVEL_3_MISSING, type ReleaseCheck } from "./release.js";
+import type { ConfidentialHost } from "./confidential/host.js";
 import { BUILD_SOURCES_DDL, KEPT_SOURCE_DAYS, keepSource, keptSource, restoreSource } from "./build-sources.js";
 import { SOLANA_TOOLCHAIN, SOLANA_TOOLCHAIN_SCRIPT, SOLANA_VERIFY_SCRIPT, toolchainRecord, type ToolchainRecord } from "./solana/toolchain.js";
 import { loadCrateAllowlist } from "./solana/vuln-db.js";
@@ -194,7 +198,9 @@ export interface Build {
   sandbox_id: string | null;
   sandbox_key_id: string | null; // the app's Mynt sandbox key this build uses
   verify_sandbox_id: string | null; // the clean sandbox Mynt verifies the build in
-  verify_step: "provisioning" | "solana_build" | "checks" | "audit" | null;
+  // "images" and "storing" only on a Mynt that keeps images (an image store is set up): the images are built once,
+  // before the checks, and Mynt stores them itself.
+  verify_step: "provisioning" | "solana_build" | "images" | "storing" | "checks" | "audit" | null;
   verify_process_id: number | null;
   verify_prompt_id: string | null; // the auditor's runner process in the verify sandbox
   audit_started_at: string | null;
@@ -334,6 +340,9 @@ const TABLES = `
   ALTER TABLE financial_products.build_runs ADD COLUMN IF NOT EXISTS audit_state jsonb;
   -- What to do about an ended build that didn't ship (shown with its error).
   ALTER TABLE financial_products.build_runs ADD COLUMN IF NOT EXISTS next_step text;
+  -- What produced each check (tool, version, command, bar, when), kept when the checks ended: with readiness, the
+  -- build's pipeline record can be written again later, for its production code review (pipeline-evidence.ts).
+  ALTER TABLE financial_products.build_runs ADD COLUMN IF NOT EXISTS pipeline_runs jsonb;
   CREATE TABLE IF NOT EXISTS financial_products.build_events (
     id uuid PRIMARY KEY,
     build_id uuid NOT NULL REFERENCES financial_products.build_runs(id),
@@ -344,6 +353,7 @@ const TABLES = `
   );
   CREATE INDEX IF NOT EXISTS build_events_build_idx ON financial_products.build_events (build_id, at);
 ${BUILD_SOURCES_DDL}
+${BUILD_RELEASES_DDL}
 ${APP_REPOSITORIES_DDL}
   -- The coding agent's activity (its messages, commands and edits), summarised by Mynt as the build runs and kept
   -- after the sandbox goes. seq orders it within the build and is the cursor developers page with.
@@ -538,6 +548,14 @@ const SOLANA_INSTALLER = ENV_FILES.installer;
 export class BuildService {
   private timer: NodeJS.Timeout | null = null;
   solana: BuildSolanaHooks | null = null;
+  // Build once (build-releases.ts): where the release signing key lives, and where verified images are kept. Both
+  // are needed; without either, builds are verified as before and nothing is kept or signed (and every record says so).
+  confidential: ConfidentialHost | null = null;
+  imageStore: () => ImageStore | null = () => imageStoreFromEnv();
+  // How Mynt's server reads an exported archive out of the verification sandbox (the host's signed link).
+  releaseFetch: typeof fetch = (...a) => fetch(...a);
+  private storing = new Map<string, { settled: boolean; error: string | null; bytes: number; images: number }>();
+  private lastImageCollection = 0;
 
   private constructor(
     private readonly db: Db,
@@ -1541,8 +1559,18 @@ export class BuildService {
   static TRANSIENT_GRACE_MS = defaultGraceMs();
   private transient = new GraceTracker(() => BuildService.TRANSIENT_GRACE_MS);
 
+  // Retention of the image store (build-releases.ts collectImages): what nothing can run any more is removed.
+  async collectImages(now = new Date()) {
+    const store = this.imageStore();
+    return store ? collectImages(this.db, store, { keepDays: imageKeepDays(), now }) : null;
+  }
+
   async tick() {
     if (!this.sandboxes) return;
+    if (Date.now() - this.lastImageCollection > 3600_000) {
+      this.lastImageCollection = Date.now();
+      await this.collectImages().catch((e) => console.error(`Image retention: ${(e as Error).name}`));
+    }
     await this.solanaEnv.tick().catch((e) => console.error(`Solana build environment: ${(e as Error).message}`));
     const active = (await this.db.query(`SELECT * FROM financial_products.build_runs WHERE status <> ALL($1) ORDER BY created_at`, [TERMINAL])).rows as Row[];
     for (const r of active) {
@@ -1819,7 +1847,7 @@ export class BuildService {
       // before any of the app's code runs on the machine; then the checks.
       const fetched = await sandboxes.exec(vid, `bash ${VERIFY_DIR}/verify.sh --fetch '${b.source_url}' ${b.source_sha256}`, { timeoutSeconds: 300 });
       if (!fetched.stdout.includes("anchor-workspace")) {
-        await this.startChecks(b, vid, "Running Mynt's checks: tests, lint and types, secrets, dependencies, SBOM, disclosures");
+        await this.startImagesOrChecks(b, vid);
         return;
       }
       const run = await sandboxes.exec(vid, `bash ${VERIFY_DIR}/verify.sh --solana-build ${b.source_sha256}`, { detached: true });
@@ -1836,7 +1864,64 @@ export class BuildService {
       await this.collectPrograms(b, vid);
       // Mynt's scripts and data, written again: nothing from the build phase may have edited them.
       await this.writeVerifier(b, vid);
-      await this.startChecks(b, vid, "Running Mynt's checks: tests, lint and types, secrets, dependencies, SBOM, disclosures, Solana tests");
+      await this.startImagesOrChecks({ ...b, solana: true }, vid);
+      return;
+    }
+
+    if (b.verify_step === "images") {
+      if ((await sandboxes.commandStatus(vid, b.verify_process_id!)).running) return;
+      // No build container may outlive the stage. The images stay: they are what was scanned and exported.
+      await sandboxes.exec(vid, "docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", { timeoutSeconds: 60 }).catch(() => undefined);
+      // Mynt's own copy, read back before any of the app's code runs on this machine: every later record is made
+      // from it, never from the file left in the sandbox.
+      const report = parseJson<ImagesReport>(await sandboxes.readFile(vid, `${VERIFY_DIR}/images.json`).catch(() => null));
+      await recordImages(this.db, { build_id: b.id, app_id: b.app_id, source_sha256: b.source_sha256!, report });
+      const n = report?.images?.length ?? 0;
+      if (report?.exported && !(report.problems ?? []).length) {
+        await this.update(b.id, { verify_step: "storing" });
+        await this.verifyStep(b.id, `Built ${n} image(s) once from the verified source; storing each by its digest`, { images: (report.images ?? []).map((i) => ({ service: i.service, image_id: i.image_id })) });
+        return;
+      }
+      const why = !report ? "Mynt's image stage wrote no result" : report.applicable === false ? null : (report.problems ?? []).join("; ") || report.coverage || "nothing was exported";
+      if (why) await releaseProblem(this.db, b.id, why);
+      await this.verifyStep(b.id, why ? `The app's images weren't built and exported, so there is nothing to keep: ${why.slice(0, 400)}` : "The source ships no container image; Mynt signs the release of its source");
+      await this.writeVerifier(b, vid);
+      await this.startChecks(b, vid, this.checksMessage(b));
+      return;
+    }
+
+    if (b.verify_step === "storing") {
+      // Mynt's server streams each archive out of the sandbox into the image store and hashes it on the way. It runs
+      // beside the worker (an archive is hundreds of megabytes), which looks in on each tick. A restart begins it again.
+      let job = this.storing.get(b.id);
+      if (!job) {
+        const store = this.imageStore();
+        const release = await getRelease(this.db, b.id);
+        const started = { settled: false, error: null as string | null, bytes: 0, images: 0 };
+        this.storing.set(b.id, (job = started));
+        (async () => {
+          if (!store || !release?.images_report) throw new Error("Mynt's image store isn't set up any more");
+          const stored = await storeRelease(this.db, store, sandboxes, { build_id: b.id, sandbox_id: vid, report: release.images_report, max_bytes: imageMaxBytes(), fetch: this.releaseFetch });
+          started.images = stored.length;
+          started.bytes = stored.reduce((sum, i) => sum + i.archive.size, 0);
+        })()
+          .catch((e) => void (started.error = failureMessage(e)))
+          .finally(() => void (started.settled = true));
+      }
+      if (!job.settled) return;
+      this.storing.delete(b.id);
+      if (job.error) {
+        await releaseProblem(this.db, b.id, `The images couldn't be stored: ${job.error}`);
+        await this.verifyStep(b.id, `Mynt couldn't store the build's images, so the build can't be released: ${job.error.slice(0, 400)}`);
+      } else {
+        const release = await getRelease(this.db, b.id);
+        await this.verifyStep(b.id, `Stored ${job.images} image(s) in Mynt's image store, each under the sha256 Mynt took of its archive (${(job.bytes / 1048576).toFixed(0)} MB in all)`, {
+          images: release?.images.map((i) => ({ service: i.service, image_digest: i.image_id, archive_sha256: i.archive.sha256, archive_bytes: i.archive.size })) ?? [],
+        });
+      }
+      // Mynt's scripts and data, written again before the app's code runs.
+      await this.writeVerifier(b, vid);
+      await this.startChecks(b, vid, this.checksMessage(b));
       return;
     }
 
@@ -1851,7 +1936,12 @@ export class BuildService {
         await this.event(b.id, "blocked", swapped);
         return;
       }
+      // What produced each check, kept with the build before the sandbox goes.
+      const ranRows = ((await sandboxes.readFile(vid, `${VERIFY_DIR}/pipeline.jsonl`).catch(() => null)) ?? "").split("\n").map((l) => parseJson<Record<string, unknown>>(l)).filter((r) => !!r && typeof r.check === "string");
+      await this.db.query("UPDATE financial_products.build_runs SET pipeline_runs = $2 WHERE id = $1", [b.id, JSON.stringify(ranRows)]);
       const { audit } = this.config;
+      // Build once: the checks are in, so Mynt signs the release (its manifest and provenance) before anyone audits it.
+      const signedRelease = await this.signBuildRelease(b, vid);
       if (audit.mode === "none") {
         // No agent audit: the source can't change after Mynt's checks, so decide on their report alone.
         const report = parseJson<{ checks: Check[] }>(await sandboxes.readFile(vid, `${VERIFY_DIR}/report.json`));
@@ -1868,7 +1958,7 @@ export class BuildService {
       const audit_state: AuditState = { attempt: 1, started_at: new Date().toISOString(), tree_sha256: tree, sandbox_base_usd: machineUsd, model_usd_before: 0 };
       // Mynt's own record of the pipeline this source just went through (each check's tool, version, bar and result;
       // each image it built, scanned and listed), put in the auditor's job folder as evidence (pipeline-evidence.ts).
-      await writePipelineEvidence(sandboxes, vid, { build_id: b.id, source_sha256: b.source_sha256, solana_check: b.solana_check as Check | null });
+      await writePipelineEvidence(sandboxes, vid, { build_id: b.id, source_sha256: b.source_sha256, solana_check: b.solana_check as Check | null, release: await this.pipelineRelease(signedRelease), release_check: await this.releaseCheck(signedRelease) });
       const processId = await this.launchAudit(b, vid, 1, audit.capUsd);
       await this.update(b.id, { verify_step: "audit", verify_prompt_id: processId, audit_state });
       await this.verifyStep(b.id, `Checks finished; independent Maxwell audit started (${audit.workflows.join(", ")}; up to ${audit.minutes} min)`, {
@@ -1948,6 +2038,203 @@ export class BuildService {
     await this.sandboxes!.writeFile(vid, `${VERIFY_DIR}/solana-verify.sh`, SOLANA_VERIFY_SCRIPT);
     await this.sandboxes!.writeFile(vid, `${VERIFY_DIR}/solana-crate-allowlist.json`, JSON.stringify(loadCrateAllowlist()));
     await this.sandboxes!.writeFile(vid, `${VERIFY_DIR}/disclosures.json`, JSON.stringify(await this.requiredDisclosures(b)));
+  }
+
+  private checksMessage(b: Build) {
+    return `Running Mynt's checks: tests, lint and types, secrets, dependencies, SBOM, disclosures${b.solana_check || b.verify_step === "solana_build" ? ", Solana tests" : ""}`;
+  }
+
+  /** Whether this Mynt builds once: it has an image store and somewhere to sign. */
+  get releasing() {
+    return !!this.confidential && !!this.imageStore();
+  }
+
+  // On a Mynt that keeps images, they are built first, on their own, before any of the app's code runs on the
+  // verification machine (verify.sh --images); otherwise the checks build them as before, to scan them only.
+  private async startImagesOrChecks(b: Build, vid: string) {
+    if (!this.releasing) return this.startChecks(b, vid, this.checksMessage(b));
+    const run = await this.sandboxes!.exec(vid, `bash ${VERIFY_DIR}/verify.sh --images ${b.source_sha256} ${imageMaxBytes()}`, { detached: true });
+    await this.update(b.id, { verify_step: "images", verify_process_id: run.processId ?? null });
+    await this.verifyStep(b.id, "Building the app's container images once, from the verified source, before any of its code runs on the verification machine");
+  }
+
+  private get builderId() {
+    return this.config.publicUrl ? `${this.config.publicUrl}${RELEASE_KEY_JSON_PATH}` : "urn:mynt:build-verification";
+  }
+
+  /**
+   * Signs the build's release once Mynt's checks are in: the manifest of what was stored and the SLSA provenance, in
+   * the confidential host. Then cosign checks both in the verification sandbox, with the public key, as anyone outside
+   * Mynt would. Never throws: what went wrong is kept on the release, and the `release` check fails with it.
+   */
+  private async signBuildRelease(b: Build, vid: string): Promise<BuildRelease | null> {
+    const host = this.confidential;
+    if (!host || !this.imageStore()) return null;
+    const release = await getRelease(this.db, b.id);
+    if (!release) return null;
+    // Images that should have been kept and weren't: nothing to sign (the check says why).
+    if (release.images_report?.applicable !== false && !release.stored) return release;
+    const sandboxes = this.sandboxes!;
+    try {
+      const [report, runs] = await Promise.all([
+        sandboxes.readFile(vid, `${VERIFY_DIR}/report.json`).then((t) => parseJson<{ checks: Check[] }>(t)),
+        sandboxes.readFile(vid, `${VERIFY_DIR}/pipeline.jsonl`).catch(() => null),
+      ]);
+      const ran = new Map((runs ?? "").split("\n").map((l) => parseJson<{ check: string; tool: string; tool_version: string }>(l)).filter((r): r is { check: string; tool: string; tool_version: string } => !!r?.check).map((r) => [r.check, r]));
+      const checks: ReleaseCheck[] = this.ownChecks(b, release, report?.checks ?? []).map((c) => ({ ...c, tool: ran.get(c.name)?.tool || null, tool_version: ran.get(c.name)?.tool_version || null }));
+      const signed = await signRelease(this.db, host, {
+        build_id: b.id,
+        app_id: b.app_id,
+        builder_id: this.builderId,
+        mynt_version: MYNT_VERSION,
+        repository: b.repository,
+        branch: b.branch,
+        checks,
+        tools: { ...VERIFY_TOOLS },
+        started_at: b.created_at,
+      });
+      const key = await releaseKey(host);
+      await sandboxes.writeFile(vid, `${VERIFY_RELEASE_DIR}/SHA256SUMS`, signed.manifest!);
+      await sandboxes.writeFile(vid, `${VERIFY_RELEASE_DIR}/SHA256SUMS.sig`, signed.manifest_signature!.signature);
+      await sandboxes.writeFile(vid, `${VERIFY_RELEASE_DIR}/provenance.dsse.json`, JSON.stringify(signed.provenance));
+      await sandboxes.writeFile(vid, `${VERIFY_RELEASE_DIR}/mynt-release-key.pem`, key.pem);
+      await sandboxes.exec(vid, `bash ${VERIFY_DIR}/verify.sh --verify-release`, { timeoutSeconds: 600 });
+      const check = parseJson<NonNullable<BuildRelease["tool_check"]>>(await sandboxes.readFile(vid, `${VERIFY_DIR}/release-check.json`).catch(() => null));
+      await recordToolCheck(this.db, b.id, check ?? { ok: false, detail: "cosign's check of the release wrote no result", tool: "cosign", tool_version: VERIFY_TOOLS.cosign });
+      await this.verifyStep(b.id, `Mynt signed the release: a manifest of ${signed.images.length} image archive(s) and a SLSA provenance statement (release key ${key.key_id.slice(0, 12)})`, {
+        key_id: key.key_id,
+        slsa_build_level: SLSA_BUILD_LEVEL,
+        checked_with_cosign: check?.ok ?? false,
+      });
+    } catch (e) {
+      await releaseProblem(this.db, b.id, `Mynt couldn't sign the release: ${failureMessage(e)}`);
+    }
+    return getRelease(this.db, b.id);
+  }
+
+  // The release as the auditor's pipeline record gives it.
+  private async pipelineRelease(release: BuildRelease | null): Promise<PipelineRelease | null> {
+    if (!release || !this.confidential) return null;
+    const key = await releaseKey(this.confidential);
+    const m = await this.confidential.measurements();
+    return {
+      release,
+      verdict: release.manifest ? verifyRelease(release, key) : null,
+      public_key_url: this.config.publicUrl ? `${this.config.publicUrl}${RELEASE_KEY_PATH}` : null,
+      key_held_by: m.attested ? `Mynt's confidential service (${m.host}), in attested hardware` : "Mynt's own server process (the local confidential host); the key never enters a sandbox, and nothing about where it lives is attested",
+    };
+  }
+
+  // Mynt's own rows in place of the checks' report where the app's code could have rewritten the source of one:
+  // solana_build (taken when the Solana build ended) and, on a Mynt that keeps images, image_scan and the images'
+  // part of sbom (taken when the image stage ended, before the app's code ran on the machine).
+  private ownChecks(b: Build, release: BuildRelease | null, checks: Check[]): Check[] {
+    const rows = this.withSolanaBuild(b, checks);
+    const own = release?.images_report;
+    if (!own?.check) return rows;
+    return rows.map((c) => {
+      if (c.name === "image_scan") return { name: "image_scan", status: own.check!.status, detail: own.check!.detail.slice(-1500) };
+      if (c.name === "sbom" && own.sbom && !own.sbom.ok && c.status !== "fail") return { name: "sbom", status: "fail" as const, detail: `no SBOM for ${own.sbom.missing.join(", ")}` };
+      return c;
+    });
+  }
+
+  // The `release` check: on a Mynt that keeps images, a build ships only if its images were built once, stored by
+  // digest and signed, with a signed provenance, and both signatures check out (Mynt's own verification and cosign's).
+  private async releaseCheck(release: BuildRelease | null): Promise<Check | null> {
+    if (!this.releasing) return null;
+    const name = "release";
+    if (!release) return { name, status: "fail", detail: "Mynt's image stage didn't run for this build, so nothing was built once, stored or signed" };
+    const none = release.images_report?.applicable === false;
+    if (!none && !release.stored) return { name, status: "fail", detail: (release.problem ?? "The build's images weren't exported, so there is nothing to keep and sign").slice(0, 1500) };
+    if (!release.manifest) return { name, status: "fail", detail: (release.problem ?? "Mynt didn't sign the release").slice(0, 1500) };
+    const key = await releaseKey(this.confidential!);
+    const verdict = verifyRelease(release, key);
+    if (!verdict.ok) return { name, status: "fail", detail: `The release doesn't verify with Mynt's release key: ${verdict.problems.join("; ")}`.slice(0, 1500) };
+    if (!release.tool_check?.ok) return { name, status: "fail", detail: (release.tool_check?.detail ?? "cosign didn't check the release").slice(0, 1500) };
+    const what = none ? "The build ships no container image; Mynt signed the release of its source" : `${release.images.length} image(s) built once, stored by the sha256 of their archives (${release.images.map((i) => `${i.service} ${i.archive.sha256.slice(0, 12)}`).join(", ")}) and listed in a manifest Mynt signed`;
+    return { name, status: "pass", detail: `${what} (release key ${key.key_id.slice(0, 12)}); signed SLSA provenance v1, Build L${SLSA_BUILD_LEVEL}; ${release.tool_check.detail}`.slice(0, 1500) };
+  }
+
+  /**
+   * The pipeline record of a build that has ended, for its production code review: written from what Mynt kept when it
+   * verified the build (each check and its result, what produced it, the images and their scans, the signed release),
+   * into the reviewer's job folder in sandbox `sid`. The release's signed files are put where the record says they
+   * are, and each image's SBOM is fetched from the image store and checked against its sha256. Nothing runs again.
+   * Null when Mynt kept no results for the build (it was verified before it kept them).
+   */
+  async writeStoredPipelineEvidence(buildId: string, sid: string): Promise<boolean> {
+    const sandboxes = this.sandboxes;
+    const row = (await this.db.query("SELECT id::text AS id, source_sha256, readiness, pipeline_runs, finished_at, updated_at FROM financial_products.build_runs WHERE id::text = $1", [buildId])).rows[0] as Row | undefined;
+    const checks = (typeof row?.readiness === "string" ? parseJson<Check[]>(row.readiness) : (row?.readiness as Check[] | null)) ?? null;
+    if (!sandboxes || !row || !Array.isArray(checks) || !checks.length) return false;
+    const runs = ((typeof row.pipeline_runs === "string" ? parseJson<unknown[]>(row.pipeline_runs) : (row.pipeline_runs as unknown[] | null)) ?? []) as Parameters<typeof storedPipelineEvidence>[0]["runs"];
+    const release = await getRelease(this.db, buildId);
+    const store = this.imageStore();
+    // Each image's SBOM, from the image store into the reviewer's sandbox, kept only if it is the one on record.
+    const sboms: Record<string, string> = {};
+    if (release && store && !release.collected_at) {
+      for (const i of release.images) {
+        if (!i.sbom?.key) continue;
+        const path = `${VERIFY_DIR}/sbom-images/${i.name}.cdx.json`;
+        const url = await store.downloadUrl(i.sbom.key, 600);
+        const got = await sandboxes
+          .exec(sid, `mkdir -p ${VERIFY_DIR}/sbom-images && curl -fsSL '${url}' -o ${path} && [ "$(sha256sum ${path} | cut -d' ' -f1)" = "${i.sbom.sha256}" ] && echo kept || rm -f ${path}`, { timeoutSeconds: 120 })
+          .catch(() => null);
+        if (got && /^kept$/m.test(got.stdout)) sboms[i.service] = path;
+      }
+    }
+    let pipelineRelease: PipelineRelease | null = null;
+    if (release?.manifest && this.confidential) {
+      pipelineRelease = await this.pipelineRelease(release);
+      const key = await releaseKey(this.confidential);
+      await sandboxes.writeFile(sid, `${VERIFY_RELEASE_DIR}/SHA256SUMS`, release.manifest);
+      await sandboxes.writeFile(sid, `${VERIFY_RELEASE_DIR}/SHA256SUMS.sig`, release.manifest_signature?.signature ?? "");
+      await sandboxes.writeFile(sid, `${VERIFY_RELEASE_DIR}/provenance.dsse.json`, JSON.stringify(release.provenance));
+      if (release.summary) await sandboxes.writeFile(sid, `${VERIFY_RELEASE_DIR}/verification-summary.dsse.json`, JSON.stringify(release.summary));
+      await sandboxes.writeFile(sid, `${VERIFY_RELEASE_DIR}/mynt-release-key.pem`, key.pem);
+    }
+    const evidence = storedPipelineEvidence({
+      build_id: buildId,
+      source_sha256: (row.source_sha256 as string | null) ?? null,
+      checks,
+      runs,
+      images: release?.images_report ?? null,
+      release: pipelineRelease,
+      verified_at: iso(row.finished_at ?? row.updated_at)!,
+      sbom_paths: sboms,
+    });
+    await sandboxes.writeFile(sid, `${workspaceCwd("build-audit")}/${PIPELINE_EVIDENCE_PATH}`, JSON.stringify(evidence, null, 2));
+    return true;
+  }
+
+  /** A build's release as its developer sees it, or null when Mynt kept nothing for it. */
+  async releaseOf(buildId: string) {
+    const release = await getRelease(this.db, buildId);
+    if (!release) return null;
+    const key = this.confidential ? await releaseKey(this.confidential).catch(() => null) : storedKey(release);
+    return { ...releaseView(release, key), slsa_build_level_3_missing: SLSA_BUILD_LEVEL_3_MISSING };
+  }
+
+  /** The release's own documents, for anyone who wants to check them without Mynt: what get_build_release returns. */
+  async releaseDocuments(buildId: string) {
+    const release = await getRelease(this.db, buildId);
+    if (!release?.manifest) return null;
+    const key = this.confidential ? await releaseKey(this.confidential).catch(() => null) : storedKey(release);
+    const store = this.imageStore();
+    const sboms: { service: string; url: string; expires_in_seconds: number }[] = [];
+    if (store && !release.collected_at) for (const i of release.images) if (i.sbom?.key) sboms.push({ service: i.service, url: await store.downloadUrl(i.sbom.key, 600), expires_in_seconds: 600 });
+    return {
+      manifest: { file: "SHA256SUMS", text: release.manifest, signature_file: "SHA256SUMS.sig", signature: release.manifest_signature?.signature ?? null },
+      provenance: { file: "provenance.dsse.json", envelope: release.provenance },
+      verification_summary: release.summary ? { file: "verification-summary.dsse.json", envelope: release.summary } : null,
+      public_key: key ? { key_id: key.key_id, pem: key.pem, published_at: this.config.publicUrl ? `${this.config.publicUrl}${RELEASE_KEY_PATH}` : null } : null,
+      sboms,
+      verify: [
+        "cosign verify-blob --key mynt-release-key.pem --signature SHA256SUMS.sig --insecure-ignore-tlog=true SHA256SUMS",
+        "cosign verify-blob-attestation --key mynt-release-key.pem --signature provenance.dsse.json --type slsaprovenance1 --insecure-ignore-tlog=true <image archive>",
+      ],
+    };
   }
 
   private async startChecks(b: Build, vid: string, message: string) {
@@ -2083,7 +2370,9 @@ export class BuildService {
     const sandboxes = this.sandboxes!;
     const counts = v.maxwell?.counts ?? {};
     const serious = (counts.critical ?? 0) + (counts.high ?? 0);
-    const checks = this.withSolanaBuild(b, v.report?.checks ?? []);
+    const release = this.releasing ? await getRelease(this.db, b.id) : null;
+    const releaseRow = await this.releaseCheck(release);
+    const checks = [...this.ownChecks(b, release, v.report?.checks ?? []), ...(releaseRow ? [releaseRow] : [])];
     await this.update(b.id, { maxwell: v.maxwell ?? null, readiness: checks });
     const end = async (status: BuildStatus, error: string, data: unknown = {}, next_step: string | null = null) => {
       await this.retireKey(b);
@@ -2142,6 +2431,15 @@ export class BuildService {
         title: `Mynt build: ${b.goal.slice(0, 72)}`,
         body: prBody(b, checks, counts),
       });
+    }
+    // Verified: Mynt signs its verification summary. Only a release with one can be hosted from the image store.
+    if (releaseRow && this.confidential) {
+      try {
+        const audit = v.auditRequired === false ? "none configured: shipped on Mynt's own checks" : `passed: critical ${counts.critical ?? 0}, high ${counts.high ?? 0}, medium ${counts.medium ?? 0}, low ${counts.low ?? 0}`;
+        await finaliseRelease(this.db, this.confidential, { build_id: b.id, builder_id: this.builderId, mynt_version: MYNT_VERSION, audit });
+      } catch (e) {
+        return end("failed", `Mynt couldn't sign the release's verification summary: ${failureMessage(e)}`, {}, "Start a new build with continue_from this build to verify it again; the signing isn't about your code.");
+      }
     }
     const advisory = b.agent_report as AgentResult | null;
     let preview: string | null = null;
@@ -2846,7 +3144,26 @@ export function registerCodingAgentTools(server: McpServer, store: Store, user: 
       const b = await own(build_id);
       if (!b) return fail(`No build of yours with id '${build_id}'`);
       const phases = (await builds.phaseStarts([b.id])).get(b.id) ?? {};
-      return json({ ...developerBuild(b), ...buildMeasures(b, phases), timeline: await builds.events(b.id) });
+      const release = await builds.releaseOf(b.id);
+      return json({ ...developerBuild(b), ...buildMeasures(b, phases), ...(release ? { release } : {}), timeline: await builds.events(b.id) });
+    },
+  );
+
+  server.registerTool(
+    "get_build_release",
+    {
+      title: "A build's signed release",
+      description:
+        "Developer: what Mynt built once while verifying a build and what it signed about it. Each container image with its digest, the sha256 and size of its stored archive, whether Mynt's signature on it verifies, its scan and its SBOM; and, with documents: true, the release's own files, so it can be checked without Mynt: the manifest (sha256sum format) and its signature, the SLSA provenance statement and the verification summary (in-toto, DSSE envelopes), Mynt's public release key, the cosign commands that check them, and a link to each image's SBOM that works for ten minutes. A build made before Mynt kept images, or on a Mynt with no image store, has no release: it says so.",
+      inputSchema: { build_id: z.string(), documents: z.boolean().default(false).describe("Also return the signed files themselves") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ build_id, documents }) => {
+      const b = await own(build_id);
+      if (!b) return fail(`No build of yours with id '${build_id}'`);
+      const release = await builds.releaseOf(b.id);
+      if (!release) return json({ build_id: b.id, release: null, reason: builds.releasing ? "Mynt kept no images for this build: it was verified before Mynt built images once, or it never reached the image stage" : "This Mynt has no image store, so it keeps no images: hosting builds each app on its own machine from the verified commit" });
+      return json({ ...release, ...(documents ? { documents: await builds.releaseDocuments(b.id) } : {}) });
     },
   );
 

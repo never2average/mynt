@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { HostingCommandKind } from "./boxes.js";
 import { isDirect } from "./freestyle.js";
-import type { HostingService, Tenant } from "./hosting.js";
+import type { DeployRelease, HostingService, OnlineRelease, Tenant } from "./hosting.js";
 import { connectionApproval, requireApproved } from "./repo-approvals.js";
 import { appProducts, buildTerms } from "./runtime.js";
 import type { BuildService } from "./builds.js";
@@ -16,8 +16,9 @@ import type { VendorCallOptions } from "./vendor-call.js";
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 const fail = (error: string) => ({ ...json({ error }), isError: true });
 
-// What tenant VMs need to build images from source: GitHub (the verified commit), container and package
-// registries.
+// What tenant VMs need to build images from source, on a Mynt that keeps no images: GitHub (the verified commit),
+// container and package registries. A machine that runs a release from Mynt's image store builds nothing and gets
+// none of these.
 export const BUILD_HOSTS = [
   "api.github.com",
   "codeload.github.com",
@@ -30,10 +31,13 @@ export const BUILD_HOSTS = [
   "files.pythonhosted.org",
 ];
 
-// Hosts a hosted app may reach through the gateway: the build hosts, Mynt's own API and the hand-off hosts
-// of the products it uses.
-export async function egressFor(store: Store, hosting: HostingService, appId: string): Promise<string[]> {
-  const hosts = new Set<string>(BUILD_HOSTS);
+// Hosts a hosted app may reach: Mynt's own API and the hand-off hosts of the products it uses; and, when its machine
+// builds it from source (`fromRelease` false), the build hosts. A release needs none of those: the image store is
+// reached only while a deploy runs (hosting.ts) or, in the gateway mode, through the gateway's proxy.
+export async function egressFor(store: Store, hosting: HostingService, appId: string, fromRelease = false): Promise<string[]> {
+  const hosts = new Set<string>(fromRelease ? [] : BUILD_HOSTS);
+  const images = fromRelease && !isDirect(hosting.provider) ? hosting.imageStore() : null;
+  if (images) hosts.add(images.host);
   if (hosting.config) hosts.add(new URL(hosting.config.publicUrl).host);
   const app = await store.getApp(appId);
   if (app) {
@@ -58,6 +62,32 @@ async function verifiedBuild(store: Store, user: User, buildId: string) {
   if (!r || !(await canSeeBuild(store, user, r))) return { error: `No build of yours with id '${buildId}'` };
   if (r.status !== "succeeded" || !r.repository || !r.commit_sha) return { error: `Build '${buildId}' didn't pass Mynt's verification (status ${r.status}), so it can't be hosted` };
   return { build: { id: r.id, app_id: r.app_id, repository: r.repository, commit_sha: r.commit_sha } };
+}
+
+// What runs for a hosted app, as hosting_status and Mynt Studio show it: the release's images by digest, or that the
+// machine built the commit itself. A figure the machine hasn't reported is null, never a guess.
+export function onlineView(commitSha: string, release: OnlineRelease | undefined) {
+  if (!release) return { from: "built_on_machine" as const, commit_sha: commitSha, images: [] };
+  const loaded = new Map((release.loaded ?? []).map((l) => [l.archive_sha256, l.image_id]));
+  return {
+    from: "image_store" as const,
+    build_id: release.build_id,
+    release_key_id: release.key_id,
+    manifest_sha256: release.manifest_sha256,
+    // When the machine checked Mynt's signature on the manifest; null while the deploy runs.
+    signature_verified_on_machine_at: release.verified_on_machine_at,
+    images: release.images.map((i) => ({
+      service: i.service,
+      image_digest: i.image_digest,
+      archive_sha256: i.archive_sha256,
+      archive_bytes: i.archive_bytes,
+      // The image id the machine's container engine reported after it loaded the archive it had just verified.
+      loaded_image_id: loaded.get(i.archive_sha256) ?? null,
+      // Engines that keep images differently number them differently, so only a matching id says "same"; the
+      // archive's sha256, which the machine checked against the signed manifest, is what proves the bytes.
+      matches_verified_digest: loaded.has(i.archive_sha256) ? loaded.get(i.archive_sha256) === i.image_digest : null,
+    })),
+  };
 }
 
 // A developer's view of their hosting: the VM and tunnel fields only mean something in the legacy gateway
@@ -121,7 +151,8 @@ export function registerHostingTools(server: McpServer, store: Store, user: User
     "hosting_status",
     {
       title: "Your hosting",
-      description: "Developer: a workspace's hosting: its status, the apps it hosts (at which verified commit, on which port) and the public address of each app and service.",
+      description:
+        "Developer: a workspace's hosting: its status, the apps it hosts (from which verified build, on which port) and the public address of each app and service. For each app, `online` says what runs: from Mynt's image store, each image's digest and the sha256 of its archive, as the machine verified and loaded them (with when it checked Mynt's signature); or built on the machine from the verified commit, on a Mynt that keeps no images or for an app deployed before it did. `rollback_to` is the build rollback_deploy would put back, when there is one.",
       inputSchema: { workspace_id: WORKSPACE },
       annotations: { readOnlyHint: true },
     },
@@ -140,25 +171,21 @@ export function registerHostingTools(server: McpServer, store: Store, user: User
       ).rows.map((r) => ({ ...(r as Record<string, unknown>), legacy: true }));
       if (!tenant) return json({ tenant: null, apps: legacy });
       const routes = await hosting.routes();
-      const apps = (await hosting.hostedApps(tenant.id)).map((h) => {
+      const hostedNow = await hosting.hostedApps(tenant.id);
+      const previous = new Map(await Promise.all(hostedNow.map(async (h) => [h.app_id, await hosting.previousOnline(h.app_id)] as const)));
+      const apps = hostedNow.map(({ release, ...h }) => {
         const route = routes.find((r) => r.upstream === `${tenant.tunnel_ip}:${h.port}`);
         const direct = hosting.provider && "direct" in hosting.provider ? hosting.appDomain(h.app_id, "web", h.address_tag ?? null) : null;
         const services = h.services?.map((x) => ({ ...x, url: x.domain ? `https://${x.domain}` : null }));
-        return { ...h, ...(services ? { services } : {}), url: route ? `https://${route.host}` : direct ? `https://${direct}` : null };
+        return { ...h, ...(services ? { services } : {}), url: route ? `https://${route.host}` : direct ? `https://${direct}` : null, online: onlineView(h.commit_sha, release), rollback_to: previous.get(h.app_id)?.build_id ?? null };
       });
       return json({ tenant: developerTenant(tenant, isDirect(hosting.provider)), apps: [...apps, ...legacy], usage: await hosting.usage(tenant) });
     },
   );
 
-  server.registerTool(
-    "deploy_app",
-    {
-      title: "Host an app",
-      description:
-        "Developer: run one of your apps on its own VM from a build Mynt verified (build_id from your coding-agent builds). The VM fetches exactly that commit, builds it and runs it; each Compose service listens on the port its mynt.port label names and is served publicly over HTTPS. Mynt gives the app a dedicated key (live once the app is in Production and published, else sandbox), added at the edge to its calls to Mynt and never stored on the VM. Deploying again with a newer build replaces it. Any member of the app's workspace deploys it in Idea and Staging. In Production only the workspace's owners and admins do, and a build goes online only if it passes the production checks that are about the build, read for that build: it is a build of this app that Mynt verified, its independent audit passed, it has no open critical or high audit findings, its own production code review is complete with no critical or high finding (ask first with request_production_review; an older build's review doesn't count) and, when the app moves value, a Mynt admin signed off that very build (ask first with request_promotion_signoff). Otherwise it is refused with the failing checks, in get_promotion_checks' words, and the build online stays as it is. A service (create_service) differs: only an owner or admin of its workspace, at the firm that offers it, puts a build online; it needs direct hosting; and while a build of it serves subscribers, a newer build goes online beside it, with a signing secret of its own, and takes over only after Mynt's conformance test passes on it (and, in Production, the other production checks). If it fails it is removed and the serving build, its offering and its listing are unchanged.",
-      inputSchema: { app_id: z.string(), build_id: z.string() },
-    },
-    async ({ app_id, build_id }) => {
+  // Puts a verified build online: deploy_app with a build the developer names, rollback_deploy with the build that was
+  // online before. One path, so who may and what the build must pass are the same for both.
+  const putOnline = async (app_id: string, build_id: string, rollback: { from_build_id: string | null } | null) => {
       if (!hosting.enabled) return fail("Hosting isn't configured on this deployment yet");
       const app = await memberApp(store, user, app_id);
       if (!app) return fail(`No app of yours with id '${app_id}'`);
@@ -196,46 +223,61 @@ export function registerHostingTools(server: McpServer, store: Store, user: User
           );
         }
       }
-      // A teammate's build of this app in its managed repository: the deployer gets the same access its builders have.
-      if (builds) await builds.ensureManagedConnection(user.id, app_id, found.build.repository).catch(() => undefined);
-      // Hosting fetches the source through the developer's connection to the repository: only once an admin approved it.
+      // On a Mynt that keeps images, a build goes online by its release: the images Mynt built once, signed and
+      // stored, checked now against Mynt's release key. Nothing is fetched from the repository and nothing is built.
+      let release: DeployRelease | null;
       try {
-        requireApproved(await connectionApproval(store.db, user.id, found.build.repository), found.build.repository);
+        release = await hosting.releaseFor(build_id);
       } catch (e) {
-        return fail((e as Error).message);
+        await store.audit(user.id, "deploy_app_refused", app_id, { reason: "release", build_id, workspace_id: app.workspace_id, ...(production ? { stage: "production" } : {}) });
+        return fail(`${(e as Error).message}. The build that is online stays as it is`);
+      }
+      if (rollback && !release) return fail("This Mynt keeps no images, so there is no stored release to put back. deploy_app with the earlier build builds it again on the app's machine");
+      if (!release) {
+        // A teammate's build of this app in its managed repository: the deployer gets the same access its builders have.
+        if (builds) await builds.ensureManagedConnection(user.id, app_id, found.build.repository).catch(() => undefined);
+        // The machine fetches the source through the developer's connection to the repository: only once an admin approved it.
+        try {
+          requireApproved(await connectionApproval(store.db, user.id, found.build.repository), found.build.repository);
+        } catch (e) {
+          return fail((e as Error).message);
+        }
       }
       // A live key only for a published app in Production (production gates real money); else sandbox.
       const environment = app.status === "published" && production ? "live" : "sandbox";
       let plan;
       try {
-        plan = await hosting.planSource(user.id, found.build.repository, found.build.commit_sha);
+        plan = release ? hosting.planRelease(release) : await hosting.planSource(user.id, found.build.repository, found.build.commit_sha);
       } catch (e) {
         return fail((e as Error).message);
       }
       if (plan.check?.errors.length) return fail(`Mynt can't host this compose file: ${plan.check.errors.join("; ")}`);
       if (plan.composeFile && !(hosting.provider && "direct" in hosting.provider)) return fail("Compose apps need direct hosting (Freestyle), which isn't configured here");
-      const egress = await egressFor(store, hosting, app_id);
+      const egress = await egressFor(store, hosting, app_id, !!release);
       const { key: runtimeKey, secret } = await store.createApiKey(user.id, { app_id, environment, label: "hosted runtime", allowed_origins: [] });
       // Sealed for the edge and never shown: the workspace's, not the deployer's (their leaving doesn't stop the app).
       await store.db.query("UPDATE financial_products.api_keys SET created_by = NULL, last_secret_issued_to = NULL WHERE id = $1", [runtimeKey.id]);
+      const what = { build_id, commit_sha: found.build.commit_sha, environment, ...(rollback ? { from_build_id: rollback.from_build_id } : {}), ...(release ? { release: release.release.images.map((i) => ({ service: i.service, archive_sha256: i.archive.sha256 })) } : {}) };
+      // What the caller sees of the release: each image's digests, never a link to the store.
+      const from = release ? { from: "Mynt's image store: the machine checks Mynt's signature and each image's sha256 before it starts anything", images: release.release.images.map((i) => ({ service: i.service, image_digest: i.image_id, archive_sha256: i.archive.sha256 })) } : { from: "built on the app's machine from the verified commit (this Mynt keeps no images)" };
       // A service with a build serving subscribers: this build goes online beside it, on a copy of its own with a
       // signing secret of its own, and takes over only once Mynt's test of it passes. The serving build, its offering
       // and its listing are untouched until then (and for good, if it fails).
       const serving = app.kind === "service" && isDirect(hosting.provider) ? await servingOffering(store, app_id) : null;
       if (serving) {
         const own = candidateSettings();
-        const copy = await hosting.deployCandidate(tenant, app, found.build, secret, environment === "sandbox", egress, plan, user.id, own.settings);
-        await store.audit(user.id, "deploy_app", app_id, { build_id, commit_sha: found.build.commit_sha, environment, beside: serving.app_build_id });
+        const copy = await hosting.deployCandidate(tenant, app, found.build, secret, environment === "sandbox", egress, plan, user.id, own.settings, release);
+        await store.audit(user.id, rollback ? "rollback_deploy" : "deploy_app", app_id, { ...what, beside: serving.app_build_id });
         const service = await serviceBuildBeside(store, app, serving, copy.id, build_id, own.sealed, user.id);
         const deployed = hosting.pending;
         hosting.pending = deployed.then(() => testCandidate(store, hosting, app, copy.id, vendors)).catch((e) => console.error(`Testing the new build of ${app_id}: ${(e as Error).name}`));
         const { id: _id, address_tag: _tag, error: _error, ...shown } = copy;
-        return json({ ...shown, beside_serving_build: serving.app_build_id, environment, egress, url: null, service });
+        return json({ ...shown, beside_serving_build: serving.app_build_id, environment, egress, url: null, release: from, service });
       }
       // A service is handed its vendor signing secret as a hosted setting (direct hosting only).
       const settings = isDirect(hosting.provider) ? await serviceSettings(store, app_id) : {};
-      const hosted = await hosting.deploy(tenant, app, found.build, secret, environment === "sandbox", egress, plan, user.id, settings);
-      await store.audit(user.id, "deploy_app", app_id, { build_id, commit_sha: found.build.commit_sha, environment });
+      const hosted = await hosting.deploy(tenant, app, found.build, secret, environment === "sandbox", egress, plan, user.id, settings, release);
+      await store.audit(user.id, rollback ? "rollback_deploy" : "deploy_app", app_id, what);
       // A service's offering follows the deploy: pointed at the hosted address, and off (needs conformance) until Mynt
       // has tested this build, which it does itself as soon as the build answers.
       const service = await serviceDeployed(store, hosting, app, build_id, user.id, vendors);
@@ -244,16 +286,50 @@ export function registerHostingTools(server: McpServer, store: Store, user: User
         hosting.pending = deployed.then(() => conformanceAfterDeploy(store, app, build_id, vendors)).catch((e) => console.error(`Conformance after deploying ${app_id}: ${(e as Error).name}`));
       }
       const domain = hosting.appDomain(app_id, "web", hosted.address_tag ?? null);
+      const { release: _online, ...row } = hosted;
       return json({
-        ...hosted,
+        ...row,
         environment,
         egress,
         url: domain ? `https://${domain}` : null,
         ...(hosted.services ? { services: hosted.services.map((x) => ({ ...x, url: x.domain ? `https://${x.domain}` : null })) } : {}),
+        release: from,
+        ...(rollback ? { rolled_back_from: rollback.from_build_id } : {}),
         ...(service ? { service } : {}),
       });
+  };
+
+  server.registerTool(
+    "deploy_app",
+    {
+      title: "Host an app",
+      description:
+        "Developer: run one of your apps on its own VM from a build Mynt verified (build_id from your coding-agent builds). The machine builds nothing: it runs the container images Mynt built once while verifying that build, signed and stored (get_build_release). Mynt hands it the signed release manifest, its public key and a link to each image archive that works for minutes; the machine checks the signature and each archive's sha256 against the manifest before it starts anything, and refuses on a mismatch, leaving what was online as it was. A build verified before Mynt kept images can't go online this way: start a new build with continue_from it. (On a Mynt with no image store, the machine fetches exactly that commit and builds it instead, and hosting_status says so.) Each Compose service listens on the port its mynt.port label names and is served publicly over HTTPS. Mynt gives the app a dedicated key (live once the app is in Production and published, else sandbox), added at the edge to its calls to Mynt and never stored on the VM. Deploying again with a newer build replaces it. Any member of the app's workspace deploys it in Idea and Staging. In Production only the workspace's owners and admins do, and a build goes online only if it passes the production checks that are about the build, read for that build: it is a build of this app that Mynt verified, its independent audit passed, it has no open critical or high audit findings, its own production code review is complete with no critical or high finding (ask first with request_production_review; an older build's review doesn't count) and, when the app moves value, a Mynt admin signed off that very build (ask first with request_promotion_signoff). Otherwise it is refused with the failing checks, in get_promotion_checks' words, and the build online stays as it is. A service (create_service) differs: only an owner or admin of its workspace, at the firm that offers it, puts a build online; it needs direct hosting; and while a build of it serves subscribers, a newer build goes online beside it, with a signing secret of its own, and takes over only after Mynt's conformance test passes on it (and, in Production, the other production checks). If it fails it is removed and the serving build, its offering and its listing are unchanged.",
+      inputSchema: { app_id: z.string(), build_id: z.string() },
+    },
+    async ({ app_id, build_id }) => putOnline(app_id, build_id, null),
+  );
+
+  server.registerTool(
+    "rollback_deploy",
+    {
+      title: "Put the previous build back online",
+      description:
+        "Developer: put back online the build that was online for this app before the one that is now. Nothing is built again: the machine runs the same image archives Mynt verified, signed and stored for that build, and checks Mynt's signature and each archive's sha256 before it starts anything. Mynt keeps the previous build's images for as long as the app is online, so there is always one build to go back to. Who may do it, and what the build must pass, are deploy_app's rules (in Production: the workspace's owners and admins, and the production checks about that build; a service's earlier build goes online beside the serving one and takes over only after Mynt's conformance test passes on it). Refused, with why, when no other build has been online, when that build's images are no longer stored or no longer verify, or on a Mynt that keeps no images. Rolling back again returns to the build you rolled back from. This is about what runs; rollback_app is a different tool, which restores an earlier release of the app's definition.",
+      inputSchema: { app_id: z.string() },
+    },
+    async ({ app_id }) => {
+      if (!hosting.enabled) return fail("Hosting isn't configured on this deployment yet");
+      const app = await memberApp(store, user, app_id);
+      if (!app) return fail(`No app of yours with id '${app_id}'`);
+      const now = (await hosting.hostedApps()).find((h) => h.app_id === app_id);
+      if (!now) return fail(`'${app_id}' isn't hosted, so there is nothing to roll back`);
+      const previous = await hosting.previousOnline(app_id);
+      if (!previous) return fail("No other build has been online for this app, so there is nothing to roll back to");
+      return putOnline(app_id, previous.build_id, { from_build_id: now.build_id });
     },
   );
+
 
   server.registerTool(
     "undeploy_app",

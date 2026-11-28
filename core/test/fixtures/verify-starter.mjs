@@ -40,6 +40,16 @@ writeFileSync(join(V, "verify.sh"), VERIFY_SCRIPT);
 writeFileSync(join(V, "disclosures.json"), "[]");
 const env = { ...process.env, MYNT_VERIFY_DIR: V, MYNT_VERIFY_APP: join(root, "app"), MYNT_VERIFY_AUDIT_SRC: join(root, "audit-src") };
 const started = Date.now();
+// --release: as on a Mynt that keeps images. The image stage runs first, on its own, and exports each image; the
+// checks then use that run. Afterwards the release is stored, signed, checked and loaded for real (release-starter.mjs).
+const release = args.includes("--release");
+if (release) {
+  const sh = (...a) => spawnSync("bash", [join(V, "verify.sh"), ...a], { env, stdio: ["ignore", "inherit", "inherit"] });
+  if (sh("--fetch", `file://${join(out, "app.tgz")}`, sha).status !== 0 || sh("--images", sha, String(2048 * 1024 * 1024)).status !== 0) {
+    console.error("Mynt's image stage didn't run");
+    process.exit(1);
+  }
+}
 const run = spawnSync("bash", [join(V, "verify.sh"), `file://${join(out, "app.tgz")}`, sha], { env, stdio: ["ignore", "inherit", "inherit"] });
 const seconds = Math.round((Date.now() - started) / 1000);
 
@@ -77,6 +87,13 @@ if (!report) console.log(`  no report was written\n${(read("images.log") ?? "").
 
 const by = new Map((report?.checks ?? []).map((c) => [c.name, c.status]));
 const bad = mustPass.filter((name) => by.get(name) !== "pass" && by.get(name) !== "warn");
+// The release: stored by digest, signed, checked with cosign, then loaded and started from its archives by Mynt's own
+// deploy script, which must also refuse a changed archive and a changed manifest.
+let releaseProblem = null;
+if (release && !bad.length) {
+  const { releaseStarter } = await import("./release-starter.mjs");
+  releaseProblem = await releaseStarter({ V, root, sha, images, checks: report?.checks ?? [], env }).catch((e) => e.message || String(e));
+}
 spawnSync("chmod", ["-R", "u+w", root]);
 rmSync(root, { recursive: true, force: true });
 if (bad.length) {
@@ -84,3 +101,8 @@ if (bad.length) {
   process.exit(1);
 }
 console.log(`\nNone of ${mustPass.join(", ")} failed.`);
+if (releaseProblem) {
+  console.error(`\nThe release: ${releaseProblem}`);
+  process.exit(1);
+}
+if (release) console.log("The release was stored by digest, signed, verified with cosign, and loaded and started from its archives; a changed archive and a changed manifest were refused.");

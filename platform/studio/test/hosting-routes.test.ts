@@ -149,7 +149,7 @@ describe("POST /api/apps/[appId]/hosting: Put online", () => {
     const order = fake.calls.map((c) => c.name);
     expect(order.indexOf("request_hosting")).toBeLessThan(order.indexOf("deploy_app"));
     expect(body.hosting["app"]).toMatchObject({ state: "deploying", buildId: "b2" });
-    expect(body.message).toMatch(/^Putting Cards online: Mynt's hosting fetches commit abcdef1 from octo\/cards/);
+    expect(body.message).toMatch(/^Putting Cards online from build \S+ \(commit abcdef1 of octo\/cards\): its machine checks and starts the build.s images/);
   });
 
   it("doesn't ask for hosting again when the workspace already has it", async () => {

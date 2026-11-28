@@ -3,9 +3,10 @@
 # the tag and the digest together (docker buildx imagetools inspect <image>:<tag> prints the digest).
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 # Caddy ships with a file capability to bind low ports; it listens on a high one, and with all capabilities
-# dropped and no-new-privileges the kernel won't exec a binary that asks for one, so strip it.
-# Alpine's security updates since the base image was built come first.
-RUN apk upgrade --no-cache && apk add --no-cache libcap && setcap -r /usr/bin/caddy && apk del libcap
+# dropped and no-new-privileges the kernel won't exec a binary that asks for one. The capability is an attribute of
+# the file, which a plain copy doesn't carry: the copy takes the original's place, and no package is installed to
+# do it. Alpine's security updates since the base image was built come first.
+RUN apk upgrade --no-cache && cp /usr/bin/caddy /usr/bin/caddy.plain && mv /usr/bin/caddy.plain /usr/bin/caddy
 COPY web/index.html web/status.js /srv/
 COPY web/Caddyfile /etc/caddy/Caddyfile
 # The container's filesystem is read-only (compose.yaml's x-hardening) and /tmp is its only writable place, so

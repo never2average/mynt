@@ -2,6 +2,8 @@
 // the product desk and its algorithm explorers, governance review, the connector), developers' hosting and the
 // server's backups. Read-only.
 import { confidentialHostStatus } from "./confidential/host.js";
+import { storedTotals } from "./build-releases.js";
+import { IMAGE_STORE_KEYS, IMAGE_STORE_SETTINGS, imageStoreMissing } from "./image-store.js";
 import { COVENANT_HOOK_ELIGIBLE } from "./covenant-schema.js";
 import { readFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -103,6 +105,19 @@ export async function opsStatus(db: Db, opts: { hours?: number; stuckMinutes?: n
     const spend = Number((await db.query(`SELECT coalesce(sum(cost_usd), 0) AS s FROM ${t} WHERE created_at >= date_trunc('month', now())`)).rows[0]?.s ?? 0);
     agents[r.name] = { last_hours: byStatus, failures, stuck: stuckRuns, spend_this_month_usd: Math.round(spend * 100) / 100 };
   }
+  // The image store (image-store.ts): whether Mynt builds once and deploys by digest, and what it holds. A store that
+  // is half set up keeps nothing, which is worth saying: builds go on being rebuilt on each app's machine.
+  const missing = imageStoreMissing();
+  const all = IMAGE_STORE_SETTINGS.length + IMAGE_STORE_KEYS.length;
+  const totals = await storedTotals(db);
+  const imageStore = {
+    status: missing.length === 0 ? "Image store: set up. Mynt builds each image once, signs it, and hosting runs it by digest" : "Image store: not set up. Mynt keeps no images, and hosting builds each app on its own machine from the verified commit",
+    missing,
+    builds_with_stored_images: totals.releases,
+    // Not measured when nothing is stored: never 0.
+    stored_bytes: totals.bytes,
+    attention: missing.length > 0 && missing.length < all ? `image store: half set up (${missing.join(", ")} missing), so no images are kept` : null,
+  };
   const hosting: Record<string, unknown> = {};
   if (await exists("hosting_tenants")) {
     hosting.tenants = Object.fromEntries(
@@ -290,6 +305,7 @@ export async function opsStatus(db: Db, opts: { hours?: number; stuckMinutes?: n
       const x = a as { failures: unknown[]; stuck: unknown[] };
       return [...(x.failures.length ? [`${name}: ${x.failures.length} failed in the last ${hours}h`] : []), ...(x.stuck.length ? [`${name}: ${x.stuck.length} running over ${stuck} min`] : [])];
     }),
+    ...(imageStore.attention ? [imageStore.attention] : []),
     ...((hosting.failed_tenants as unknown[] | undefined)?.length ? [`hosting: ${(hosting.failed_tenants as unknown[]).length} VM(s) failed to provision`] : []),
     ...((hosting.stopped_apps as unknown[] | undefined)?.length ? [`hosting: ${(hosting.stopped_apps as unknown[]).length} app(s) stopped`] : []),
     ...((hosting.stuck_deploys as unknown[] | undefined)?.length ? [`hosting: ${(hosting.stuck_deploys as unknown[]).length} deploy(s) running over 45 min`] : []),
@@ -314,7 +330,7 @@ export async function opsStatus(db: Db, opts: { hours?: number; stuckMinutes?: n
     ...(covenants.blocked_webhooks ? [`covenants: ${covenants.blocked_webhooks} firm webhook(s) blocked: their creator can no longer receive covenant alerts, so a member with the licence-provider role must create them again (list_firm_webhooks)`] : []),
     ...(covenantTimerIdle ? [`covenants: ${covenants.active_rules} rule(s), but the covenant timer ${covenants.timer_last_ran ? `last ran ${covenants.timer_last_ran}` : "has never run"}`] : []),
   ];
-  return { attention: attention.length ? attention : ["Nothing needs attention"], window_hours: hours, agents, hosting, vendors: { ...vendors, money_name_mismatches: moneyNameMismatches }, solana, product_health: productHealth, covenants, agreement_audits: { overdue: agreementAudits.audits, apps_flagged: agreementAudits.apps }, sla_breaches: { open: slaBreaches.open, agreements: slaBreaches.agreements }, workspaces: { failed_offboards: offboards, webhook_secrets_rotated_on_offboard: rotatedOnOffboard, org_missing: orgMissing, org_backfill_pending: backfillPending, org_sync: orgSync }, apps: { production_without_program_agreements: appsMissingAgreements }, risks: { overdue_reviews: risks.count, overdue: risks.risks }, risk_models: riskModels ? { overdue_validations: riskModels.count, overdue: riskModels.models, not_healthy: unhealthyModels ? unhealthyModels.count : null, unhealthy: unhealthyModels ? unhealthyModels.models : null } : null, backups: backups.section, confidential_host: confidentialHostStatus().status };
+  return { attention: attention.length ? attention : ["Nothing needs attention"], window_hours: hours, agents, hosting, vendors: { ...vendors, money_name_mismatches: moneyNameMismatches }, solana, product_health: productHealth, covenants, agreement_audits: { overdue: agreementAudits.audits, apps_flagged: agreementAudits.apps }, sla_breaches: { open: slaBreaches.open, agreements: slaBreaches.agreements }, workspaces: { failed_offboards: offboards, webhook_secrets_rotated_on_offboard: rotatedOnOffboard, org_missing: orgMissing, org_backfill_pending: backfillPending, org_sync: orgSync }, apps: { production_without_program_agreements: appsMissingAgreements }, risks: { overdue_reviews: risks.count, overdue: risks.risks }, risk_models: riskModels ? { overdue_validations: riskModels.count, overdue: riskModels.models, not_healthy: unhealthyModels ? unhealthyModels.count : null, unhealthy: unhealthyModels ? unhealthyModels.models : null } : null, backups: backups.section, confidential_host: confidentialHostStatus().status, image_store: imageStore };
 }
 
 export function registerOpsTools(server: McpServer, db: Db) {

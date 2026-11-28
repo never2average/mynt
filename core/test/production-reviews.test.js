@@ -344,7 +344,7 @@ test("a complete review with no critical or high finding passes the production c
   const b = await w.build(app.id);
   await readyForProduction(w, app, b);
   let r = await checks(w, app);
-  assert.deepEqual(r.data.checks.map((c) => c.id), ["build_verified", "audit_passed", "hosting_healthy", "licences", "program_agreements", "webhooks", "audit_findings", REVIEW, "program_gate"]);
+  assert.deepEqual(r.data.checks.map((c) => c.id), ["build_verified", "audit_passed", "hosting_healthy", "signed_images", "licences", "program_agreements", "webhooks", "audit_findings", REVIEW, "program_gate"]);
   assert.equal(check(r, REVIEW).label, "Production code review passed");
   assert.equal(check(r, REVIEW).status, "fail");
   assert.match(check(r, REVIEW).detail, new RegExp(`^No production code review of build ${b.slice(0, 8)} yet: an owner or admin of the workspace requests one`));
@@ -790,4 +790,68 @@ test("coverage is read from the report alone: what finished, what didn't and why
     not_reviewed: [{ workflow: "probe-cicd-env", kind: "time", reason: "ended at the time limit" }, { workflow: "other", kind: null, reason: null }],
     progress: [],
   });
+});
+
+test("the reviewer gets the pipeline's record too, written from what Mynt kept when it verified the build: nothing runs again, and a path is given only for a file that is there", async () => {
+  const { randomBytes } = await import("node:crypto");
+  process.env.MYNT_VAULT_KEY ??= randomBytes(32).toString("base64");
+  const { LocalConfidentialHost } = await import("../dist/confidential/local.js");
+  const { getRelease } = await import("../dist/build-releases.js");
+  const { giveRelease, memoryImageStore } = await import("./release-standins.js");
+  const { releaseKey, openEnvelope } = await import("../dist/release.js");
+  const w = await setup();
+  const app = await w.newApp();
+  // A build verified before Mynt kept its results: no record, as before.
+  const old = await w.build(app.id);
+  let r = await w.started(w.ana, app.id, old);
+  assert.ok(!r.sandbox.files.has(`${AUDIT}/job/pipeline-evidence.json`));
+  await w.finish(r.sid, clean);
+
+  // A build whose results Mynt kept: its checks, what produced each, and its signed release.
+  const images = memoryImageStore();
+  const host = new LocalConfidentialHost();
+  w.builds.confidential = host;
+  w.builds.imageStore = () => images;
+  const b = await w.build(app.id);
+  const readiness = [
+    { name: "tests", status: "pass", detail: "npm test passed" },
+    { name: "image_scan", status: "warn", detail: "no high or critical vulnerability this build's Dockerfiles can fix" },
+    { name: "release", status: "pass", detail: "2 image(s) built once" },
+  ];
+  const runs = [{ check: "tests", tool: "npm", tool_version: "10.9.2", command: "npm ci from the committed package-lock.json, then npm test", threshold: "the app's own test suite must pass", started_at: "2026-11-28T10:07:00Z", finished_at: "2026-11-28T10:08:00Z" }];
+  await w.pg.query("UPDATE financial_products.build_runs SET readiness = $2, pipeline_runs = $3 WHERE id = $1", [b, JSON.stringify(readiness), JSON.stringify(runs)]);
+  const report = await giveRelease(w.db, images, host, b, { appId: app.id });
+  const release = await getRelease(w.db, b);
+  // The reviewer's sandbox fetches each SBOM from the store and keeps it only if it is the one on record: here the
+  // api's arrives and the web's doesn't.
+  const exec = w.sandboxes.exec.bind(w.sandboxes);
+  w.sandboxes.exec = async (id, command, opts) => {
+    const out = await exec(id, command, opts);
+    return /sbom-images\/api\.cdx\.json && \[ "\$\(sha256sum/.test(command) ? { ...out, stdout: "kept\n" } : out;
+  };
+  r = await w.started(w.ana, app.id, b);
+  const e = JSON.parse(r.sandbox.files.get(`${AUDIT}/job/pipeline-evidence.json`));
+  assert.deepEqual([e.kind, e.build_id], ["mynt.pipeline-evidence", b]);
+  assert.match(e.record_of, /^What Mynt kept when it verified this build on \d{4}-\d\d-\d\d, in another sandbox\. None of these checks ran again here; each row is the result on record\./);
+  assert.deepEqual(e.gates.map((g) => [g.check, g.result]), [["tests", "pass"], ["image_scan", "warn"], ["release", "pass"]]);
+  assert.deepEqual([e.gates[0].tool, e.gates[0].tool_version, e.gates[0].command], ["npm", "10.9.2", runs[0].command]);
+  assert.deepEqual(e.gates[1].exceptions.map((x) => x.id), ["no-fix-available", "publisher-compiled"], "the policy's written exceptions, as for a build's audit");
+  assert.equal(e.sbom.source, null, "the source's SBOM wasn't kept, and the record doesn't pretend it is here");
+  // The release: the signed files are in this sandbox where the record says, and verify; the archives are not.
+  const key = await releaseKey(host);
+  assert.equal(r.sandbox.files.get(e.release.manifest.path), release.manifest);
+  assert.equal(r.sandbox.files.get(e.release.signature.public_key_path), key.pem);
+  assert.ok(openEnvelope(key, JSON.parse(r.sandbox.files.get(e.release.provenance.path))));
+  assert.equal(e.release.verification_summary.result, "PASSED");
+  assert.ok(openEnvelope(key, JSON.parse(r.sandbox.files.get(e.release.verification_summary.path))));
+  assert.deepEqual(e.release.images.map((i) => [i.service, i.archive.sha256, i.archive.path, i.signed]), report.images.map((i) => [i.service, i.archive.sha256, null, true]));
+  assert.match(e.release.images[0].archive.in, /^Mynt's image store, under the sha256 above; not in this sandbox$/);
+  // Each SBOM is fetched with a link that expires and checked against its sha256; only one that passed has a path.
+  const fetched = r.sandbox.commands.map((c) => c.command).filter((c) => c.includes("sbom-images/"));
+  assert.equal(fetched.length, 2);
+  assert.match(fetched[0], new RegExp(`curl -fsSL 'https://images\\.example/bucket/builds/${b}/api\\.cdx\\.json\\?X-Amz-Expires=600&.*sha256sum .*= "${report.images[0].sbom.sha256}" \\] && echo kept \\|\\| rm -f`));
+  assert.deepEqual(e.release.images.map((i) => i.sbom.path), [`${V}/sbom-images/api.cdx.json`, null]);
+  assert.deepEqual(e.images.map((i) => [i.service, i.sbom.path, "archive" in i]), [["api", `${V}/sbom-images/api.cdx.json`, false], ["web", null, false]]);
+  // The reviewer's own instructions say what the file is for a review.
+  assert.match(r.sandbox.files.get(`${AUDIT}/CLAUDE.md`), /A production code review gets the same file, written from what Mynt kept when it verified the build/);
 });

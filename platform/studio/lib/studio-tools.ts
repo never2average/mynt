@@ -584,6 +584,8 @@ export const STUDIO_TOOLS = {
   // builds
   list_builds: z.object({ status: z.string().max(40).optional(), app_id: id.optional(), workspace_id: workspaceId.optional() }).strict(),
   get_build: z.object({ build_id: id }).strict(),
+  // A build's release (reading only): the images Mynt built once, their digests, signatures, scans and SBOMs.
+  get_build_release: z.object({ build_id: id }).strict(),
   get_build_activity: z
     .object({ build_id: id, limit: z.number().int().min(1).max(200).optional(), after: z.number().int().min(0).optional(), text_deltas: z.boolean().optional(), reasoning: z.boolean().optional() })
     .strict(),

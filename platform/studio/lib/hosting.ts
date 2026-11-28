@@ -5,6 +5,8 @@
 // from one build Mynt verified and pushed). The app's Mynt key is added at Mynt's edge to the app's
 // calls, never stored on the app's machine.
 
+import { onlineFrom, type OnlineRelease } from "./build-release";
+
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -37,6 +39,8 @@ export type AppOnline = {
   commitSha: string | null;
   /** Why it stopped, in Mynt's words (the end of its deploy log), when it did. */
   error: string | null;
+  /** What runs, by digest, when Mynt says (lib/build-release.ts); absent when it doesn't, or nothing is online. */
+  release?: OnlineRelease;
 };
 
 export type WorkspaceHosting = {
@@ -68,10 +72,11 @@ export function fromHostingStatus(reply: unknown, appId: string): WorkspaceHosti
   const url = httpsAddress(h.url) ?? services.map((s) => httpsAddress(s.url)).find((u) => u !== null) ?? null;
   const status = str(h.status);
   const state: OnlineState = status === "running" ? "online" : status === "deploying" ? "deploying" : "not_online";
+  const release = state === "not_online" ? null : onlineFrom(h.online);
   return {
     on: !!tenant,
     status: tenant ? str(tenant.status) : null,
-    app: { state, url: state === "online" ? url : null, buildId: str(h.build_id), commitSha: str(h.commit_sha), error: state === "not_online" ? cleanError(h.error) : null },
+    app: { state, url: state === "online" ? url : null, buildId: str(h.build_id), commitSha: str(h.commit_sha), error: state === "not_online" ? cleanError(h.error) : null, ...(release ? { release } : {}) },
   };
 }
 
@@ -128,7 +133,8 @@ export const NO_REPOSITORY =
 
 /** The sheet's words for what Put online does. */
 export const WHAT_HAPPENS = [
-  "Mynt's hosting fetches exactly this commit, builds it and starts it on the app's own machine.",
+  "Mynt's hosting runs the container images Mynt built once and signed when it verified this build. The app's own machine builds nothing: it checks Mynt's signature and each image's digest before it starts them, and refuses if one doesn't match.",
+  "On a Mynt that keeps no images, the machine fetches exactly this commit and builds it instead; the sheet says which it was once the app is online.",
   "The app gets its own public address, shown here once it answers.",
   "The app's Mynt key is added at Mynt's edge to the app's calls to Mynt. It is never stored on the app's machine.",
   "The app uses a sandbox key until it's in Production and published.",

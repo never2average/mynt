@@ -112,6 +112,14 @@ test("in the enclave: locked until init or unlock; init returns only the wrapped
   const seed = randomBytes(32);
   const key = (await kh.handle("POST", "/v1/seal", "mynt-core", { purpose: "signing-key", plaintext: b64u(seed) })).sealed;
   const signed = await kh.handle("POST", "/v1/sign", "mynt-core", { key: { sealed: key }, message: b64u("m") });
+  // The release signer, derived from the root too: it signs what Mynt's server hands it (a build's release), only for
+  // the caller the policy names, and its public half is a caller's to read.
+  const edKey = (x) => createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" });
+  const release = await kh.handle("POST", "/v1/sign", "mynt-core", { key: { name: "release-signer" }, message: b64u("m") });
+  assert.ok(verify(null, Buffer.from("m"), edKey(release.public_key), Buffer.from(release.signature, "hex")));
+  assert.deepEqual(await kh.handle("GET", "/v1/public-key", "mynt-core", null, new URLSearchParams({ name: "release-signer" })), { public_key: release.public_key });
+  assert.notEqual(release.public_key, attester.public_key);
+  await assert.rejects(kh.handle("POST", "/v1/sign", "someone-else", { key: { name: "release-signer" }, message: b64u("m") }), refusedWith("not_allowed"));
 
   // The enclave restarts (nothing survives) and gets the same root back: the same keys, the same sealed values.
   const { kh: again } = await nitroKeyhouse({ kms });
@@ -119,6 +127,7 @@ test("in the enclave: locked until init or unlock; init returns only the wrapped
   assert.equal(Buffer.from((await again.handle("POST", "/v1/unseal", "mynt-core", { purpose: "secret", sealed })).plaintext, "base64url").toString(), "value");
   assert.deepEqual(await again.handle("GET", "/v1/public-key", "mynt-core", null, new URLSearchParams({ name: "health-attester" })), attester);
   const signedAgain = await again.handle("POST", "/v1/sign", "mynt-core", { key: { sealed: key }, message: b64u("m") });
+  assert.equal((await again.handle("POST", "/v1/sign", "mynt-core", { key: { name: "release-signer" }, message: b64u("m") })).public_key, release.public_key, "the same release key after a restart");
   assert.equal(signedAgain.public_key, signed.public_key);
   assert.ok(verify(null, Buffer.from("m"), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: signed.public_key }, format: "jwk" }), Buffer.from(signedAgain.signature, "hex")));
 });
@@ -134,6 +143,7 @@ test("an attestation is the module's document: the caller's nonce, the keys' bin
   // What the parent handed the enclave is part of what's attested: the key, its region, and the client authority.
   assert.deepEqual(a.keys.config, { kms_key: KEY_ARN, region: "us-east-1", client_ca_sha256: CA_SHA256 });
   assert.ok(a.keys.signing["health-attester"] && a.keys.ingest_public_key);
+  assert.ok(a.keys.signing["release-signer"], "the release key's public half is bound into the attestation too");
   const fields = nsm.issued.at(-1);
   assert.equal(Buffer.from(fields.nonce).toString(), nonce);
   assert.equal(Buffer.from(fields.userData).toString(), keysNonce(a.keys));

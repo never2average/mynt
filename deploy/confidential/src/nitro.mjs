@@ -181,7 +181,9 @@ export function nitroPlatform({ kms, nsm, region, keyArn, clientCaSha256 }) {
   return {
     host: "aws-nitro",
     tag: "ne",
-    signingNames: ["health-attester"],
+    // health-attester signs only the health check's own report; release-signer signs the releases Mynt's server hands
+    // over (a build's image digests and provenance), as policy.json allows.
+    signingNames: ["health-attester", "release-signer"],
     derivedSigning: true,
     config: { kms_key: keyArn, region, client_ca_sha256: clientCaSha256 },
     async attest(nonce, keys, tlsSpki) {

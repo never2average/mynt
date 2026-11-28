@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { HostingService } from "../dist/hosting.js";
@@ -1084,6 +1084,295 @@ test("an app in Production: only owners and admins change what is online or run 
 
     // Taking it offline: an owner or admin.
     assert.equal((await call(ben, "undeploy_app", { app_id: w.app.id })).data.hosted, false);
+  } finally {
+    w.close();
+  }
+});
+
+// ---- build once, deploy by digest: a Mynt with an image store runs releases and never builds on a machine ----
+
+// A direct-hosting world that keeps images: the store is in memory, signing is the local confidential host's, and
+// each deploy job runs Mynt's own deploy script for real on a stand-in machine (release-standins.js).
+async function releaseWorld() {
+  process.env.MYNT_VAULT_KEY ??= randomBytes(32).toString("base64");
+  const { LocalConfidentialHost } = await import("../dist/confidential/local.js");
+  const { BUILD_RELEASES_DDL, getRelease } = await import("../dist/build-releases.js");
+  const { giveRelease, memoryImageStore, releaseMachine, runJobsOn } = await import("./release-standins.js");
+  const { installReleaseSigner, releaseKey } = await import("../dist/release.js");
+  const store = memoryImageStore();
+  const machine = releaseMachine(store);
+  const provider = runJobsOn(fakeDirect(), machine);
+  const w = await world({ provider, config: { ...CONFIG, gatewayEndpoint: "", gatewayPublicKey: "", gatewayIp: "", appsDomain: null } });
+  const host = new LocalConfidentialHost();
+  await w.store.db.exec(BUILD_RELEASES_DDL);
+  w.hosting.confidential = host;
+  w.hosting.imageStore = () => store;
+  installReleaseSigner(host);
+  // Nothing may be read from the repository for a release: the stand-in for GitHub refuses to be asked.
+  w.hosting.githubFetch = async () => assert.fail("a release deploy read the repository");
+  const released = async (sha, opts = {}) => {
+    const id = await w.build("succeeded", sha);
+    const report = await giveRelease(w.store.db, store, host, id, { appId: w.app.id, ...opts });
+    return { id, report };
+  };
+  const online = async () => (await w.call(w.dev, "hosting_status")).data.apps[0];
+  return { ...w, provider, machine, images: store, host, key: await releaseKey(host), released, online, getRelease: (id) => getRelease(w.store.db, id), close: () => (machine.cleanup(), installReleaseSigner(null), w.close()) };
+}
+const BUILD_HOSTS = ["api.github.com", "codeload.github.com", "registry-1.docker.io", "auth.docker.io", "registry.npmjs.org", "pypi.org"];
+
+test("an app goes online from its release: the machine builds nothing, checks Mynt's signature and each digest, and reaches the image store only while it deploys", async () => {
+  const w = await releaseWorld();
+  try {
+    const { call, dev, provider } = w;
+    await call(dev, "request_hosting");
+    const { id, report } = await w.released("a".repeat(40));
+    const deployed = (await call(dev, "deploy_app", { app_id: w.app.id, build_id: id })).data;
+    assert.equal(deployed.status, "deploying", JSON.stringify(deployed));
+    // What the developer is told: where the images come from and their digests; never a link to the store.
+    assert.match(deployed.release.from, /^Mynt's image store: the machine checks Mynt's signature and each image's sha256 before it starts anything$/);
+    assert.deepEqual(deployed.release.images, report.images.map((i) => ({ service: i.service, image_digest: i.image_id, archive_sha256: i.archive.sha256 })));
+    assert.ok(!JSON.stringify(deployed).includes("X-Amz") && !JSON.stringify(deployed).includes("images.example"));
+    assert.ok(!deployed.egress.some((h) => BUILD_HOSTS.includes(h)), "no build hosts: nothing is built or pulled");
+    await w.hosting.pending;
+
+    // The job: Mynt's release script, with the signed manifest, the signature, the public key and one link per archive.
+    const job = provider.lastJob;
+    assert.ok(!("SOURCE_TOKEN" in job) && !("SOURCE_URL" in job) && !("SHA" in job), "no source, and no token for it");
+    assert.ok(!/docker (compose .*)?build|--build\b|git |tarball/.test(job.JOB_SCRIPT.replace("--no-build", "")), "the script builds nothing");
+    const release = await w.getRelease(id);
+    assert.equal(job.RELEASE_MANIFEST, release.manifest);
+    assert.equal(job.RELEASE_SIGNATURE, release.manifest_signature.signature);
+    assert.equal(job.RELEASE_PUBLIC_KEY, w.key.pem);
+    assert.equal(job.MYNT_API_KEY, "mynt_test_injected_at_edge", "the app's key is still added at the edge, never on the machine");
+    const lines = job.RELEASE_IMAGES.split("\n").map((l) => l.split(" "));
+    assert.deepEqual(lines.map(([sum, file, tag]) => [sum, file, tag]), report.images.map((i) => [i.archive.sha256, i.archive.file, `mynt-release/${i.name}:${i.archive.sha256.slice(0, 16)}`]));
+    // Each link is to one archive of this release, and stops working in twenty minutes.
+    assert.deepEqual(w.images.links.map((l) => [l.key, l.ttlSeconds]), report.images.map((i) => [`images/sha256/${i.archive.sha256}.tar.gz`, 1200]));
+    // The Compose file the machine runs is the verified one, pointed at the loaded images: never built, never pulled.
+    const compose = JSON.parse(job.COMPOSE_TEXT);
+    assert.deepEqual(Object.fromEntries(Object.entries(compose.services).map(([name, s]) => [name, [s.image, s.pull_policy, "build" in s]])), {
+      api: [`mynt-release/api:${report.images[0].archive.sha256.slice(0, 16)}`, "never", false],
+      web: [`mynt-release/web:${report.images[1].archive.sha256.slice(0, 16)}`, "never", false],
+    });
+    assert.equal(compose.services.api.environment.MYNT_API_KEY, "${MYNT_API_KEY:-}", "the app's own settings are as its Compose file wrote them");
+
+    // The machine really ran it: openssl verified the signature, each archive was hashed, loaded and tagged, then started.
+    const run = w.machine.runs.at(-1);
+    assert.equal(run.status, 0, run.output);
+    assert.match(run.output, /^verified Mynt's signature on the release manifest$/m);
+    assert.equal(run.calls.filter((c) => c.startsWith("curl ")).length, 2);
+    assert.equal(run.calls.filter((c) => c.startsWith("docker load")).length, 2);
+    assert.ok(run.calls.some((c) => /^docker compose -p mynt-app-[0-9a-f]{8} .* up -d --no-build --pull never /.test(c)));
+    assert.ok(!run.calls.some((c) => /^docker (build|pull)\b/.test(c)));
+
+    // Egress: the image store's host only while the deploy ran; afterwards Mynt and the products' hosts, nothing else.
+    const vm = `vm-mynt-a-${w.app.id.slice(0, 8)}`;
+    const history = provider.egressHistory.filter(([v]) => v === vm).map(([, hosts]) => hosts);
+    assert.ok(history.some((hosts) => hosts.includes("images.example")), "allowed during the deploy");
+    assert.deepEqual(provider.egress.get(vm), ["bank.example.com"], "and dropped when it ended");
+    assert.ok(!history.flat().some((h) => BUILD_HOSTS.includes(h)));
+
+    // What is online, by digest, as the machine reported it.
+    const app = await w.online();
+    assert.equal(app.status, "running");
+    assert.deepEqual([app.online.from, app.online.build_id, app.online.release_key_id], ["image_store", id, w.key.key_id]);
+    assert.ok(Date.parse(app.online.signature_verified_on_machine_at) > 0);
+    assert.deepEqual(app.online.images.map((i) => [i.service, i.image_digest, i.archive_sha256, i.archive_bytes]), report.images.map((i) => [i.service, i.image_id, i.archive.sha256, i.archive.size]));
+    for (const i of app.online.images) assert.match(i.loaded_image_id, /^sha256:[0-9a-f]{64}$/);
+    assert.equal(app.rollback_to, null);
+    assert.ok(!("release" in app), "the raw record isn't shown");
+    const audit = (await w.store.db.query("SELECT details FROM financial_products.audit_log WHERE action = 'deploy_app' ORDER BY created_at DESC LIMIT 1")).rows[0].details;
+    assert.deepEqual(audit.release, report.images.map((i) => ({ service: i.service, archive_sha256: i.archive.sha256 })));
+  } finally {
+    w.close();
+  }
+});
+
+test("a release that doesn't verify never starts: a swapped archive is refused on the machine, an altered record or an unreleased build before any machine is asked", async () => {
+  const w = await releaseWorld();
+  try {
+    const { call, dev, provider } = w;
+    await call(dev, "request_hosting");
+    const first = await w.released("a".repeat(40));
+    await call(dev, "deploy_app", { app_id: w.app.id, build_id: first.id });
+    await w.hosting.pending;
+    assert.equal((await w.online()).status, "running");
+    const routes = new Map(provider.routes);
+
+    // The archive in the store is no longer the bytes Mynt signed for: the machine fetches it, hashes it and refuses.
+    const next = await w.released("b".repeat(40), { seed: "next" });
+    const webKey = `images/sha256/${next.report.images[1].archive.sha256}.tar.gz`;
+    w.images.objects.set(webKey, { bytes: Buffer.from("not the image Mynt verified"), at: new Date() });
+    await call(dev, "deploy_app", { app_id: w.app.id, build_id: next.id });
+    await w.hosting.pending;
+    const run = w.machine.runs.at(-1);
+    assert.equal(run.status, 43, run.output);
+    assert.ok(!run.calls.some((c) => /^docker (compose|run|rm)\b/.test(c)), "nothing was stopped or started");
+    const refused = await w.online();
+    assert.equal(refused.status, "stopped");
+    assert.match(refused.error, /^The machine refused the release and started nothing: web\.tar\.gz hashes to [0-9a-f]{64}, not the [0-9a-f]{64} the signed manifest lists$/);
+    assert.ok(!refused.error.includes("X-Amz"), "no link in what is shown");
+    assert.deepEqual(new Map(provider.routes), routes, "the routes are as they were");
+    assert.deepEqual(provider.egress.get(`vm-mynt-a-${w.app.id.slice(0, 8)}`), ["bank.example.com"], "the store is off the allowlist again after a refusal");
+
+    // Before any machine is asked: Mynt checks the release against its own key each time.
+    const asked = provider.calls.length;
+    const refusal = async (buildId) => (await call(dev, "deploy_app", { app_id: w.app.id, build_id: buildId })).data.error;
+    // A build verified before Mynt kept images.
+    const old = await w.build("succeeded", "c".repeat(40));
+    assert.match(await refusal(old), /^Build [0-9a-f]{8} has no stored images: it was verified before Mynt built images once and kept them\. Start a new build with continue_from this build; .*The build that is online stays as it is$/);
+    // A build that was signed but didn't end verified: no verification summary.
+    const unreleased = await w.released("d".repeat(40), { released: false });
+    assert.match(await refusal(unreleased.id), /can't go online from Mynt's image store: it has no verification summary signed by Mynt \(the build didn't end verified\)/);
+    // The record was altered after signing (another image's digest written in).
+    const altered = await w.released("e".repeat(40), { seed: "altered" });
+    await w.store.db.query("UPDATE financial_products.build_releases SET images = jsonb_set(images, '{0,archive,sha256}', to_jsonb($2::text)) WHERE build_id = $1", [altered.id, "f".repeat(64)]);
+    assert.match(await refusal(altered.id), /its manifest doesn't list the files on record; its provenance doesn't name api's archive/);
+    // Its images were removed by retention.
+    const removed = await w.released("9".repeat(40), { seed: "removed" });
+    await w.store.db.query("UPDATE financial_products.build_releases SET collected_at = '2026-12-01', collected_reason = 'not online' WHERE build_id = $1", [removed.id]);
+    assert.match(await refusal(removed.id), /its images were removed from Mynt's image store on 2026-12-01 \(not online\)\. Start a new build with continue_from this build/);
+    assert.equal(provider.calls.length, asked, "no machine was asked for anything");
+    const refusedRows = (await w.store.db.query("SELECT details FROM financial_products.audit_log WHERE action = 'deploy_app_refused' ORDER BY created_at")).rows.map((r) => r.details.reason);
+    assert.deepEqual(refusedRows, ["release", "release", "release", "release"]);
+    // And hosting itself won't build on a machine once it keeps images, whoever calls it.
+    const tenant = await w.hosting.tenantOfWorkspace((await w.store.db.query("SELECT workspace_id::text AS ws FROM financial_products.apps WHERE id = $1", [w.app.id])).rows[0].ws);
+    await assert.rejects(w.hosting.deploy(tenant, w.app, { id: old, repository: "dev/saver", commit_sha: "c".repeat(40) }, "k", true), /runs releases from its image store: a build goes online by its release, never by building on the machine/);
+  } finally {
+    w.close();
+  }
+});
+
+test("rollback_deploy puts the previous build back from its stored release, without building; retention keeps it while the app is online", async () => {
+  const w = await releaseWorld();
+  try {
+    const { call, dev, provider } = w;
+    await call(dev, "request_hosting");
+    assert.match((await call(dev, "rollback_deploy", { app_id: w.app.id })).data.error, /isn't hosted, so there is nothing to roll back/);
+    const one = await w.released("a".repeat(40), { seed: "one" });
+    await call(dev, "deploy_app", { app_id: w.app.id, build_id: one.id });
+    await w.hosting.pending;
+    assert.match((await call(dev, "rollback_deploy", { app_id: w.app.id })).data.error, /^No other build has been online for this app, so there is nothing to roll back to$/);
+    const two = await w.released("b".repeat(40), { seed: "two" });
+    await call(dev, "deploy_app", { app_id: w.app.id, build_id: two.id });
+    await w.hosting.pending;
+    let app = await w.online();
+    assert.deepEqual([app.build_id, app.rollback_to], [two.id, one.id]);
+
+    // Retention, with both builds long past their days: the one online and the one before it stay.
+    const { collectImages } = await import("../dist/build-releases.js");
+    await w.store.db.exec("ALTER TABLE financial_products.build_runs ADD COLUMN IF NOT EXISTS finished_at timestamptz; ALTER TABLE financial_products.build_runs ADD COLUMN IF NOT EXISTS updated_at timestamptz; ALTER TABLE financial_products.build_runs ADD COLUMN IF NOT EXISTS created_at timestamptz");
+    await w.store.db.query("UPDATE financial_products.build_runs SET finished_at = now() - interval '90 days', updated_at = now() - interval '90 days'");
+    const three = await w.released("c".repeat(40), { seed: "three" }); // newer, verified, never online
+    await w.store.db.query("UPDATE financial_products.build_runs SET finished_at = now(), updated_at = now() WHERE id = $1", [three.id]);
+    assert.deepEqual((await collectImages(w.store.db, w.images, { keepDays: 14 })).releases_collected, []);
+
+    const links = w.images.links.length;
+    const back = (await call(dev, "rollback_deploy", { app_id: w.app.id })).data;
+    assert.deepEqual([back.build_id, back.rolled_back_from, back.status], [one.id, two.id, "deploying"], JSON.stringify(back));
+    assert.deepEqual(back.release.images.map((i) => i.archive_sha256), one.report.images.map((i) => i.archive.sha256));
+    await w.hosting.pending;
+    // The same archives Mynt stored for that build, fetched and verified again; nothing built.
+    assert.equal(provider.lastJob.RELEASE_MANIFEST, (await w.getRelease(one.id)).manifest);
+    assert.deepEqual(w.images.links.slice(links).map((l) => l.key), one.report.images.map((i) => `images/sha256/${i.archive.sha256}.tar.gz`));
+    const run = w.machine.runs.at(-1);
+    assert.equal(run.status, 0, run.output);
+    assert.ok(!run.calls.some((c) => /^docker (build|pull)\b/.test(c)));
+    app = await w.online();
+    assert.deepEqual([app.status, app.build_id, app.online.build_id, app.rollback_to], ["running", one.id, one.id, two.id], "rolling back again would return to the build rolled back from");
+    assert.deepEqual((await w.hosting.onlineHistory(w.app.id)).map((h) => [h.build_id, h.how, h.from_image_store]), [[one.id, "deploy", true], [two.id, "deploy", true], [one.id, "deploy", true]]);
+    const audit = (await w.store.db.query("SELECT action, details FROM financial_products.audit_log WHERE action = 'rollback_deploy'")).rows;
+    assert.deepEqual(audit.map((a) => [a.details.build_id, a.details.from_build_id]), [[one.id, two.id]]);
+
+    // The build to go back to has lost its images: refused, with what to do, and what is online stays.
+    await w.store.db.query("UPDATE financial_products.build_releases SET collected_at = '2026-12-01', collected_reason = 'not online' WHERE build_id = $1", [two.id]);
+    const stuck = (await call(dev, "rollback_deploy", { app_id: w.app.id })).data.error;
+    assert.match(stuck, /its images were removed from Mynt's image store on 2026-12-01.*The build that is online stays as it is$/);
+    assert.equal((await w.online()).build_id, one.id);
+  } finally {
+    w.close();
+  }
+});
+
+test("a Compose file that needs files from the repository can't run from a release, and says which; services behind a profile are left out", async () => {
+  const { releaseCompose } = await import("../dist/compose.js");
+  const text = `
+x-hardening: &hardening
+  read_only: true
+  cap_drop: ["ALL"]
+services:
+  api:
+    <<: *hardening
+    build: { context: ., dockerfile: api/Dockerfile }
+    environment: { PORT: "3000", KEY: "\${MYNT_API_KEY:?set it}" }
+    depends_on: { db: { condition: service_healthy }, mobile: { condition: service_started } }
+    labels: { mynt.expose: "api", mynt.port: "3000" }
+  db:
+    image: postgres:17-alpine
+    volumes: ["data:/var/lib/postgresql/data"]
+  mobile:
+    build: { context: ., dockerfile: mobile/Dockerfile }
+    profiles: ["mobile"]
+volumes: { data: {} }
+`;
+  const ok = releaseCompose(text, { api: "mynt-release/api:1111", db: "mynt-release/db:2222" });
+  assert.deepEqual(ok.errors, []);
+  const doc = JSON.parse(ok.text);
+  assert.deepEqual(Object.keys(doc.services), ["api", "db"], "the profile-only service isn't started, so it isn't there");
+  assert.deepEqual(doc.services.api, {
+    read_only: true,
+    cap_drop: ["ALL"],
+    environment: { PORT: "3000", KEY: "${MYNT_API_KEY:?set it}" },
+    depends_on: { db: { condition: "service_healthy" } },
+    labels: { "mynt.expose": "api", "mynt.port": "3000" },
+    image: "mynt-release/api:1111",
+    pull_policy: "never",
+  });
+  // An image the app pulls is run from its stored archive too: never pulled on the machine.
+  assert.deepEqual([doc.services.db.image, doc.services.db.pull_policy, doc.services.db.volumes], ["mynt-release/db:2222", "never", ["data:/var/lib/postgresql/data"]]);
+  assert.deepEqual(doc.volumes, { data: {} });
+  assert.deepEqual(releaseCompose(text, { api: "x" }).errors, ["db: the build's release has no image for this service"]);
+  const files = releaseCompose(`services:\n  api:\n    image: x\n    env_file: .env\nconfigs:\n  c:\n    file: ./c.json\nsecrets:\n  s:\n    file: ./s.txt\n`, { api: "t" }).errors;
+  assert.equal(files.length, 3);
+  assert.match(files[0], /^api: env_file isn't available on Mynt's hosting \(the machine runs the verified images, without the source\): put the values under environment$/);
+  assert.match(files[1], /^configs\.c: a config read from a file isn't available/);
+  assert.match(files[2], /^secrets\.s: a secret read from a file isn't available/);
+});
+
+test("the gateway mode's agent verifies a release before it loads it, and its policy carries a link that expires instead of a build", async () => {
+  const w = await world();
+  const { LocalConfidentialHost } = await import("../dist/confidential/local.js");
+  const { BUILD_RELEASES_DDL } = await import("../dist/build-releases.js");
+  const { giveRelease, memoryImageStore } = await import("./release-standins.js");
+  process.env.MYNT_VAULT_KEY ??= randomBytes(32).toString("base64");
+  try {
+    const { call, dev, api } = w;
+    const images = memoryImageStore();
+    const host = new LocalConfidentialHost();
+    await w.store.db.exec(BUILD_RELEASES_DDL);
+    w.hosting.confidential = host;
+    w.hosting.imageStore = () => images;
+    await call(dev, "request_hosting");
+    const [, spec] = w.provider.calls.find(([c]) => c === "create");
+    // The agent: signature first, then the archive's sha256 against the signed manifest, and only then docker load.
+    const agent = spec.userData;
+    const verifyAt = agent.indexOf("openssl pkeyutl -verify -pubin");
+    assert.ok(verifyAt > 0 && verifyAt < agent.indexOf('grep -qxF "$SUM  $FILE"') && agent.indexOf('grep -qxF "$SUM  $FILE"') < agent.indexOf('docker load -i "$D/image"'));
+    assert.match(agent, /refused the release of \$NAME: its signature or its archive's sha256 didn't verify/);
+    assert.match(agent, /apt-get install -yq docker\.io wireguard-tools jq curl openssl/);
+    const token = spec.userData.match(/\\"token\\":\\"([A-Za-z0-9_-]+)\\"/)[1];
+    const reg = await api("POST", "/v1/hosting/bootstrap", null, { token, wg_public_key: WG_KEY });
+    const id = await w.build("succeeded");
+    const report = await giveRelease(w.store.db, images, host, id, { appId: w.app.id, services: ["app"], compose: false });
+    const deployed = (await call(dev, "deploy_app", { app_id: w.app.id, build_id: id })).data;
+    assert.ok(deployed.egress.includes("images.example") && !deployed.egress.includes("registry-1.docker.io"), "through the gateway's proxy: the image store, and no build hosts");
+    const policy = (await api("GET", "/v1/hosting/policy", reg.body.agent_token)).body;
+    const r = policy.apps[0].release;
+    assert.deepEqual([r.image.file, r.image.sha256], ["app.tar.gz", report.images[0].archive.sha256]);
+    assert.match(r.image.url, /^https:\/\/images\.example\/bucket\/images\/sha256\/[0-9a-f]{64}\.tar\.gz\?X-Amz-Expires=1200&/);
+    assert.match(r.public_key, /^-----BEGIN PUBLIC KEY-----/);
+    assert.ok(r.manifest.includes(`${report.images[0].archive.sha256}  app.tar.gz\n`));
+    assert.equal((await call(dev, "hosting_status")).data.apps[0].online.from, "image_store");
   } finally {
     w.close();
   }

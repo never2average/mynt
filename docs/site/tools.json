@@ -22,13 +22,13 @@
       "id": "builds",
       "title": "Builds",
       "summary": "Coding-agent builds that Mynt verifies outside the agent's sandbox, and the repositories they push to.",
-      "tools": 27
+      "tools": 28
     },
     {
       "id": "hosting",
       "title": "Hosting",
       "summary": "Host verified apps on isolated machines, with their logs, domains and modules.",
-      "tools": 15
+      "tools": 16
     },
     {
       "id": "runtime",
@@ -122,7 +122,7 @@
     {
       "role": "developer",
       "summary": "the builder role, under its other name: builds apps (keys, webhooks, SDKs, journeys, GTM campaigns) with coding agents Mynt verifies and hosts, and composes and publishes products too. The same tools as innovator. Also a consumer.",
-      "tools": 270,
+      "tools": 272,
       "get_started": [
         {
           "tool": "list_buildable_products",
@@ -149,7 +149,7 @@
     {
       "role": "innovator",
       "summary": "the builder role: composes, tests, publishes and versions financial products from regulated primitives, decides who may build on them, and builds apps on them. Needn't be licensed: a licence provider can sponsor a product under its licences. The same tools as developer. Also a consumer.",
-      "tools": 270,
+      "tools": 272,
       "get_started": [
         {
           "tool": "create_entity",
@@ -257,7 +257,7 @@
     {
       "role": "admin",
       "summary": "runs Mynt itself: regions, the regulatory model, product categories, service types, take rates, invites and oversight. Also holds the builder, vendor and licence-provider roles (except the licence-provider tools that act as a member of the firm itself), but not the liquidity-provider role.",
-      "tools": 450,
+      "tools": 452,
       "get_started": [
         {
           "tool": "define_region",
@@ -7657,7 +7657,7 @@
     {
       "name": "deploy_app",
       "title": "Host an app",
-      "description": "Developer: run one of your apps on its own VM from a build Mynt verified (build_id from your coding-agent builds). The VM fetches exactly that commit, builds it and runs it; each Compose service listens on the port its mynt.port label names and is served publicly over HTTPS. Mynt gives the app a dedicated key (live once the app is in Production and published, else sandbox), added at the edge to its calls to Mynt and never stored on the VM. Deploying again with a newer build replaces it. Any member of the app's workspace deploys it in Idea and Staging. In Production only the workspace's owners and admins do, and a build goes online only if it passes the production checks that are about the build, read for that build: it is a build of this app that Mynt verified, its independent audit passed, it has no open critical or high audit findings, its own production code review is complete with no critical or high finding (ask first with request_production_review; an older build's review doesn't count) and, when the app moves value, a Mynt admin signed off that very build (ask first with request_promotion_signoff). Otherwise it is refused with the failing checks, in get_promotion_checks' words, and the build online stays as it is. A service (create_service) differs: only an owner or admin of its workspace, at the firm that offers it, puts a build online; it needs direct hosting; and while a build of it serves subscribers, a newer build goes online beside it, with a signing secret of its own, and takes over only after Mynt's conformance test passes on it (and, in Production, the other production checks). If it fails it is removed and the serving build, its offering and its listing are unchanged.",
+      "description": "Developer: run one of your apps on its own VM from a build Mynt verified (build_id from your coding-agent builds). The machine builds nothing: it runs the container images Mynt built once while verifying that build, signed and stored (get_build_release). Mynt hands it the signed release manifest, its public key and a link to each image archive that works for minutes; the machine checks the signature and each archive's sha256 against the manifest before it starts anything, and refuses on a mismatch, leaving what was online as it was. A build verified before Mynt kept images can't go online this way: start a new build with continue_from it. (On a Mynt with no image store, the machine fetches exactly that commit and builds it instead, and hosting_status says so.) Each Compose service listens on the port its mynt.port label names and is served publicly over HTTPS. Mynt gives the app a dedicated key (live once the app is in Production and published, else sandbox), added at the edge to its calls to Mynt and never stored on the VM. Deploying again with a newer build replaces it. Any member of the app's workspace deploys it in Idea and Staging. In Production only the workspace's owners and admins do, and a build goes online only if it passes the production checks that are about the build, read for that build: it is a build of this app that Mynt verified, its independent audit passed, it has no open critical or high audit findings, its own production code review is complete with no critical or high finding (ask first with request_production_review; an older build's review doesn't count) and, when the app moves value, a Mynt admin signed off that very build (ask first with request_promotion_signoff). Otherwise it is refused with the failing checks, in get_promotion_checks' words, and the build online stays as it is. A service (create_service) differs: only an owner or admin of its workspace, at the firm that offers it, puts a build online; it needs direct hosting; and while a build of it serves subscribers, a newer build goes online beside it, with a signing secret of its own, and takes over only after Mynt's conformance test passes on it (and, in Production, the other production checks). If it fails it is removed and the serving build, its offering and its listing are unchanged.",
       "area": "hosting",
       "roles": [
         "developer",
@@ -8364,6 +8364,36 @@
           "reasoning": {
             "default": false,
             "description": "Also return the agent's reasoning, scrubbed of secrets as its messages are: `thinking` entries, and with text_deltas its words as it thinks (thinking_delta entries, tied to their `thinking` entry by `stream`)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "build_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_build_release",
+      "title": "A build's signed release",
+      "description": "Developer: what Mynt built once while verifying a build and what it signed about it. Each container image with its digest, the sha256 and size of its stored archive, whether Mynt's signature on it verifies, its scan and its SBOM; and, with documents: true, the release's own files, so it can be checked without Mynt: the manifest (sha256sum format) and its signature, the SLSA provenance statement and the verification summary (in-toto, DSSE envelopes), Mynt's public release key, the cosign commands that check them, and a link to each image's SBOM that works for ten minutes. A build made before Mynt kept images, or on a Mynt with no image store, has no release: it says so.",
+      "area": "builds",
+      "roles": [
+        "developer",
+        "innovator",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string"
+          },
+          "documents": {
+            "default": false,
+            "description": "Also return the signed files themselves",
             "type": "boolean"
           }
         },
@@ -9673,7 +9703,7 @@
     {
       "name": "hosting_status",
       "title": "Your hosting",
-      "description": "Developer: a workspace's hosting: its status, the apps it hosts (at which verified commit, on which port) and the public address of each app and service.",
+      "description": "Developer: a workspace's hosting: its status, the apps it hosts (from which verified build, on which port) and the public address of each app and service. For each app, `online` says what runs: from Mynt's image store, each image's digest and the sha256 of its archive, as the machine verified and loaded them (with when it checked Mynt's signature); or built on the machine from the verified commit, on a Mynt that keeps no images or for an app deployed before it did. `rollback_to` is the build rollback_deploy would put back, when there is one.",
       "area": "hosting",
       "roles": [
         "developer",
@@ -14526,6 +14556,8 @@
               "TURNKEY_API_PRIVATE_KEY",
               "SIGNWELL_API_KEY",
               "SIGNWELL_WEBHOOK_ID",
+              "IMAGE_STORE_ACCESS_KEY_ID",
+              "IMAGE_STORE_SECRET_ACCESS_KEY",
               "MYNT_PSEUDONYM_SECRET"
             ]
           },
@@ -16228,6 +16260,31 @@
       }
     },
     {
+      "name": "rollback_deploy",
+      "title": "Put the previous build back online",
+      "description": "Developer: put back online the build that was online for this app before the one that is now. Nothing is built again: the machine runs the same image archives Mynt verified, signed and stored for that build, and checks Mynt's signature and each archive's sha256 before it starts anything. Mynt keeps the previous build's images for as long as the app is online, so there is always one build to go back to. Who may do it, and what the build must pass, are deploy_app's rules (in Production: the workspace's owners and admins, and the production checks about that build; a service's earlier build goes online beside the serving one and takes over only after Mynt's conformance test passes on it). Refused, with why, when no other build has been online, when that build's images are no longer stored or no longer verify, or on a Mynt that keeps no images. Rolling back again returns to the build you rolled back from. This is about what runs; rollback_app is a different tool, which restores an earlier release of the app's definition.",
+      "area": "hosting",
+      "roles": [
+        "developer",
+        "innovator",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "rotate_api_key",
       "title": "Rotate an API key",
       "description": "Developer: replace a key's secret. The old secret stops working at once; the new one is shown once.",
@@ -17271,6 +17328,8 @@
               "TURNKEY_API_PRIVATE_KEY",
               "SIGNWELL_API_KEY",
               "SIGNWELL_WEBHOOK_ID",
+              "IMAGE_STORE_ACCESS_KEY_ID",
+              "IMAGE_STORE_SECRET_ACCESS_KEY",
               "MYNT_PSEUDONYM_SECRET"
             ]
           },
@@ -17332,7 +17391,12 @@
               "PRODUCTION_REVIEW_MINUTES",
               "PRODUCTION_REVIEW_CAP_USD",
               "PRODUCTION_REVIEW_WORKSPACE_MONTHLY",
-              "PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD"
+              "PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD",
+              "IMAGE_STORE_ENDPOINT",
+              "IMAGE_STORE_BUCKET",
+              "IMAGE_STORE_REGION",
+              "IMAGE_MAX_MB",
+              "IMAGE_KEEP_DAYS"
             ]
           },
           "value": {

@@ -663,14 +663,18 @@ jobs:
       - name: api, web and mobile compile
         working-directory: core/starter
         run: |
-          npm install --no-audit --no-fund
+          # The starter's committed lockfile must be the one its manifests ask for: npm ci refuses anything else.
+          # (After changing a dependency of the starter or of a generated SDK, scaffold it, run
+          # `npm install --package-lock-only` there and commit the result as templates/mynt-app/package-lock.json.)
+          test -f package-lock.json
+          npm ci --no-audit --no-fund
           npm run build -w mynt-sdk
           npm run build -w mynt-sdk-react-native
           npm run typecheck -w api
           npm run build -w web
           npm run typecheck -w mobile
       - name: The starter passes its dependency gate (the command Mynt's verification runs on every build)
-        # npm audit --omit=dev --audit-level=high over api, web and mobile, on the lockfile the install just wrote.
+        # npm audit --omit=dev --audit-level=high over api, web and mobile, on the starter's committed lockfile.
         working-directory: core/starter
         run: npm run audit
       - name: Every app kind scaffolds, and its api, web and mobile compile
@@ -694,14 +698,14 @@ jobs:
         run: |
           node test/fixtures/generate-service-contract.mjs service-contract.json
           python3 workspaces/coding-build/scripts/scaffold_app.py service-starter --service service-contract.json
-          (cd service-starter && npm install --no-audit --no-fund && npm run build && npm test && npm run audit)
+          (cd service-starter && test -f package-lock.json && npm ci --no-audit --no-fund && npm run build && npm test && npm run audit)
           export MYNT_VENDOR_SIGNING_SECRET="$(node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))')"
           (cd service-starter/api && PORT=38471 node dist/server.js) &
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:38471/api/healthz >/dev/null 2>&1 && break; sleep 0.5; done
           node test/fixtures/service-conformance.mjs http://127.0.0.1:38471 service-contract.json
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' http://127.0.0.1:38471/mynt/services/identity_verification)" = 401
           kill %1
-          # Its images build from the digest-pinned bases, with the lockfile the install wrote.
+          # Its images build from the digest-pinned bases, with the committed lockfile (npm ci; there is no unlocked install).
           (cd service-starter && rm -rf node_modules api/node_modules api/dist && docker compose build)
           rm -rf service-starter service-contract.json
       - name: The live preview starts (dev_preview.sh) and serves the app and its api, on any host name
@@ -741,12 +745,27 @@ jobs:
           curl -fsS -o /dev/null -w '%{content_type}' http://127.0.0.1:8080/v1/products | grep -q text/html
           docker compose --profile mobile exec -T mobile wget -qO- http://127.0.0.1:8081/ | grep -qi '<!doctype html>'
           docker compose --profile mobile down -v
-      - name: A fresh starter gets through Mynt's own checks (secrets, dependency audit, static scan, SBOM, image scan)
-        # verify.sh exactly as a build's verification runs it, on the starter as scaffolded with its lockfile: the
-        # pinned scanners are fetched and hash-checked, the images Mynt's hosting would start are built from the
-        # packaged source, listed (SBOM) and scanned. Prints every check with its tool and time, and each image's
-        # scan; fails when one of the named checks fails. A template change that would block every build stops here.
-        run: node test/fixtures/verify-starter.mjs starter
+      - name: Without a lockfile the starter's images don't build, and a variant without one is told to write it
+        run: |
+          python3 workspaces/coding-build/scripts/scaffold_app.py unlocked --sdk sdk-out --no-mobile | tee unlocked.txt
+          grep -q "run npm install and commit the lockfile" unlocked.txt
+          test ! -f unlocked/package-lock.json
+          if grep -q '"/mobile"' unlocked/.github/dependabot.yml; then echo "the update configuration names a part this app doesn't have"; exit 1; fi
+          if (cd unlocked && MYNT_API_KEY=mynt_test_ci MYNT_API_ORIGIN=https://mynt.example docker compose build api) >unlocked.log 2>&1; then echo "the image built without a lockfile"; exit 1; fi
+          grep -qi "npm ci" unlocked.log
+          rm -rf unlocked unlocked.txt unlocked.log
+      - name: A fresh starter gets through Mynt's own checks, and its release is stored by digest, signed, verified with cosign and loaded for real
+        # verify.sh exactly as a build's verification runs it on a Mynt that keeps images, on the starter as scaffolded
+        # with its lockfile. First the image stage on its own: the images Mynt's hosting starts are built once from
+        # the packaged source, listed (SBOM), scanned and exported. Then every check, with the pinned scanners fetched
+        # and hash-checked. Prints every check with its tool and time, and each image's scan; fails when one of the
+        # named checks fails. A template change that would block every build stops here.
+        # Then the release (test/fixtures/release-starter.mjs): Mynt's own code stores each archive under the sha256
+        # it takes, signs the manifest and the SLSA provenance, and the pinned cosign verifies both with the public
+        # key. The images are removed from the engine, and Mynt's deploy script (the one an app's machine runs) checks
+        # the signature with openssl and each archive's digest, loads them and starts the app, whose containers must
+        # run exactly the image digests that were verified. A changed manifest and a changed archive must be refused.
+        run: node test/fixtures/verify-starter.mjs starter --release
   # Generates every device SDK for a defined product and compiles the native ones with their own toolchains.
   client-sdks:
     needs: changes

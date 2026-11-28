@@ -361,6 +361,8 @@ const WORKSPACE = [
   "set_app_repository",
   "request_hosting",
   "deploy_app",
+  // the build that was online before, put back from its stored, signed images (hosting-tools.ts)
+  "rollback_deploy",
   "undeploy_app",
   "app_status",
   "app_logs",

@@ -270,6 +270,8 @@ See [Coding-agent builds](reference/apps-and-builds.md#coding-agent-builds) and 
 
 `core/src/hosting.ts` deploys only builds that passed Mynt's verification.
 
+- **Build once, deploy by digest.** With an image store set up (`core/src/image-store.ts`; the adapter for S3-compatible object storage is in `core/src/image-stores/`), the images a build ships are built once in the verification sandbox, stored under the SHA-256 Mynt's server takes of each archive, listed in a manifest Mynt signs, and described by a signed SLSA provenance statement (`core/src/build-releases.ts`, `core/src/release.ts`; the key is `release-signer`, held by the confidential host). An app's machine builds nothing: it is handed the signed manifest, the public key and a short-lived link per archive, checks the signature and each digest, and only then starts anything. Without an image store, the machine builds the verified commit, as before.
+
 - **Direct hosting** (`core/src/freestyle.ts` is the adapter): one VM per app. Compose services run under gVisor, read-only, with no capabilities and with CPU and memory limits (`core/src/compose.ts`). Outbound access is only to the app's allow-list (`egressFor` in `core/src/hosting-tools.ts`). Each service gets a public HTTPS route.
 - **The key is never on the VM.** The hosting provider's edge adds the app's key on the way out, from a rule only Mynt writes. Mynt honours it only next to the placeholder and never on `/v1/client/*`. That is why an app must never forward callers' requests to Mynt's server-side routes.
 - **Gateway mode** (legacy): one VM per builder, reachable only over WireGuard to a gateway on Mynt's host (`deploy/host/hosting-gateway.sh`). The VM's agent talks to `/v1/hosting/*`.

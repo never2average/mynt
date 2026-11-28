@@ -32,6 +32,8 @@ const MYNT_PATHS = [
   "/llms-full.txt",
   "/.well-known/oauth-protected-resource/mcp",
   "/.well-known/oauth-authorization-server",
+  "/.well-known/mynt-release-key.pem",
+  "/.well-known/mynt-release-key.json",
   "/v1",
   "/v1/client/offers",
   "/v1/client_sessions",

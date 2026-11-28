@@ -559,6 +559,9 @@ export class ProductionReviewService {
         await this.finish(r, "failed", { problem: "source", reason: `Mynt couldn't fetch the commit build ${short(r.build_id)} pushed (${clip(redact((copy.stderr || copy.stdout || "no output").trim(), [token]), 200)})`, next_step: REVIEW_NEXT.source });
         return;
       }
+      // The pipeline's record for this build, from what Mynt kept when it verified it (nothing runs again): the
+      // reviewer reads it as a build's auditor reads the one written beside it. A build Mynt kept no results for has none.
+      await this.builds.writeStoredPipelineEvidence(String(r.build_id), sid).catch((e) => console.error(`Pipeline record for review ${id}: ${(e as Error).name}`));
       const agentToken = `mynt_agent_${randomBytes(24).toString("base64url")}`;
       await this.update(id, { token_hash: hashToken(agentToken) });
       const job = auditorJob({ maxwellRepo: this.builds.config.maxwellRepo, maxwellCommit: (r.tool_commit as string | null) ?? this.builds.config.maxwellCommit }, { workflows, minutes, budgetUsd: capUsd, model: r.model as string, attempt: 1, attempts: 1 });

@@ -671,6 +671,8 @@ The table's columns are Key, Used by, Source (Key vault, Server environment or N
 | `SIGNWELL_WEBHOOK_ID` | The e-signature webhook's id, which verifies the service's events. Mynt sets it when it registers the webhook | E-signature | At once |
 | `CLERK_WEBHOOK_SECRET` | The sign-in provider's webhook secret | Workspace sync | At once |
 | `MYNT_PSEUDONYM_SECRET` | The key that turns product requesters into pseudonyms. Changing it changes every pseudonym | Product requests | At once |
+| `IMAGE_STORE_ACCESS_KEY_ID` | The id of the access key for the image store's bucket | Build verification and hosting | At once |
+| `IMAGE_STORE_SECRET_ACCESS_KEY` | That access key's secret. It signs Mynt's requests to the store and the short-lived links a machine gets; it never leaves Mynt's server | Build verification and hosting | At once |
 | `FREESTYLE_API_KEY` | The hosting and sandbox provider's key | Hosting and agent sandboxes | After a restart |
 | `BOAT_API_KEY` | The agent sandbox provider's key | Agent sandboxes | After a restart |
 | `HOSTING_DO_TOKEN` | The VM hosting provider's token | Hosting | After a restart |
@@ -729,6 +731,13 @@ The settings that aren't secrets (`core/src/platform-settings.ts`), one row each
 | `PRODUCTION_REVIEW_CAP_USD` | 60 | A number from 1 to 1000 |
 | `PRODUCTION_REVIEW_WORKSPACE_MONTHLY` | 4 | A whole number from 1 to 500 |
 | `PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD` | 200 | A number from 1 to 50000 |
+| `IMAGE_STORE_ENDPOINT` | Not set | An https address without a path |
+| `IMAGE_STORE_BUCKET` | Not set | A bucket name: 3 to 63 lower-case letters, digits, dots and dashes |
+| `IMAGE_STORE_REGION` | `us-east-1` | A region name: lower-case letters, digits and dashes |
+| `IMAGE_MAX_MB` | 2048 | A whole number from 16 to 5000 |
+| `IMAGE_KEEP_DAYS` | 14 | A whole number from 1 to 365 |
+
+The five `IMAGE_` settings, with the two image store keys in the key vault, turn on [build once, deploy by digest](apps-and-builds.md#build-once-the-release): with the address, the bucket and both keys set, the next build's images are stored and signed and hosting stops building on machines. Half set up counts as not set up, and `ops_status` names what is missing.
 
 The six `RED_TEAM_` settings choose [the red team's model backend](solana-programs.md#the-red-teams-model-backend). A setting with no default shows "Not set" until an admin or the server's environment sets it.
 

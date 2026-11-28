@@ -132,8 +132,10 @@ test("signing: the health attester is no signing oracle, whatever the policy say
   const { kh, kms } = await keyhouse();
   const msg = randomBytes(40);
   // The image's own policy doesn't list it, and its public half is all a caller gets.
-  assert.deepEqual(loadPolicy().callers["mynt-core"].sign, ["sealed"]);
-  assert.deepEqual(loadPolicy().callers["mynt-core"].public_key, ["health-attester"]);
+  // (release-signer is the one named key a caller may have sign: a build's release. This platform was given no such key.)
+  assert.deepEqual(loadPolicy().callers["mynt-core"].sign, ["sealed", "release-signer"]);
+  assert.deepEqual(loadPolicy().callers["mynt-core"].public_key, ["health-attester", "release-signer"]);
+  await assert.rejects(kh.handle("POST", "/v1/sign", "mynt-core", { key: { name: "release-signer" }, message: b64u(msg) }), refusedWith("unknown_key"));
   const before = kms.calls.length;
   await assert.rejects(kh.handle("POST", "/v1/sign", "mynt-core", { key: { name: "health-attester" }, message: b64u(msg) }), refusedWith("reserved_key"));
   assert.ok(!kms.calls.slice(before).some((c) => c[0] === "sign"), "KMS was never asked to sign");
