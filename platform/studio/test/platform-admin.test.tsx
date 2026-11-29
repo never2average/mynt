@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { clickAction, rowMenuItems } from "./row-menu";
+import { expectHeightChain } from "./table-box";
 
 // The platform admin at its own base path (/platform), in its own layout: the studio sidebar's "Platform admin" badge
 // above the account (Mynt admins only, expanded and collapsed), the platform admin's own sidebar and header (no studio
@@ -441,6 +442,23 @@ describe("the firms section's own tabs: Regulated firms and Licences", () => {
     cleanup()
     await show("tab=firms")
     expect(tabs()).toEqual([["Regulated firms", "true"], ["Licences", "false"]])
+  })
+
+  it("the page hands its height down to the table's box, the one scroller: the list, the Licences tab under its figures, and a firm's page under its card and tabs", async () => {
+    stub()
+    await show("")
+    expectHeightChain("the firms list")
+    expect(document.querySelector("[data-table-scroll]")!.hasAttribute("data-table-view")).toBe(true)
+    cleanup()
+    await show("tab=licences")
+    expectHeightChain("the Licences tab")
+    // The figures are above the box, not in it: they stay put while the rows scroll.
+    expect(document.querySelector("[data-table-scroll] [data-kpi]")).toBeNull()
+    cleanup()
+    await show("", FIRM)
+    expectHeightChain("a firm's page")
+    expect(document.querySelector("[data-table-scroll]")!.hasAttribute("data-detail-table")).toBe(true)
+    expect(document.querySelector("[data-table-scroll] [data-metadata-card]")).toBeNull()
   })
 
   it("?tab=licences shows the review queue: waiting for review first, its figures, filters, Export CSV, the firm linked, and the three actions posting to the existing route", async () => {

@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import type { Session } from "@/lib/session-store";
 import { ADMIN_TOOLS, parseAdminCall, parseStudioCall } from "@/lib/studio-tools";
+import { expectTableBox, tableBox } from "./table-box";
 
 // Platform admin → Platform settings: four tabs (Key vault, Operational settings, E-signature, Risk grading), each
 // ONE table under one toolbar, laid out to fit the page (short rows; the long text in the row's details), with no
@@ -162,8 +163,9 @@ const cells = (root: string) => [...document.querySelectorAll(`${root} tbody tr`
 const rowOf = (type: string) => document.querySelector(`[data-key-vault] tr[data-row="${type}"]`)!;
 const vault = () => lib.keyVaultFrom(KEYS)!;
 
-// One toolbar row over ONE table that fits the page (fixed layout, nothing in it scrolling down: the page scrolls),
-// with a pager; nothing card-like around it.
+// One toolbar row over ONE table that fits the page (fixed layout, in a box of the page's remaining height: its rows
+// scroll inside the box under a header row that stays put, and the page doesn't scroll), with a pager; nothing
+// card-like around it.
 function expectOneTable(root: string) {
   const el = document.querySelector(root)!;
   expect(el, root).not.toBeNull();
@@ -171,10 +173,9 @@ function expectOneTable(root: string) {
   expect(el.querySelectorAll("[data-toolbar]"), `${root}: one toolbar`).toHaveLength(1);
   expect(el.querySelectorAll("section, form, dl, h2, h3, [data-metadata-card], [data-slot=card], [data-admin-list] [data-admin-list]"), `${root}: no card sections or forms on the page`).toHaveLength(0);
   expect(el.className).toMatch(/\bflex-1\b/);
-  // Nothing between the page and the table is a scroll area of its own.
-  const list = el.querySelector("[data-admin-list]")!;
-  for (const box of [el, list, el.querySelector("[data-table-view]")!]) expect(box.className, `${root}: one scroll, the page's`).not.toMatch(/\bmin-h-0\b|overflow-(y-)?(auto|scroll)/);
-  expect(el.querySelector("[data-table-view]")!.className).toMatch(/\bshrink-0\b.*\bgrow\b/);
+  // One scroller, the table's box: the tab and its list pass the page's height down to it and scroll nothing themselves.
+  expectTableBox(tableBox(el), [el, el.querySelector("[data-admin-list]")], root);
+  expect(el.querySelector("[data-table-view]")).toBe(tableBox(el));
   // The table fits the page: a fixed layout, and no cell that asks for a minimum width or wraps.
   expect(el.querySelector("table")!.className).toContain("table-fixed");
   for (const cell of el.querySelectorAll("tbody td, tbody td *")) expect(String(cell.getAttribute("class") ?? ""), `${root}: one-line cells`).not.toMatch(/min-w-(?!0)|whitespace-normal/);

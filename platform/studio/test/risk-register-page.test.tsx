@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { useState } from "react";
 
 import { clickAction, rowMenuItems } from "./row-menu";
+import { expectTableBox, tableBox } from "./table-box";
 
 // The platform admin's Risk register (/platform/risk-register): seven risk-area tabs; each is ONE table fitted to the
 // page (a row holds what's scanned for; its category, inherent and control scores and its detail are in its details,
@@ -151,13 +152,10 @@ describe("the page", () => {
       expect(document.querySelectorAll("h1, h2, h3, section"), area).toHaveLength(0);
       expect(document.querySelector("[data-signal]"), area).toBeNull();
       expect(heads(document, TABLE), area).toEqual(["Risk", "Source", "Residual", "Owner", "Status", "Review by / When", "Actions"]);
-      // The page is the one thing that scrolls: the tab, the list and its table area grow with their rows (none is
-      // shrunk into a scroll area of its own), and the table is laid out to fit, every cell one line.
-      for (const sel of ["[data-platform-risk-register]", "[data-risk-register-area]", "[data-admin-list]", "[data-table-view]"]) {
-        expect(document.querySelector(sel)!.className, `${area} ${sel}`).not.toMatch(/min-h-0|overflow-(y-)?(auto|scroll)/);
-      }
-      expect(document.querySelector("[data-admin-list]")!.className).toContain("shrink-0");
-      expect(document.querySelector("[data-table-view]")!.className).toContain("grow");
+      // The table's box is the one thing that scrolls: the tab and the list pass the page's height down to it, its
+      // rows scroll inside it under a header row that stays put, and the table is laid out to fit, every cell one line.
+      expectTableBox(tableBox(), ["[data-platform-risk-register]", "[data-risk-register-area]", "[data-admin-list]"].map((sel) => document.querySelector(sel)), area);
+      expect(tableBox()).toBe(document.querySelector("[data-table-view]"));
       expect(document.querySelector("table")!.className).toContain("table-fixed");
       for (const el of document.querySelectorAll("table *")) expect(String(el.getAttribute("class") ?? ""), area).not.toMatch(/min-w-(?!0)|max-w-|whitespace-normal/);
       // Owner and Review by / When give way on a narrow page.

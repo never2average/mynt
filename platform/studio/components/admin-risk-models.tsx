@@ -20,7 +20,7 @@ import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Archive, ClipboardCheck, Link2, Pencil, Plus } from "lucide-react"
 
-import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, WRAP, type RowAction } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, TABLE_FRAME, useAdminAction, useAdminData, WRAP, type RowAction } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { RiskAreaTabs, useAreaInAddress } from "@/components/risk-area-tabs"
@@ -646,7 +646,7 @@ export function RiskModelDetailView({
           <div className="flex flex-col gap-4 p-3" data-model-definition>
             <section className="flex flex-col gap-1">
               <h3 className="text-sm font-semibold">Method</h3>
-              <div className="overflow-hidden rounded-lg border">
+              <div className={TABLE_FRAME}>
                 <AdminTable
                   head={["Part", "What it says"]}
                   cols={["w-32", WRAP]}
@@ -660,19 +660,19 @@ export function RiskModelDetailView({
             </section>
             <section className="flex flex-col gap-1" data-model-inputs>
               <h3 className="text-sm font-semibold">Inputs</h3>
-              <div className="overflow-hidden rounded-lg border">
+              <div className={TABLE_FRAME}>
                 <AdminTable head={["Input", "Description", "Source"]} cols={["w-[25%]", WRAP, "w-[25%]"]} rows={model.inputs.map((x) => [x.name, x.description ?? "—", x.source ?? "—"])} empty="No inputs listed." />
               </div>
             </section>
             <section className="flex flex-col gap-1" data-model-outputs>
               <h3 className="text-sm font-semibold">Outputs</h3>
-              <div className="overflow-hidden rounded-lg border">
+              <div className={TABLE_FRAME}>
                 <AdminTable head={["Output", "Description"]} cols={["w-[30%]", WRAP]} rows={model.outputs.map((x) => [x.name, x.description ?? "—"])} empty="No outputs listed." />
               </div>
             </section>
             <section className="flex flex-col gap-1" data-model-thresholds>
               <h3 className="text-sm font-semibold">Thresholds</h3>
-              <div className="overflow-hidden rounded-lg border">
+              <div className={TABLE_FRAME}>
                 <AdminTable head={["Threshold", "Value", "What happens"]} cols={["w-[30%]", "w-[20%]", WRAP]} rows={model.thresholds.map((x) => [x.name, x.value, x.meaning ?? "—"])} empty="No thresholds listed." />
               </div>
             </section>

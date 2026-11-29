@@ -2,13 +2,15 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 
-import { ACTIONS, AdminList, AdminPeek, AdminSheet, AdminTable, HIDE, RowActions } from "@/components/admin-kit";
+import { ACTIONS, AdminDetail, AdminList, AdminPeek, AdminSheet, AdminTable, FILLS, HIDE, RowActions, TABLE_AREA } from "@/components/admin-kit";
 
 import { clickAction, closeRowMenu, openRowMenu, rowMenuButton, rowMenuItems } from "./row-menu";
+import { expectTableBox, tableBox } from "./table-box";
 
 // The platform admin's tables (components/admin-kit.tsx): a row's actions are ONE "more" menu at the end of the row,
 // each item a label; a click on the row opens its details; and a table with `cols` is laid out to fit its page
-// (fixed layout, one-line cells cut short with their text in a title, nothing inside the page scrolling down).
+// (fixed layout, one-line cells cut short with their text in a title) in a box of the page's remaining height, the
+// one scroller: its rows scroll inside it under a header row that stays put.
 
 beforeAll(() => {
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
@@ -195,21 +197,57 @@ describe("a table laid out to fit its page", () => {
     expect(document.querySelector("td")!.getAttribute("title")).toBeNull();
   });
 
-  it("nothing in a list scrolls down: the table area grows with its rows and the page scrolls", () => {
+  it("a list's table is one box of the page's remaining height: its rows scroll inside it, its header row stays put, and the toolbar and pager are outside it", () => {
     render(
       <AdminList id="t" search="" onSearch={() => undefined} searchLabel="Search" page={1} pages={1} total={3} onPage={() => undefined}>
         <Rows />
       </AdminList>,
     );
     const list = document.querySelector('[data-admin-list="t"]')!;
-    const area = document.querySelector("[data-table-view]")!;
-    for (const el of [list, area]) {
-      // Never shrunk into its own scroll area (shrink-0), and no overflow that scrolls.
-      expect(el.className).toContain("shrink-0");
-      expect(el.className).not.toMatch(/overflow-(y-)?(auto|scroll)|min-h-0|\bflex-1\b/);
-    }
-    // The list is the container the hiding columns measure.
+    const box = document.querySelector("[data-table-view]")!;
+    expect(tableBox()).toBe(box);
+    expectTableBox(box, [list], "a list");
+    expect(box.className).toBe(TABLE_AREA);
+    // The toolbar, the box and the pager, in that order, are the list's own children: only the box scrolls, so the
+    // other two stay where they are.
+    expect([...list.children].map((el) => (el.hasAttribute("data-toolbar") ? "toolbar" : el === box ? "box" : el.hasAttribute("data-pager") ? "pager" : "?"))).toEqual(["toolbar", "box", "pager"]);
+    expect(box.querySelector("[data-toolbar], [data-pager]")).toBeNull();
+    // The header row is in the box, sticky, and its cells draw their own bottom line (a collapsed table's border
+    // scrolls away from under a sticky row).
+    const head = box.querySelector("thead")!;
+    expect(head.hasAttribute("data-sticky-head")).toBe(true);
+    expect(head.className).toContain("[&_th]:shadow-[inset_0_-1px_0_var(--border)]");
+    // The list is the container the hiding columns measure, and passes the page's height down (FILLS).
     expect(list.className).toContain("@container/main");
+    for (const c of FILLS.split(" ")) expect(list.className.split(" ")).toContain(c);
+  });
+
+  it("a detail's tab is the same box, under its card and tabs", () => {
+    render(
+      <AdminDetail backLabel="Back" onBack={() => undefined} title="A firm" fields={[["Status", "Active"]]} tabs={[{ id: "members", label: "Members" }]} tab="members" onTab={() => undefined}>
+        <Rows />
+      </AdminDetail>,
+    );
+    const detail = document.querySelector("[data-admin-detail]")!;
+    const box = document.querySelector("[data-detail-table]")!;
+    expect(tableBox()).toBe(box);
+    expectTableBox(box, [detail], "a detail");
+    expect(box.parentElement).toBe(detail);
+    expect(detail.lastElementChild).toBe(box);
+    expect(box.querySelector("[data-metadata-card], [role=tablist], [data-back]")).toBeNull();
+  });
+
+  it("a table that isn't in a box (a card's, a sheet's) has no scroller of its own", () => {
+    render(
+      <AdminSheet open id="s" title="History" description="Every version." onClose={() => undefined}>
+        <Rows />
+      </AdminSheet>,
+    );
+    const sheet = document.querySelector('[data-admin-sheet="s"]')!;
+    expect(sheet.querySelector("[data-table-scroll]")).toBeNull();
+    // The sheet's own body is what scrolls.
+    expect(sheet.className.split(" ")).toContain("overflow-y-auto");
+    for (const el of sheet.querySelectorAll("*")) expect(String(el.getAttribute("class") ?? "")).not.toMatch(/(^|\s)overflow(-y)?-(auto|scroll)(\s|$)/);
   });
 });
 
