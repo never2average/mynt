@@ -36,6 +36,9 @@ export function PlatformSection({ tab, id }: { tab: AdminTab; id: string | null 
   const settingsTab = settingsTabOf(query?.get("tab"))
   // Audit trails opens on the tab its address names (/platform/audit?tab=reviews), the audit log otherwise.
   const auditView = auditViewOf(query?.get("tab"))
+  // The page is as tall as the window under the header (min-h-0 flex-1) and hands that height down: a list's table
+  // is a box of what's left, and its rows scroll inside it (components/admin-kit.tsx, "The height chain"). The page's
+  // own overflow-y-auto is for the Overview's cards, and the last resort in a window too short for a table.
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-admin-page data-platform-section={tab}>
       <div className="@container/main flex w-full flex-1 flex-col gap-4 p-4 lg:gap-5 lg:p-6">

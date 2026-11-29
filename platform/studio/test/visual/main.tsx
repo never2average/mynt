@@ -43,6 +43,8 @@ import { appProductsFrom, fromAgreements, fromCustomers, fromPnl as appPnl } fro
 import type { Draft } from "@/lib/earn";
 import { registerFrom, signalsFrom } from "@/lib/risk-register";
 import { PlatformShell } from "@/components/platform-shell";
+import FirmPage from "@/app/(studio)/firm/page";
+import VendorPage from "@/app/(studio)/vendor/page";
 
 import { PLATFORM_SCREENS, platformApi } from "./platform";
 
@@ -491,6 +493,9 @@ const SCREENS: Record<string, { path: string; render: () => React.ReactNode }> =
   connect: { path: "/connect", render: () => <ConnectGuide /> },
   new: { path: "/new", render: () => <NewAppPage /> },
   app: { path: "/a1", render: () => <AppBuilder /> },
+  // My firm and My services: the studio's own pages on the platform admin's list (components/admin-kit.tsx AdminList).
+  "my-firm": { path: "/firm", render: () => <FirmPage /> },
+  "my-services": { path: "/vendor", render: () => <VendorPage /> },
 };
 
 // A platform admin screen (./platform.tsx) is in the platform admin's own shell, not the studio's.

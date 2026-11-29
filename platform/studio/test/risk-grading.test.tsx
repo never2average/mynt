@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { clickAction, openRowMenu, rowMenuItems } from "./row-menu";
+import { expectTableBox, tableBox } from "./table-box";
 import type { Session } from "@/lib/session-store";
 import { ADMIN_TOOLS, parseAdminCall } from "@/lib/studio-tools";
 
@@ -113,9 +114,8 @@ describe("the tab is one table", () => {
     expect(root.querySelectorAll("[data-toolbar]")).toHaveLength(1);
     expect(root.querySelectorAll("section, [data-metadata-card], [data-slot=card], h2, h3, form")).toHaveLength(0);
     expect(root.className).toContain("flex-1");
-    // The page is the one scroller: nothing here shrinks into a scroll area of its own, and the table is laid out to fit.
-    for (const box of [root, root.querySelector("[data-admin-list]")!, root.querySelector("[data-table-view]")!]) expect(box.className).not.toMatch(/\bmin-h-0\b|overflow-(y-)?(auto|scroll)/);
-    expect(root.querySelector("[data-table-view]")!.className).toMatch(/\bshrink-0\b.*\bgrow\b/);
+    // The table's box is the one scroller: the tab and its list pass the page's height down to it, and the table is laid out to fit.
+    expectTableBox(tableBox(root), [root, root.querySelector("[data-admin-list]")], "risk grading");
     expect(root.querySelector("table")!.className).toContain("table-fixed");
     for (const cell of root.querySelectorAll("tbody td, tbody td *")) expect(String(cell.getAttribute("class") ?? "")).not.toMatch(/min-w-(?!0)|whitespace-normal/);
     expect(root.querySelector("[data-pager]")).not.toBeNull();

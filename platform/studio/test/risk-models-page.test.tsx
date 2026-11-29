@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { clickAction, rowMenuItems } from "./row-menu";
+import { expectTableBox, tableBox } from "./table-box";
 
 // The platform admin's Risk models (/platform/risk-models): seven risk-area tabs, each a list of Mynt's own models in
 // that area (status and health in words, owner, next validation due with "overdue" in words; version, last validation
@@ -175,12 +176,9 @@ describe("the list", () => {
       expect(document.querySelectorAll("[data-pager]"), area).toHaveLength(1);
       expect(document.querySelectorAll("h1, h2, h3, section"), area).toHaveLength(0);
       expect(heads("[data-risk-models-area]"), area).toEqual(area === "regulated_product" ? ["Model", "Source", "Status", "Health", "Owner", "Next validation due", "Actions"] : ["Model", "Status", "Health", "Owner", "Next validation due", "Actions"]);
-      // The page is the one thing that scrolls: the tab, the list and its table area grow with their rows, and the
-      // table is laid out to fit, every cell one line.
-      for (const sel of ["[data-platform-risk-models]", "[data-risk-models-area]", "[data-admin-list]", "[data-table-view]"]) {
-        expect(document.querySelector(sel)!.className, `${area} ${sel}`).not.toMatch(/min-h-0|overflow-(y-)?(auto|scroll)/);
-      }
-      expect(document.querySelector("[data-admin-list]")!.className).toContain("shrink-0");
+      // The table's box is the one thing that scrolls: the tab and the list pass the page's height down to it, its
+      // rows scroll inside it under a header row that stays put, and the table is laid out to fit, every cell one line.
+      expectTableBox(tableBox(), ["[data-platform-risk-models]", "[data-risk-models-area]", "[data-admin-list]"].map((sel) => document.querySelector(sel)), area);
       expect(document.querySelector("table")!.className).toContain("table-fixed");
       for (const el of document.querySelectorAll("table *")) expect(String(el.getAttribute("class") ?? ""), area).not.toMatch(/min-w-(?!0)|max-w-|whitespace-normal/);
       expect([...document.querySelectorAll("[data-toolbar] button")].map((b) => b.textContent!.trim()), area).toEqual(["Filters", "Import", "Export CSV", "Add risk model"]);

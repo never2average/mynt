@@ -23,7 +23,7 @@ import { useRouter } from "next/navigation"
 import { useCallback, useState } from "react"
 import { CheckCircle2, ClipboardCheck, Copy, Link2, ListPlus, Plus, ShieldPlus, XCircle } from "lucide-react"
 
-import { ACTIONS, AdminDetail, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, rowMenuOpen, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, rowMenuOpen, TABLE_FRAME, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
 import { ReviewRiskSheet } from "@/components/risk-register"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -517,7 +517,7 @@ export function RiskDetailView({
                   <p className="text-xs text-muted-foreground" data-factor-caption={kind}>
                     {factorCaption(list)}
                   </p>
-                  <div className="overflow-hidden rounded-lg border">
+                  <div className={TABLE_FRAME}>
                     <AdminTable
                       head={FACTOR_HEAD}
                       cols={FACTOR_COLS}

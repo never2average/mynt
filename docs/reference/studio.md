@@ -555,7 +555,7 @@ The platform admin (`/platform`) is for Mynt admins only. It has its own layout,
 
 In Studio, only accounts Mynt says hold the `admin` role get the **Platform admin** entry above their name in the sidebar. For everyone else `/platform` is a 404.
 
-Each section is described in [The platform admin in Studio](platform-admin.md#the-platform-admin-in-studio). Its tables all follow [the same layout](platform-admin.md#its-tables): they fit the page without scrolling sideways, a row holds a short name, a status and one or two facts, a click on a row opens its details, and a row's actions are one actions menu at its end. Four of its pages:
+Each section is described in [The platform admin in Studio](platform-admin.md#the-platform-admin-in-studio). Its tables all follow [the same layout](platform-admin.md#its-tables): they fit the page without scrolling sideways, in a box of the page's remaining height whose rows scroll inside it under a header row that stays put, a row holds a short name, a status and one or two facts, a click on a row opens its details, and a row's actions are one actions menu at its end. Four of its pages:
 
 | Page | What it is |
 | --- | --- |

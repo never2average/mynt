@@ -8,8 +8,12 @@
 //
 // How a table stays tidy (AdminTable with `cols`):
 // - It fits its page: a fixed layout as wide as the page, every cell one line, cut short with its full text in its
-//   title. Nothing in it scrolls down: the page is the one scroller. Low-priority columns hide while the page is
-//   narrow (HIDE), and a sideways scroll is only what's left for a page too narrow for the columns that remain.
+//   title. Low-priority columns hide while the page is narrow (HIDE), and a sideways scroll is only what's left for
+//   a page too narrow for the columns that remain.
+// - It is a box of a fixed height: what's left of the window under the page's header, tabs and toolbar and over its
+//   pager (TABLE_AREA). Rows that don't fit scroll inside the box, under a header row that stays put; the page
+//   itself doesn't scroll. Only in a window too short for about six rows does the box stop shrinking and the page
+//   scroll instead. In a side sheet there is no box: the sheet's body is the scroller.
 // - A row holds what someone scans for: a short name, a status, one or two facts. Its long text (what it's for, notes,
 //   reasons) is in the row's details: a click on the row opens them (AdminPeek, or the row's own page).
 // - A row's actions are ONE "more" menu at its end (RowActions), each item a label naming what it does, the
@@ -68,17 +72,32 @@ export function AdminNotReady<T>({ state, what }: { state: Exclude<Loaded<T>, { 
   return <NotReady state={state} what={what} />
 }
 
-// A list or detail fills what's left of its page and grows with its rows: it never shrinks into a scroll area of its
-// own (shrink-0), so the page is the only thing that scrolls down.
-const GROWS = "flex min-w-0 shrink-0 grow flex-col"
-// The bordered area a table sits in: as tall as its rows, at least 16rem, filling the page when there are few. A
-// table too wide for a narrow page scrolls sideways in shadcn's own table wrapper, inside this border.
-const TABLE_AREA = "min-h-64 shrink-0 grow overflow-hidden rounded-lg border"
+// The height chain, from the window down: <html> and <body> are the window's height and never scroll; the shell
+// (components/platform-shell.tsx, or the studio's) is a column of that height, a header over the page
+// (`[data-admin-page]`: `min-h-0 flex-1 overflow-y-auto`, the scroller of last resort); the page's content and every
+// wrapper down to the list are `flex flex-1 flex-col` WITHOUT `min-h-0`, so each is as tall as the room it is given
+// and never shorter than what's in it needs; and the table area (TABLE_AREA) is the one thing in that column that
+// needs little (a header row and six rows) however many rows it holds, takes all the room left, and scrolls its rows
+// inside itself. When even that little doesn't fit (a short window, or a lot above the table), the page scrolls.
+// So a wrapper between the page and a list must stay a `flex flex-1 flex-col` (FILLS), or the box loses its height.
+export const FILLS = "flex min-w-0 flex-1 flex-col"
+// The box a table sits in. `basis-0` (0px, not flex-1's 0%, which counts as the rows' full height wherever a parent's
+// height isn't settled yet) is what makes the box need only its minimum: `min-h-72`, a header row and six rows. It is
+// the table's one scroller, down and (on a page too narrow for the columns) sideways: shadcn's own scroll wrapper
+// around the <table> is turned off inside it, so the sticky header row sticks to this box.
+// In a side sheet (a detail inside a dialog) the box is as tall as its rows instead, and the sheet's body scrolls.
+export const TABLE_AREA =
+  "min-h-72 shrink grow basis-0 overflow-auto rounded-lg border [&_[data-slot=table-container]]:overflow-visible [[role=dialog]_&]:min-h-0 [[role=dialog]_&]:shrink-0 [[role=dialog]_&]:basis-auto"
+
+/** The frame of one of several tables stacked in a detail tab's box: it clips to its rounded border without becoming
+ * a scroller (`overflow-clip`, not `overflow-hidden`), so each table's header row sticks to the box while that table
+ * is the one being read. */
+export const TABLE_FRAME = "overflow-clip rounded-lg border"
 
 export const IMPORT_NOTE = "Importing a CSV comes with Mynt's next update."
 
-/** A list: one toolbar row over its table and pager. The table area is as tall as its rows (and at least fills the
- * page): it never scrolls down itself, the page does. */
+/** A list: one toolbar row over its table and pager. The toolbar and the pager stay put; the table area between them
+ * is what's left of the page's height, and its rows scroll inside it when there are more than fit (TABLE_AREA). */
 export function AdminList({
   id,
   search,
@@ -117,7 +136,7 @@ export function AdminList({
   onPage: (p: number) => void
 }) {
   return (
-    <div className={`@container/main ${GROWS} gap-3`} data-admin-list={id}>
+    <div className={`@container/main ${FILLS} gap-3`} data-admin-list={id}>
       <div className={TOOLBAR_ROW} data-toolbar>
         <div className={TOOLBAR_SEARCH}>
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -140,7 +159,7 @@ export function AdminList({
         {cta}
       </div>
       {note && <p className="text-xs text-muted-foreground" data-list-note>{note}</p>}
-      <div className={TABLE_AREA} data-table-view>
+      <div className={TABLE_AREA} data-table-view data-table-scroll>
         {children}
       </div>
       <ListPager page={page} pages={pages} total={total} onPage={onPage} />
@@ -186,7 +205,9 @@ export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailab
   const isActions = (j: number) => Boolean(cols) && head[j] === ACTIONS
   return (
     <Table className={cols ? "table-fixed" : undefined} data-fitted={cols ? "" : undefined}>
-      <TableHeader className="sticky top-0 bg-card">
+      {/* The header row stays at the top of the box its table scrolls in; its bottom line is a shadow, because a
+          collapsed table's own border scrolls away from under a sticky row. */}
+      <TableHeader className="sticky top-0 z-10 bg-card [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0" data-sticky-head>
         <TableRow>
           {head.map((h, j) =>
             isActions(j) ? (
@@ -377,7 +398,9 @@ export function AdminPeek({
   )
 }
 
-/** A detail page: Back, the metadata card (title, then label/value pairs, then the labelled actions), the tab selector and the tab's table. */
+/** A detail page: Back, the metadata card (title, then label/value pairs, then the labelled actions), the tab selector
+ * and the tab's table, in the same box of the page's remaining height as a list's (TABLE_AREA): the card and the tabs
+ * stay put and the tab's rows scroll inside the box. Opened in a side sheet, it is as tall as its rows. */
 export function AdminDetail<T extends string>({
   backLabel,
   onBack,
@@ -402,7 +425,7 @@ export function AdminDetail<T extends string>({
   children: React.ReactNode
 }) {
   return (
-    <div className={`@container/main ${GROWS} gap-4`} data-admin-detail>
+    <div className={`@container/main ${FILLS} gap-4`} data-admin-detail>
       <div>
         <Button variant="ghost" size="sm" onClick={onBack} data-back>
           <ArrowLeft />
@@ -433,7 +456,7 @@ export function AdminDetail<T extends string>({
           </Tab>
         ))}
       </TabList>
-      <div className={TABLE_AREA} data-detail-table>
+      <div className={TABLE_AREA} data-detail-table data-table-scroll>
         {children}
       </div>
     </div>
