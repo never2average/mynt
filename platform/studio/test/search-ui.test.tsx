@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 // The search: the header's search box, the Cmd+K bar and the Ask AI dialog (components/search-input.tsx,
@@ -266,6 +266,9 @@ function Probe() {
 const sections = () => seen.rows.filter((r): r is string => typeof r === "string");
 const names = (section?: string) => seen.rows.filter((r): r is Listed => typeof r !== "string" && (!section || r.section === section)).map((r) => r.name);
 const openBar = async () => {
+  // The bar closes a timer tick after an action runs (kbar's exit timer). A click on the trigger before that tick
+  // doesn't open a new bar: it turns the closing one back, with what was typed still in it. So wait for it to be gone.
+  await waitFor(() => expect(document.querySelector("input[role=combobox]")).toBeNull());
   await act(async () => {
     fireEvent.click(document.querySelectorAll("[data-search-trigger]")[1]);
   });
