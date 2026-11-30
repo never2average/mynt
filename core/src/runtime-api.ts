@@ -14,6 +14,7 @@ import { masked, open, sandboxPrefill, seal, validateValue, vaultAvailable } fro
 import type { ApiKey, App, ProductRecord, Store } from "./store.js";
 import { isProduction, NOT_PRODUCTION } from "./promotion-schema.js";
 import { missingAgreementText, uncoveredSponsors, type ProgramCoverage } from "./app-agreements.js";
+import { NO_FIRM } from "./regime.js";
 import type { VendorCallOptions } from "./vendor-call.js";
 import { eraseCustomerVerification, requestRampLink } from "./ramp-adapters/index.js";
 import { vendorAction, vendorActionRun, vendorCallback, vendorPrefill } from "./vendors.js";
@@ -574,14 +575,18 @@ export function createRuntimeApi(store: Store, opts: RuntimeApiOptions = {}) {
     // product added after promotion, or one whose agreement has since ended or expired, isn't served to real customers.
     // Sandbox keys are never asked. Customer sessions already open aren't cut off; they expire within the hour.
     const uncovered = async (productIds: string[]): Promise<ProgramCoverage[]> => (sandbox ? [] : uncoveredSponsors(store.db, store, app, productIds));
+    // Nor is a product with no firm behind it (a Mynt reference product): no licence covers it, so it reaches no
+    // real customer, whenever it was added to the app. Sandbox keys still build against it.
+    const firmless = (r: ProductRecord) => !sandbox && !r.entity_id && !r.owner_id;
     const visible = async () => {
-      const records = await appProducts(store, app);
+      const records = (await appProducts(store, app)).filter((r) => !firmless(r));
       const off = new Set((await uncovered(records.map((r) => r.product.id))).map((c) => c.product_id));
       return records.filter((r) => !off.has(r.product.id));
     };
     const available = async (productId: string) => {
       const record = (await appProducts(store, app)).find((r) => r.product.id === productId);
       if (!record) throw new ApiError(404, "product_not_found", `Product '${productId}' isn't available to this app`);
+      if (firmless(record)) throw new ApiError(403, "licence_required", `'${productId}' isn't served on live keys: ${record.product.name} ${NO_FIRM}. Sandbox keys still work`);
       const gap = await uncovered([productId]);
       if (gap.length) throw new ApiError(403, "program_agreement_required", `'${productId}' isn't served on live keys yet: ${gap.map(missingAgreementText).join("; ")}. Sandbox keys still work`);
       return record;

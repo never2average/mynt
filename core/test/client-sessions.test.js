@@ -286,3 +286,34 @@ test("a live key isn't served a sponsored product without a program agreement in
     w.close();
   }
 });
+
+// ---- live keys: never a product with no firm behind it ----
+
+test("a live key isn't served a Mynt reference product (no firm, so no licence), whenever it joined the app; sandbox keeps working", async () => {
+  const { inProduction } = await import("./helpers.js");
+  const w = await world();
+  try {
+    const { api, store, app } = w;
+    const T = "financial_products";
+    const dev = (await store.getApp(app.id)).owner_id;
+    await inProduction(store, app.id);
+    // A seeded catalogue product (published, no owner, no firm) is added to the app after it reached production.
+    assert.equal((await store.getProduct("fixed-deposit")).owner_id, null);
+    await store.db.query(`UPDATE ${T}.apps SET status = 'published', product_ids = '{everyday-rd,fixed-deposit}' WHERE id = $1`, [app.id]);
+    const live = (await store.createApiKey(dev, { app_id: app.id, environment: "live", label: "prod", allowed_origins: [ORIGIN] })).secret;
+    const listed = async (key) => (await api("GET", "/v1/products", key)).body.products.map((p) => p.id).sort();
+
+    assert.deepEqual(await listed(live), ["everyday-rd"], "the firm's product is served; the reference product isn't");
+    const refused = await api("POST", "/v1/handoffs", live, { product_id: "fixed-deposit", action: "deep_link" });
+    assert.equal(refused.status, 403, JSON.stringify(refused.body));
+    assert.equal(refused.body.error, "licence_required");
+    assert.match(refused.body.message, /has no firm behind it on Mynt, so no licence covers it: it needs a firm that holds a licence for it\. Sandbox keys still work/);
+    assert.equal((await api("POST", "/v1/client_sessions", live, { product_ids: ["fixed-deposit"] })).body.error, "licence_required");
+    assert.equal((await api("POST", "/v1/client_sessions", live, { product_ids: ["everyday-rd"], scopes: ["view_offers"] })).status, 201);
+    // Sandbox builds against it as before.
+    assert.deepEqual(await listed(w.key), ["everyday-rd", "fixed-deposit"]);
+    assert.notEqual((await api("POST", "/v1/handoffs", w.key, { product_id: "fixed-deposit", action: "deep_link" })).body.error, "licence_required");
+  } finally {
+    w.close();
+  }
+});

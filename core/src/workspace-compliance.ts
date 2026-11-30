@@ -3,7 +3,8 @@ import { z } from "zod";
 import { redact } from "./boxes.js";
 import type { Db } from "./db.js";
 import type { ProductRecord, Store, User } from "./store.js";
-import { productRegime } from "./regime.js";
+import { blockingComponents, NO_FIRM, productRegime } from "./regime.js";
+import { redact as redactReason } from "./derived.js";
 import { normalizeModel } from "./regulatory.js";
 import { workspaceRole } from "./workspaces.js";
 import { AUDIT_CLASSES, actionsOfClass, auditClass, classifiedActions, type AuditClass } from "./audit-classes.js";
@@ -46,37 +47,64 @@ async function workspaceProductIds(db: Db, workspaceId: string): Promise<string[
 }
 
 // Where one published product may be sold in the US, by Mynt's own rules (regime.ts): every regulated component
-// covered in the state by a licence in force, counting where the regulatory model says it does, under an approved
-// sponsorship where a licence provider provides it; and nothing paused (a covenant breach or anything else that
-// drifted it stops new sales everywhere). Each covered state maps to the licences covering it there.
+// offered in the state covered there by at least one verified licence in force, held by the firm that provides it
+// (the product's own, a partner on its roster, or a licence provider under an approved sponsorship), counting where
+// the regulatory model says it does; every product it's built on covered there too; and nothing paused (a covenant
+// breach or anything else that drifted it stops new sales everywhere). Each covered state maps to the licences
+// covering it there, never an empty list: a component no licence covers (a Mynt reference product's, which no firm
+// offers) covers nowhere, whatever its regime shows for the catalogue.
+// reason: why it's covered nowhere, when one reason holds everywhere. gaps: for each state it's offered in and not
+// covered, why (as the catalogue says it: no party or licence ids).
 type Cover = { entity_id: string; licence_id: string };
-export async function coveredStates(store: Store, record: ProductRecord): Promise<Map<string, Cover[]>> {
-  const out = new Map<string, Cover[]>();
-  if (record.status !== "published" || record.drift) return out;
+export type ProductCoverage = { states: Map<string, Cover[]>; gaps: Map<string, string>; reason: string | null };
+export async function productCoverage(store: Store, record: ProductRecord): Promise<ProductCoverage> {
+  const states = new Map<string, Cover[]>();
+  const gaps = new Map<string, string>();
+  const nowhere = (reason: string | null): ProductCoverage => ({ states, gaps, reason });
+  const name = record.product.name;
+  if (record.status !== "published") return nowhere(`${name} isn't published`);
+  if (record.drift) return nowhere(`${name}'s sales are paused`);
+  if (!record.entity_id && !record.owner_id) return nowhere(`${name} ${NO_FIRM}`);
   const regime = await productRegime(store, record, { live: Boolean(record.pins) });
   const us = regime.regions.find((r) => r.region === "US");
-  if (!regime.composed || !us) return out;
-  type Row = (typeof us.components)[number];
-  const coversOf = (c: Row, j: string | null): Cover[] => {
-    const cov = j === null ? c.coverage : (c.jurisdictions?.find((x) => x.jurisdiction === j)?.coverage ?? c.coverage);
-    return cov.status === "covered" ? cov.by.map((b) => ({ entity_id: b.entity_id, licence_id: b.licence_id })) : [];
-  };
-  const add = (states: string[], covers: Cover[]) => {
-    for (const st of states) out.set(st, [...(out.get(st) ?? []), ...covers]);
-  };
-  if (us.jurisdictions) {
-    for (const j of us.jurisdictions.filter((x) => x.covered))
-      add(j.jurisdiction.toLowerCase() === "us" ? STATES : [j.jurisdiction.toLowerCase()], us.components.flatMap((c) => coversOf(c, j.jurisdiction)));
-  } else if (us.covered) add(STATES, us.components.flatMap((c) => coversOf(c, null)));
-  return out;
+  if (!regime.composed || !us) return nowhere(null);
+  const lower = (j: string) => j.toLowerCase();
+  const blockers = blockingComponents(regime, "US");
+  const offered = us.jurisdictions ? [...new Set(us.jurisdictions.flatMap((j) => (lower(j.jurisdiction) === "us" ? STATES : [lower(j.jurisdiction)])))] : STATES;
+  for (const st of offered) {
+    // What stops it here: anything blocking it in this state, or in the country as a whole.
+    const blocker = blockers.find((b) => b.jurisdiction === undefined || lower(b.jurisdiction) === st || lower(b.jurisdiction) === "us");
+    if (blocker) {
+      gaps.set(st, redactReason(`${blocker.key} (${blocker.primitive} ${blocker.action}): ${blocker.reason}`));
+      continue;
+    }
+    const covers: Cover[] = [];
+    let gap: string | null = null;
+    for (const c of us.components) {
+      // The component's coverage here: its row for the state, else for the country; offered only elsewhere, none.
+      const cov = c.jurisdictions ? (c.jurisdictions.find((x) => lower(x.jurisdiction) === st) ?? c.jurisdictions.find((x) => lower(x.jurisdiction) === "us"))?.coverage : c.coverage;
+      if (!cov) continue;
+      const by = cov.status === "covered" ? cov.by : [];
+      // Not blocking isn't covering: only a licence covers.
+      if (!by.length) gap ??= redactReason(`${c.key} (${c.primitive} ${c.action}): ${cov.status === "covered" ? "no licence covers it" : cov.reason}`);
+      covers.push(...by.map((b) => ({ entity_id: b.entity_id, licence_id: b.licence_id })));
+    }
+    if (gap || !covers.length) gaps.set(st, gap ?? "No licence covers it here");
+    else states.set(st, covers);
+  }
+  return { states, gaps, reason: null };
+}
+
+export async function coveredStates(store: Store, record: ProductRecord): Promise<Map<string, Cover[]>> {
+  return (await productCoverage(store, record)).states;
 }
 
 // The published products the workspace's apps use, with where each is covered.
 async function usedCoverage(store: Store, productIds: string[]) {
-  const out: { id: string; name: string; states: Map<string, Cover[]> }[] = [];
+  const out: ({ id: string; name: string } & ProductCoverage)[] = [];
   for (const id of productIds) {
     const record = await store.getProduct(id);
-    if (record?.status === "published") out.push({ id, name: record.product.name, states: await coveredStates(store, record) });
+    if (record?.status === "published") out.push({ id, name: record.product.name, ...(await productCoverage(store, record)) });
   }
   return out;
 }
@@ -115,7 +143,8 @@ export async function complianceCoverage(store: Store, workspaceId: string) {
   return {
     workspace_id: workspaceId,
     states: STATES.map((code) => {
-      const here = ours.filter((p) => p.states.has(code));
+      // Covered here only with a licence behind it: a state recorded with none never unlocks.
+      const here = ours.filter((p) => p.states.get(code)?.length);
       const by = here.flatMap((p) => p.states.get(code)!);
       const who = [...new Set(by.map((c) => c.entity_id))];
       return {
@@ -135,6 +164,14 @@ export async function complianceCoverage(store: Store, workspaceId: string) {
             status: l.status as string,
           })),
         products: here.map((p) => ({ id: p.id, name: p.name })),
+        // The products its apps use that aren't covered here, and why.
+        not_covered: ours
+          .filter((p) => !here.includes(p))
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            reason: p.reason ?? p.gaps.get(code) ?? (p.states.size || p.gaps.size ? `${p.name} isn't offered in ${US_STATE_NAMES[code]}` : `${p.name} has no licence in force covering it in any US state`),
+          })),
         rails: rails
           .filter((r) => who.includes(r.entity_id as string) && ((r.states as string[]) ?? []).map((x) => x.toLowerCase()).includes(code))
           .map((r) => ({ kind: r.kind as string, direction: r.direction as string, provider: r.provider as string, status: r.status as string })),
@@ -494,7 +531,7 @@ export function registerWorkspaceComplianceTools(server: McpServer, store: Store
     {
       title: "Where a workspace's products are covered",
       description:
-        "Developer: for each of the 50 US states and DC, whether the workspace's apps can serve it, by Mynt's own rules (every regulated component of a product covered there by a licence in force, under an approved sponsorship where a licence provider provides it, and the product's sales not paused). unlocked: a product one of its apps uses is covered there (with the firms whose licences cover it, those licences, the products and those firms' approved money rails there). available: some other published product is covered there. unavailable: none is.",
+        "Developer: for each of the 50 US states and DC, whether the workspace's apps can serve it, by Mynt's own rules (every regulated component of a product covered there by a licence in force, under an approved sponsorship where a licence provider provides it, and the product's sales not paused). unlocked: a product one of its apps uses is covered there (with the firms whose licences cover it, those licences, the products and those firms' approved money rails there). available: some other published product is covered there. unavailable: none is. A state is never unlocked without a licence behind it: a product with no firm on Mynt (a reference product) covers nowhere. not_covered: the products its apps use that aren't covered there, each with the reason.",
       inputSchema: { workspace_id: z.string() },
       annotations: { readOnlyHint: true },
     },

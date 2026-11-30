@@ -226,7 +226,7 @@ Production needs the staging checks, with these differences and additions.
 | --- | --- |
 | `hosting_healthy` (in place of `app_runs`) | The app is running on Mynt's hosting, and the build it runs is the latest verified build that every other check and the sign-off are about. Anything else fails |
 | `audit_passed` | As for staging, but a warning when no independent audit ran, and a failure then when the app needs sign-off |
-| `licences` | Target states are set (none fails). In each of them, every product the app uses is published, its sales are not paused, and it is covered by a licence in force for its action, under an approved sponsorship where a licence provider provides it |
+| `licences` | Target states are set (none fails). In each of them, every product the app uses is published, its sales are not paused, and it is covered by a licence in force for its action, under an approved sponsorship where a licence provider provides it. Covered means at least one licence covers each of its components there: a product with no firm behind it (a reference product) has none and fails everywhere. The detail says why: that the product needs a firm holding a licence for it, or which component isn't covered |
 | `program_agreements` | A signed program agreement is in force today with the licence provider sponsoring each product the app uses, covering that product. See [Production needs program agreements](agreements.md#production-needs-program-agreements) |
 | `webhooks` | Each webhook is on, its secret is held by a current member, and its last delivery did not fail. Pending until a delivery has reached it, for example from a sandbox hand-off |
 | `audit_findings` | The newest audited build has no critical or high findings, even one newer than the verified build. With no independent audit there are none to read: a warning, or a failure when the app needs sign-off |
@@ -360,10 +360,13 @@ Three read-only tools show what a workspace's apps rest on, and a fourth lists t
 
 A product may be sold in a state when:
 
-- every regulated component of it is covered in the state by a licence that is verified and in force (its validity window), counting where the regulatory model says that licence counts, under an approved sponsorship where a licence provider provides the component; and
+- every regulated component of it is covered in the state by at least one licence that is verified and in force (its validity window), held by the firm that provides the component (the product's own firm, a party on its roster, or a licence provider under an approved sponsorship), counting where the regulatory model says that licence counts;
+- every product it is built on is covered there the same way; and
 - its sales aren't paused. A covenant breach, or anything else that drifted it, pauses them everywhere.
 
-An unlocked state lists the firms whose licences cover it, those licences, the products, and those firms' approved money rails there (kind, direction, provider, status; never limits). A workspace whose apps use no product sees only `available` and `unavailable`.
+A product with no firm behind it (one of Mynt's reference products) is covered nowhere, whatever it is composed of: its components read `reference` in the catalogue, which is not coverage. It needs a firm that holds a licence for it.
+
+An unlocked state lists the firms whose licences cover it, those licences, the products, and those firms' approved money rails there (kind, direction, provider, status; never limits). Every state also lists `not_covered`: the products the workspace's apps use that aren't covered there, each with the reason (without party or licence ids). A workspace whose apps use no product sees only `available` and `unavailable`.
 
 ### Licences behind the products
 
