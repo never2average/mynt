@@ -7,63 +7,63 @@
       "id": "authentication_sessions",
       "title": "Authentication and session handling",
       "covers": "How a caller proves who they are, and how that is remembered: sign-in, tokens and cookies (flags, lifetime, rotation, sign-out), password and credential handling, and how the app mints and scopes Mynt client sessions for its devices.",
-      "guides": ["references/authentication.md", "references/csrf.md", "references/cryptography.md"],
+      "guides": ["SKILL.md"],
       "always_applies": false
     },
     {
       "id": "authorisation_routes",
       "title": "Authorisation on every route",
       "covers": "Every route, handler, server action and webhook the app exposes, one by one: who may call it, where that is enforced, and whether a caller can reach another caller's record by changing an id. A route with no check is reported with the route named.",
-      "guides": ["references/authorization.md", "references/api-security.md", "references/business-logic.md"],
+      "guides": ["SKILL.md"],
       "always_applies": false
     },
     {
       "id": "input_validation_injection",
       "title": "Input validation and injection",
       "covers": "Everything that arrives from outside (bodies, queries, path segments, headers, files, webhook payloads) and where it ends up: database queries, shell commands, file paths, templates and HTML, outbound requests, deserialisers.",
-      "guides": ["references/injection.md", "references/xss.md", "references/ssrf.md", "references/file-security.md", "references/deserialization.md", "references/modern-threats.md"],
+      "guides": ["SKILL.md"],
       "always_applies": true
     },
     {
       "id": "secrets_keys",
       "title": "Secrets and key handling",
       "covers": "Secrets in the source, its configuration and its client bundles; how keys are read, stored and logged. Mynt's own rule is part of this item: a hosted app never holds or forwards the Mynt app key. On Mynt's hosting the key is added to the app's requests on the way out and is never on the app's machine; only the app's own server part may name it at all (the starter reads MYNT_API_KEY from its environment, which is empty there). So an app key written in the source or a committed file, sent to a browser or device, put in a client bundle, logged, returned in a response, or stored anywhere is a finding, and so is copying a caller's Authorization header onto a request to Mynt.",
-      "guides": ["references/data-protection.md", "references/cryptography.md", "references/misconfiguration.md"],
+      "guides": ["SKILL.md", "cloud-infrastructure-security.md"],
       "always_applies": true
     },
     {
       "id": "mynt_server_routes",
       "title": "Calls to Mynt's server-side routes",
       "covers": "Every call the app makes to Mynt: which routes it calls from its server and which from its devices, that devices use client sessions and never an app key, that the app never forwards a caller's request to one of Mynt's server-side routes (a proxy or pass-through handler is a finding, because the key added on the way out would then act for any caller), and that webhooks from Mynt are verified before they are trusted.",
-      "guides": ["references/api-security.md", "references/ssrf.md", "references/authorization.md"],
+      "guides": ["SKILL.md"],
       "always_applies": false
     },
     {
       "id": "data_exposure_between_users",
       "title": "Data exposure between users",
       "covers": "Whether one customer can read or change another's data: queries without an owner filter, list endpoints, caches and module-level state shared between requests, identifiers that can be guessed, responses that return more fields than the caller may see.",
-      "guides": ["references/authorization.md", "references/data-protection.md", "references/api-security.md"],
+      "guides": ["SKILL.md"],
       "always_applies": false
     },
     {
       "id": "dependencies_supply_chain",
       "title": "Dependency and supply-chain use",
       "covers": "The manifests, lockfiles, Dockerfiles and install scripts as written: unpinned or unusual sources, install-time scripts, dependencies fetched at run time, base images, and how the code uses its riskier dependencies. Known vulnerabilities by version are Mynt's own scan (the pipeline record); read what it found and say what the source adds to it.",
-      "guides": ["references/supply-chain.md", "infrastructure/docker.md"],
+      "guides": ["SKILL.md", "cloud-infrastructure-security.md"],
       "always_applies": true
     },
     {
       "id": "error_handling_logging",
       "title": "Error handling and logging of sensitive data",
       "covers": "What is written to logs and returned in errors: personal and financial data, tokens, keys, stack traces and internal addresses; handlers that fail open; errors swallowed where a failure should stop a money or identity step.",
-      "guides": ["references/error-handling.md", "references/logging.md", "references/data-protection.md"],
+      "guides": ["SKILL.md", "cloud-infrastructure-security.md"],
       "always_applies": true
     },
     {
       "id": "required_disclosures",
       "title": "The app's use of the product's required disclosures",
       "covers": "Where the app shows the disclosures its products require (the texts Mynt serves for each product): that they come from Mynt and are not rewritten or hard-coded, that they are shown before the customer commits, and that acceptance is recorded through Mynt and cannot be skipped by calling the next step directly.",
-      "guides": ["references/business-logic.md"],
+      "guides": ["SKILL.md"],
       "always_applies": false
     }
   ],

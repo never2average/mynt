@@ -352,7 +352,7 @@ An owner or admin of the app's workspace asks with `request_staging_review` (a M
 
 **How it runs.** One reviewer, in the same clean sandbox as a production review, on the same read-only copy of the commit the build pushed, hashed by Mynt before and after:
 
-- the reviewer is steered by `core/workspaces/staging-review/`: its `CLAUDE.md`, a helper script, and a secure-code-review skill vendored from GitHub with its licences and source (`UPSTREAM.json`). It gets the [pipeline's record](#the-independent-audit) written from the build's stored results, as a production review does;
+- the reviewer is steered by `core/workspaces/staging-review/`: its `CLAUDE.md`, a helper script, and a security-review checklist skill and a review method (its vulnerability categories and false-positive rules), both vendored from GitHub under the MIT licence with their licence text and source (`UPSTREAM.json`). It gets the [pipeline's record](#the-independent-audit) written from the build's stored results, as a production review does;
 - it answers a fixed, written scope that Mynt owns, `core/schemas/staging-review-scope.json`, item by item: authentication and session handling; authorisation on every route; input validation and injection; secrets and key handling, including the rule that a hosted app never holds or forwards the Mynt app key; calls to Mynt's server-side routes; data exposure between users; dependency and supply-chain use; error handling and logging of sensitive data; the app's use of the product's required disclosures;
 - its report must match `core/schemas/staging-review-report.schema.json`: every scope item as `reviewed` (with the files read and notes), `not_applicable` (with why) or `not_reviewed` (with why), the files examined, and each finding with its severity, file, line and a quote copied from the source.
 
@@ -794,7 +794,7 @@ When an agent starts, Mynt copies its folder into the sandbox and makes it the a
 | --- | --- |
 | `coding-build/` | The builders' coding agent: `CLAUDE.md`, `.claude/agents/` (its team), skills, `templates/mynt-app` (the Compose app) and scripts |
 | `build-audit/` | The audit-only agent in a build's clean verification sandbox, and the reviewer of a [production code review](#the-production-code-review) (`maxwell-static-audit`) |
-| `staging-review/` | The one reviewer of a [staging code review](#the-staging-code-review) (`security-review`, vendored from Sentry's skills) |
+| `staging-review/` | The one reviewer of a [staging code review](#the-staging-code-review) (`security-review`, and the review method under `.claude/commands/`; both vendored, MIT) |
 | `product-desk/` | The product desk agent, which designs models in the firm's repository (`model-contract`, `financial-modelling`) |
 | `algorithm-explorer/` | The explorers that try to improve one decision algorithm of a product, with their angles in `angles.json` |
 | `governance-review/` | The Mynt admins' review agent: checklists, register skills and evidence scripts |

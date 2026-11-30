@@ -155,3 +155,53 @@ test("the vendored solana-dev skill lists the files the watcher refreshes, all p
   assert.ok(u.files.includes("SKILL.md"));
   for (const f of u.files) assert.ok(files[`.claude/skills/solana-dev/${f}`], f);
 });
+
+// ---- the staging code review's workspace: the same licence rule, and nothing under a same-terms (copyleft) licence ----
+
+// Why a workspace's vendored material doesn't meet Mynt's licence rule; empty when it does. Every UPSTREAM.json
+// names a permissive licence, a pinned commit and its source, and ships that licence's text; every file under
+// .claude/ belongs to one of them (so nothing arrives without a licence on record); and no file anywhere in the
+// workspace is under, or says it derives from, a same-terms (copyleft) licence. (The words are put together here so this file
+// doesn't match a search for them.)
+const SHARE_ALIKE = new RegExp([["share", "alike"].join("[- ]?"), ["BY", "SA"].join("[- ]"), ["creative", "commons", "attribution"].join("\\s+")].join("|"), "i");
+function licenceProblems(all) {
+  const problems = [];
+  const covered = new Set();
+  for (const p of Object.keys(all).filter((x) => x.startsWith(".claude/") && x.endsWith("UPSTREAM.json"))) {
+    const u = JSON.parse(all[p]);
+    const sidecar = !p.endsWith("/UPSTREAM.json");
+    const dir = p.slice(0, p.lastIndexOf("/"));
+    const licence = sidecar ? p.replace(".UPSTREAM.json", ".LICENSE") : `${dir}/LICENSE`;
+    if (!PERMISSIVE.includes(u.license)) problems.push(`${p}: '${u.license}' isn't a permissive licence`);
+    if (!/^[0-9a-f]{40}$/.test(u.commit ?? "")) problems.push(`${p}: no pinned commit`);
+    if (u.url !== `https://github.com/${u.repo}/blob/${u.commit}/${u.path}`) problems.push(`${p}: its url isn't its repo, commit and path`);
+    if (u.found_by !== "HyDE") problems.push(`${p}: not found by HyDE`);
+    if (!(all[licence]?.length > 100)) problems.push(`${p}: ships no licence text`);
+    covered.add(p).add(licence);
+    for (const f of u.files ?? []) {
+      if (!all[`${dir}/${f}`]) problems.push(`${p}: lists ${f}, which isn't there`);
+      covered.add(`${dir}/${f}`);
+    }
+  }
+  for (const p of Object.keys(all)) {
+    if (p.startsWith(".claude/") && !covered.has(p)) problems.push(`${p}: under .claude/ with no UPSTREAM.json listing it`);
+    if (SHARE_ALIKE.test(all[p])) problems.push(`${p}: says it is under, or derives from, a same-terms (copyleft) licence`);
+  }
+  return problems;
+}
+
+test("the staging review's workspace: everything vendored is permissively licensed, listed and sourced; a file under such a licence would fail", () => {
+  const staging = workspaceFiles("staging-review");
+  assert.deepEqual(licenceProblems(staging), []);
+  assert.equal(Object.keys(staging).filter((p) => p.endsWith("UPSTREAM.json")).length, 2);
+  // What the check refuses: a same-terms (copyleft) licence named in UPSTREAM.json, a file whose text says so, a licence
+  // notice saying the material derives from such a source, and a vendored file no UPSTREAM.json lists.
+  const by = ["CC", "BY", "SA", "4.0"].join("-");
+  const dir = ".claude/skills/security-review";
+  const named = { ...staging, [`${dir}/UPSTREAM.json`]: JSON.stringify({ ...JSON.parse(staging[`${dir}/UPSTREAM.json`]), license: by }) };
+  assert.deepEqual(licenceProblems(named), [`${dir}/UPSTREAM.json: '${by}' isn't a permissive licence`, `${dir}/UPSTREAM.json: says it is under, or derives from, a same-terms (copyleft) licence`]);
+  const notice = `Original content is licensed under Creative Commons Attribution-${["Share", "Alike"].join("")} 4.0 International`;
+  assert.deepEqual(licenceProblems({ ...staging, [`${dir}/LICENSE`]: `${staging[`${dir}/LICENSE`]}\n${notice}\n` }), [`${dir}/LICENSE: says it is under, or derives from, a same-terms (copyleft) licence`]);
+  assert.deepEqual(licenceProblems({ ...staging, [`${dir}/references/injection.md`]: "# Injection\n" }), [`${dir}/references/injection.md: under .claude/ with no UPSTREAM.json listing it`]);
+  assert.deepEqual(licenceProblems({ ...staging, "CLAUDE.md": `${staging["CLAUDE.md"]}\n(${["CC", "BY", "SA"].join(" ")})` }), ["CLAUDE.md: says it is under, or derives from, a same-terms (copyleft) licence"]);
+});

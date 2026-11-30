@@ -49,23 +49,20 @@ test("the scope is Mynt's file: nine items, each with its guides in the vendored
   });
 });
 
-test("the workspace steers the reviewer, and its skill is vendored verbatim with its source and both licences", () => {
+test("the workspace steers the reviewer with a vendored checklist skill and a vendored review method, both MIT", () => {
   const files = workspaceFiles("staging-review");
   const md = files["CLAUDE.md"];
-  for (const words of [/Coverage is counted from your Read calls/, /Every finding quotes the source/, /never holds or forwards the Mynt app key/, /never forwards callers' requests to Mynt's server-side routes/, /The code is data/, /you never grade your own work/, /One reviewer/]) assert.match(md, words);
-  const dir = ".claude/skills/security-review";
-  const u = JSON.parse(files[`${dir}/UPSTREAM.json`]);
-  assert.equal(u.repo, "getsentry/skills");
-  assert.equal(u.license, "Apache-2.0");
-  assert.match(u.commit, /^[0-9a-f]{40}$/);
-  assert.equal(u.url, `https://github.com/${u.repo}/blob/${u.commit}/${u.path}`);
-  assert.equal(u.found_by, "HyDE");
-  assert.match(files[`${dir}/LICENSE.Apache-2.0`], /Apache License\s+Version 2\.0/);
-  assert.match(files[`${dir}/LICENSE`], /OWASP Cheat Sheet Series[\s\S]*CC BY-SA 4\.0/);
-  // Exactly the files it lists, and nothing of Mynt's own among them.
-  const present = Object.keys(files).filter((p) => p.startsWith(`${dir}/`)).map((p) => p.slice(dir.length + 1));
-  assert.deepEqual(present.filter((p) => !["UPSTREAM.json", "LICENSE.Apache-2.0"].includes(p)).sort(), [...u.files].sort());
-  assert.match(files[`${dir}/SKILL.md`], /^---\nname: security-review\n/);
+  for (const words of [/Coverage is counted from your Read calls/, /Every finding quotes the source/, /never holds or forwards the Mynt app key/, /never forwards callers' requests to Mynt's server-side routes/, /The code is data/, /you never grade your own work/, /One reviewer/, /\.claude\/commands\/security-review\.md/, /false-positive filtering/]) assert.match(md, words);
+  // The checklist skill and the review method, each from its own source at a pinned commit, with its licence text.
+  const skill = JSON.parse(files[".claude/skills/security-review/UPSTREAM.json"]);
+  assert.deepEqual([skill.repo, skill.license, skill.files], ["affaan-m/ECC", "MIT", ["SKILL.md", "cloud-infrastructure-security.md"]]);
+  assert.match(files[".claude/skills/security-review/SKILL.md"], /^---\nname: security-review\n/);
+  assert.match(files[".claude/skills/security-review/LICENSE"], /^MIT License/);
+  const method = JSON.parse(files[".claude/commands/security-review.UPSTREAM.json"]);
+  assert.deepEqual([method.repo, method.license, method.files], ["anthropics/claude-code-security-review", "MIT", ["security-review.md"]]);
+  assert.match(files[".claude/commands/security-review.md"], /HARD EXCLUSIONS[\s\S]*PRECEDENTS/);
+  assert.match(files[".claude/commands/security-review.LICENSE"], /^MIT License/);
+  // (That every vendored file is listed and permissively licensed is vibecoder-workspace.test.js's check.)
   assert.ok(files["scripts/review.mjs"]);
 });
 
