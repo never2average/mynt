@@ -842,7 +842,7 @@ test("promotion checks for a service, and moving back unlists", async () => {
   const w = await world();
   const s = await w.create();
   const checks = async (to) => (await w.ok(w.vera.call, "get_promotion_checks", { app_id: s.id, to_stage: to })).checks.map((c) => [c.id, c.status]);
-  assert.deepEqual(await checks("staging"), [["build_verified", "fail"], ["audit_passed", "pending"], ["app_runs", "pending"]]);
+  assert.deepEqual(await checks("staging"), [["build_verified", "fail"], ["audit_passed", "pending"], ["app_runs", "pending"], ["staging_code_review", "warn"]]);
   await w.deploy(s.id);
   await w.ok(w.vera.call, "promote_app", { app_id: s.id, to_stage: "staging" });
   // Production: conformance on the build online, terms with scope, licence, then security and hosting. No app checks.

@@ -176,7 +176,7 @@ test("staging checks: a build Mynt verified, its audit, that it runs; pending is
   let r = await get();
   assert.equal(r.data.from_stage, "idea");
   assert.equal(r.data.to_stage, "staging");
-  assert.deepEqual(r.data.checks.map((c) => c.id), ["build_verified", "audit_passed", "app_runs"]);
+  assert.deepEqual(r.data.checks.map((c) => c.id), ["build_verified", "audit_passed", "app_runs", "staging_code_review"]);
   assert.equal(check(r, "build_verified").status, "fail");
   assert.equal(check(r, "build_verified").fix.tool, "start_build");
   assert.equal(check(r, "audit_passed").status, "pending");
@@ -242,7 +242,7 @@ test("staging checks: a build Mynt verified, its audit, that it runs; pending is
   assert.equal(audit[0].details.from_stage, "idea");
   assert.equal(audit[0].details.to_stage, "staging");
   assert.equal(audit[0].details.build_id, b1);
-  assert.deepEqual(audit[0].details.checks.map((c) => c.id), ["build_verified", "audit_passed", "app_runs"]);
+  assert.deepEqual(audit[0].details.checks.map((c) => c.id), ["build_verified", "audit_passed", "app_runs", "staging_code_review"]);
   assert.match((await w.ana.call("get_promotion_checks", { app_id: app.id, to_stage: "staging" })).data.error, /already in staging/);
 });
 

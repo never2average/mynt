@@ -7,7 +7,7 @@ import { inTransaction, type Db } from "./db.js";
 import type { App, Store, User } from "./store.js";
 import { coveredStates, productCoverage, US_STATE_NAMES } from "./workspace-compliance.js";
 import { lockAppStage } from "./promotion-schema.js";
-import { reviewCounts, reviewStanding, seriousOf, type ReviewStanding } from "./production-review-records.js";
+import { reviewCounts, reviewStanding, seriousOf, stagingReviewWords, type ReviewStanding } from "./production-review-records.js";
 import { appRole, frozenReason, isUuid, memberApp, type AppStage } from "./workspaces.js";
 import { getRelease, verifyRelease } from "./build-releases.js";
 import { imageStoreMissing } from "./image-store.js";
@@ -38,6 +38,13 @@ import { currentReleaseKey } from "./release.js";
 // finish (out of time or budget, refused by the model provider, a broken tool, stopped) never passes. The one way
 // past it is a Mynt admin's recorded exception for that one build (waive_production_review), shown as it is. An app
 // that was in Production before the review was required stays online: its next build needs one.
+//
+// The staging code review (kind 'staging' in the same table) is a different, quicker review for a build of an app that
+// is an idea or in Staging. It NEVER counts as the production code review: every check and gate above reads the
+// production review only, and a build that has only a staging review fails with that said. It is advisory: the move
+// to Staging lists it (staging_code_review) as a warning when the build has none or it didn't finish, never a block.
+// One thing of it does count: the critical and high findings Mynt verified in the source are the build's open
+// findings, so audit_findings fails on them wherever it is read (the move to Production, the production deploy gate).
 //
 // After promotion the same checks keep guarding what is online: for an app in Production, deploy_app puts a build
 // online only for an owner or admin of its workspace, and only if the checks that are about the build pass for that
@@ -308,6 +315,10 @@ function findingsCheck(appId: string, s: State, strict: boolean, standing?: Revi
   const reviewed = seriousOf(standing?.review?.report);
   if (reviewed > 0)
     return { ...base, status: "fail", detail: `${reviewed} critical or high finding(s) in the production code review of build ${short(s.verified.id)}: fix them and build again`, fix: { label: "Open the review", href: reviewHref(appId), tool: "get_production_review" } };
+  // So are a staging code review's: Mynt found each one quoted in this build's source.
+  const staged = seriousOf(standing?.staging?.report);
+  if (staged > 0)
+    return { ...base, status: "fail", detail: `${staged} critical or high finding(s) in the staging code review of build ${short(s.verified.id)}, each quoted from its source: fix them and build again`, fix: { label: "Open the review", href: reviewHref(appId), tool: "get_production_review" } };
   const latest = s.newestFinished;
   if (latest && latest.id !== s.verified.id) {
     if (serious(latest) > 0) return { ...base, status: "fail", detail: `The newest build, ${short(latest.id)}, has ${serious(latest)} critical or high audit finding(s)`, fix: { label: "Open the build", href: `/${appId}` } };
@@ -378,6 +389,30 @@ async function signedImagesCheck(q: Q, app: Pick<App, "id" | "kind">, build: Row
 const reviewHref = (appId: string, service = false) => (service ? `/services/${appId}?tab=security` : `/${appId}?tab=security`);
 
 /**
+ * "Staging code review", for the build a move to Staging is about: advisory. It never fails or waits, so it never
+ * blocks (every warning of the staging checks is advisory). It passes when the build has a complete staging review
+ * with no critical or high finding; anything else is a warning that says where it stands.
+ */
+function stagingReviewCheck(app: Pick<App, "id" | "kind">, build: Row | undefined, standing: ReviewStanding | undefined): PromotionCheck {
+  const base = { id: "staging_code_review", label: "Staging code review" };
+  const href = reviewHref(app.id, app.kind === "service");
+  const ask = { label: "Request staging review", href, tool: "request_staging_review" };
+  const optional = "It is optional and never blocks the move to Staging; Production needs the full production code review whatever it says";
+  if (!build) return { ...base, status: "warn", detail: `Waits for a build Mynt verified. ${optional}` };
+  const name = `build ${short(build.id)}`;
+  const r = standing?.staging;
+  if (!r) return { ...base, status: "warn", detail: `No staging code review of ${name} yet: a quick review of its code (one reviewer over Mynt's fixed scope, checked by Mynt) that finds problems early. ${optional}`, fix: ask };
+  const open = { label: "Open the review", href, tool: "get_production_review" };
+  const serious = seriousOf(r.report);
+  const c = reviewCounts(r.report);
+  if (serious > 0)
+    return { ...base, status: "warn", detail: `Mynt's staging code review of ${name} found ${serious} critical or high finding(s), each quoted from the source. They count as this build's open findings and keep it out of Production: fix them and build again`, fix: open };
+  if (r.status === "complete") return { ...base, status: "pass", detail: `Mynt's staging code review of ${name} finished on ${iso(r.finished_at ?? r.updated_at)!.slice(0, 10)} with no critical or high finding (medium ${c?.medium ?? 0}, low ${c?.low ?? 0}; ${stagingReviewWords(r.report)}). Production still needs the full production code review` };
+  if (r.status === "queued" || r.status === "running") return { ...base, status: "warn", detail: `Mynt's staging code review of ${name} is ${r.status}. ${optional}`, fix: open };
+  return { ...base, status: "warn", detail: `${r.reason ?? `Mynt's staging code review of ${name} ended ${r.status}`}. ${optional}`, fix: ask };
+}
+
+/**
  * "Production code review passed", for one build. `grandfathered`: the build is already online in Production and has
  * never had a review asked for it (it went online before reviews were required), so it only warns; a promotion and a
  * deploy never pass that.
@@ -403,6 +438,10 @@ function reviewCheck(app: Pick<App, "id" | "kind">, build: Row | undefined, stan
     return { ...base, status: "pass", detail: `Waived by a Mynt admin: ${w.reason}${by ? ` (${by})` : ""}. No complete code review ran on ${name}${r ? `; the last one ended ${r.status}` : ""}` };
   }
   if (!r) {
+    // A staging code review of the build is not this review, however it ended.
+    const staged = standing?.staging;
+    if (staged && !o.grandfathered)
+      return { ...base, status: "fail", detail: `${name[0].toUpperCase()}${name.slice(1)} has a staging code review; Production needs the full code review. An owner or admin of the workspace requests it (request_production_review): it is Mynt's full code review of the build that goes online, and takes a while`, fix: ask };
     if (o.grandfathered) return { ...base, status: "warn", detail: `${name[0].toUpperCase()}${name.slice(1)} went online before production code reviews were required, so it has none and stays online. The next build needs its own review before it goes online`, fix: ask };
     return { ...base, status: "fail", detail: `No production code review of ${name} yet: an owner or admin of the workspace requests one. It is Mynt's full code review of the build that goes online, and takes a while`, fix: ask };
   }
@@ -674,7 +713,14 @@ async function evaluate(q: Q, store: Store, app: App, from: AppStage, to: "stagi
   const review = () => reviewCheck(app, reviewed, standing, { grandfathered });
   // Its findings count as the build's own, read with the build they are about.
   const findingsOn = reviewed && s.verified && reviewed.id === s.verified.id ? standing : undefined;
-  if (to === "staging") checks = [buildCheck(app.id, s), auditCheck(s, { production: false, strict: false }), hostingCheck(app.id, s, false, app.kind === "service")];
+  if (to === "staging")
+    checks = [
+      buildCheck(app.id, s),
+      auditCheck(s, { production: false, strict: false }),
+      hostingCheck(app.id, s, false, app.kind === "service"),
+      // Advisory: listed, never blocking.
+      stagingReviewCheck(app, s.verified, s.verified ? await reviewStanding(q, app.id, s.verified.id as string) : undefined),
+    ];
   else if (app.kind === "service") {
     // A service: conformance on the build online, terms, licence, then the security and hosting checks an app has.
     checks = [...(await serviceChecks(q, store, app, s)), buildCheck(app.id, s), auditCheck(s, { production: true, strict: false }), findingsCheck(app.id, s, false, findingsOn), review(), hostingCheck(app.id, s, true, true), await signedImagesCheck(q, app, reviewed, s.hosted, { online: true })];
@@ -949,7 +995,7 @@ export function registerPromotionTools(server: McpServer, store: Store, user: Us
     {
       title: "What an app needs to move up a stage",
       description:
-        "Developer (any member of the app's workspace): the checks for promoting an app one step, idea → staging or staging → production, computed by Mynt from its own records, never from what the app or an agent reports. staging: the latest build passed Mynt's verification in a clean sandbox, its independent audit passed (or wasn't required), and it runs (healthy on Mynt's hosting if deployed there). production: all of that, running on Mynt's hosting from that very verified build, target states set and every product licensed (a licence in force covering its action) in each, a signed program agreement in force with the licence provider sponsoring each product where the app serves (program_agreements, with each product and sponsor in coverage), every webhook verified, no open critical or high audit findings, Mynt's production code review of that very build complete with no critical or high finding (production_code_review: ask for it with request_production_review; a review that didn't finish never passes, and a Mynt admin's recorded exception for the build shows as 'Waived by a Mynt admin: …'), the mainnet program gate passed when the app has Solana programs, and a Mynt admin's sign-off for this very build when the app moves value (which then also needs the independent audit). Each check is pass, fail, warn or pending (Mynt can't tell yet: blocks like a fail), with a fix where there is one. can_promote: every check passes, or warns where the warning is advisory (any staging check; in production only build_verified, audit_passed and audit_findings, and production_code_review for a build that was online in Production before reviews were required). Production gates real money: live keys, live runtime calls and publishing are for production apps only, so they come after promotion, not before.",
+        "Developer (any member of the app's workspace): the checks for promoting an app one step, idea → staging or staging → production, computed by Mynt from its own records, never from what the app or an agent reports. staging: the latest build passed Mynt's verification in a clean sandbox, its independent audit passed (or wasn't required), and it runs (healthy on Mynt's hosting if deployed there); its staging code review is listed too (staging_code_review, advisory: a warning when the build has none or it found something, never a block; request_staging_review). production: all of that, running on Mynt's hosting from that very verified build, target states set and every product licensed (a licence in force covering its action) in each, a signed program agreement in force with the licence provider sponsoring each product where the app serves (program_agreements, with each product and sponsor in coverage), every webhook verified, no open critical or high audit findings (a staging code review's verified critical and high findings of that build count among them), Mynt's production code review of that very build complete with no critical or high finding (production_code_review: ask for it with request_production_review; a staging code review never counts in its place; a review that didn't finish never passes, and a Mynt admin's recorded exception for the build shows as 'Waived by a Mynt admin: …'), the mainnet program gate passed when the app has Solana programs, and a Mynt admin's sign-off for this very build when the app moves value (which then also needs the independent audit). Each check is pass, fail, warn or pending (Mynt can't tell yet: blocks like a fail), with a fix where there is one. can_promote: every check passes, or warns where the warning is advisory (any staging check; in production only build_verified, audit_passed and audit_findings, and production_code_review for a build that was online in Production before reviews were required). Production gates real money: live keys, live runtime calls and publishing are for production apps only, so they come after promotion, not before.",
       inputSchema: { app_id: z.string(), to_stage: TO },
       annotations: { readOnlyHint: true },
     },

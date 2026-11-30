@@ -97,6 +97,12 @@ export const PROMOTION_TABLES = `
     finished_at timestamptz,
     updated_at timestamptz NOT NULL DEFAULT now()
   );
+  -- Which review: 'production' (the full review a build needs before Production) or 'staging' (a quick, advisory
+  -- review of a build while its app is an idea or in Staging: one reviewer over Mynt's fixed scope, checked by Mynt,
+  -- staging-review.ts). A staging review never counts as the production one. min_coverage: the share of the source a
+  -- staging review's reviewer had to open for it to be complete, as the setting stood when it was asked for.
+  ALTER TABLE ${T}.production_reviews ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'production';
+  ALTER TABLE ${T}.production_reviews ADD COLUMN IF NOT EXISTS min_coverage numeric;
   CREATE INDEX IF NOT EXISTS production_reviews_build_idx ON ${T}.production_reviews (app_id, build_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS production_reviews_workspace_idx ON ${T}.production_reviews (workspace_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS production_reviews_status_idx ON ${T}.production_reviews (status, created_at);

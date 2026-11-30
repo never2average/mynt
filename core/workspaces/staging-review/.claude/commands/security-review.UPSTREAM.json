@@ -1,0 +1,13 @@
+{
+  "repo": "anthropics/claude-code-security-review",
+  "path": ".claude/commands/security-review.md",
+  "commit": "0c6a49f1fa56a1d472575da86a94dbc1edb78eda",
+  "url": "https://github.com/anthropics/claude-code-security-review/blob/0c6a49f1fa56a1d472575da86a94dbc1edb78eda/.claude/commands/security-review.md",
+  "license": "MIT",
+  "found_by": "HyDE",
+  "draft": "staging-code-review",
+  "query": "security code review instructions for a coding agent with a method for telling real vulnerabilities from false positives (confidence, exclusions, precedents), permissive licences only: MIT, Apache-2.0, BSD (GitHub search with the draft's key terms; the LICENSE file read)",
+  "score": null,
+  "files": ["security-review.md"],
+  "modified": "Verbatim; security-review.LICENSE is the repository's MIT licence text. Nothing was changed. It was written to review a pull request's diff with sub-tasks; workspaces/staging-review/CLAUDE.md says which parts Mynt's reviewer uses (its categories, method, exclusions and precedents) and which it doesn't (the diff, the sub-tasks, its output format)."
+}

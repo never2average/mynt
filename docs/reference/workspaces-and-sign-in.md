@@ -217,6 +217,7 @@ In a frozen or archiving workspace, `promote_app`, `demote_app` and `request_pro
 | `build_verified` | The latest build passed Mynt's verification in a clean sandbox. Pending while one runs; a warning when a newer build failed |
 | `audit_passed` | Mynt's independent audit found no critical or high findings, or none ran on that build |
 | `app_runs` | The app is healthy on Mynt's hosting, if deployed there. Pending while deploying; a failure when stopped or its hosting isn't running; a warning when not deployed or running an older build |
+| `staging_code_review` | Advisory, never blocking: the verified build has a complete [staging code review](apps-and-builds.md#the-staging-code-review) with no critical or high finding. A warning when it has none, one is running, it didn't finish or it found something |
 
 ### Checks to move to production
 
@@ -234,7 +235,7 @@ Production needs the staging checks, with these differences and additions.
 | `program_gate` | When the app has Solana programs or its verified build carries some: each is on mainnet, deployed through the program gate, with no open vulnerability flag. Pending while a review runs |
 | `admin_signoff` | Only when `needs_admin_signoff`: a Mynt admin approved this build |
 
-The production code review's critical and high findings also fail `audit_findings`, whether or not the review finished.
+The production code review's critical and high findings also fail `audit_findings`, whether or not the review finished. So do a staging code review's, which Mynt verified in that build's source. A staging code review never satisfies `production_code_review`: a build with only a staging review fails it, and says so.
 
 **Apps already in Production.** An app that was in Production before code reviews were required is not taken offline. For the build it has online, `production_code_review` only warns ("went online before production code reviews were required"), and `get_workspace_attention` doesn't flag it. The check applies in full to its next promotion and to the next build put online (see [Who puts a build online](apps-and-builds.md#who-puts-a-build-online)).
 
