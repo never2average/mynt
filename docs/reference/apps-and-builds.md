@@ -861,7 +861,7 @@ A check that fails, or a sign-off still waiting, refuses the deploy. The refusal
 **What isn't checked again at a deploy.** The production checks that aren't about the build:
 
 - hosting health and webhook deliveries are what a deploy repairs, so they can't be asked of it first;
-- licences, program agreements and the mainnet program gate are about the app's products and programs, the same whichever build runs. They are enforced where they act: a live key isn't served a product without a signed agreement (see [Production needs program agreements](agreements.md#production-needs-program-agreements)), and programs reach mainnet through their own gate.
+- licences, program agreements and the mainnet program gate are about the app's products and programs, the same whichever build runs. They are enforced where they act: a live key isn't served a product without a signed agreement (see [Production needs program agreements](agreements.md#production-needs-program-agreements)) or one with no firm behind it, and programs reach mainnet through their own gate.
 
 A production app that stops meeting any of them is flagged in `get_workspace_attention`, and a build that fixes it can still go online. A service differs: its new build takes over only when its terms and its firm's licence also hold, because taking over is what lists it (see [Services](services.md)).
 

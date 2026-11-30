@@ -398,6 +398,9 @@ export async function productRegime(store: Store, product: ProductRecord, opts: 
   return { product_id: product.product.id, composed: components.length > 0, live: Boolean(opts.live && product.pins), built_on: bases.map((b) => b.product_id), regions: out };
 }
 
+// Why a product with no firm (a Mynt reference product) is never covered: said the same wherever coverage is read.
+export const NO_FIRM = "has no firm behind it on Mynt, so no licence covers it: it needs a firm that holds a licence for it";
+
 // A product another is built on, as the composed product's regime needs it: per region, whether it's covered,
 // in which jurisdictions, and why not.
 type Base = {
@@ -427,6 +430,12 @@ async function basesOf(store: Store, product: ProductRecord, seen: string[]): Pr
     const composition = compositionOf(base, live);
     // Nothing to inherit from a product with no composition (e.g. a fund a distributor sells).
     if (!composition.components.length) continue;
+    // A Mynt reference product has regulated components and no firm, so no licence stands behind them: it never
+    // covers what's built on it.
+    if (!base.entity_id && !base.owner_id) {
+      out.push({ product_id: id, name: base.product.name, problem: NO_FIRM });
+      continue;
+    }
     const regime = await productRegime(store, base, { live, seen: path });
     out.push({
       product_id: id,

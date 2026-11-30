@@ -1535,7 +1535,7 @@
     {
       "name": "admin_set_product_composition",
       "title": "Set a reference product's composition",
-      "description": "Admin: the regulated primitives one of Mynt's reference products (or any product) is made of, per jurisdiction. Reference products name no providers; a firm's product names them from its roster. Its regulatory regime follows (get_product_regime).",
+      "description": "Admin: the regulated primitives one of Mynt's reference products (or any product) is made of, per jurisdiction. Reference products name no providers; a firm's product names them from its roster. Its regulatory regime follows (get_product_regime). A reference product's composition is for the catalogue only: no licence covers it, so it never counts as coverage for an app. To take a reference product's composition away again, send no components with clear: true and a reason.",
       "area": "admin",
       "roles": [
         "admin"
@@ -1549,7 +1549,6 @@
             "type": "string"
           },
           "components": {
-            "minItems": 1,
             "maxItems": 20,
             "type": "array",
             "items": {
@@ -1723,6 +1722,15 @@
                 "for"
               ]
             }
+          },
+          "clear": {
+            "description": "true, with no components: remove a reference product's composition",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Why it's cleared (kept in the audit trail)",
+            "type": "string",
+            "minLength": 3
           }
         },
         "required": [
@@ -8475,7 +8483,7 @@
     {
       "name": "get_compliance_coverage",
       "title": "Where a workspace's products are covered",
-      "description": "Developer: for each of the 50 US states and DC, whether the workspace's apps can serve it, by Mynt's own rules (every regulated component of a product covered there by a licence in force, under an approved sponsorship where a licence provider provides it, and the product's sales not paused). unlocked: a product one of its apps uses is covered there (with the firms whose licences cover it, those licences, the products and those firms' approved money rails there). available: some other published product is covered there. unavailable: none is.",
+      "description": "Developer: for each of the 50 US states and DC, whether the workspace's apps can serve it, by Mynt's own rules (every regulated component of a product covered there by a licence in force, under an approved sponsorship where a licence provider provides it, and the product's sales not paused). unlocked: a product one of its apps uses is covered there (with the firms whose licences cover it, those licences, the products and those firms' approved money rails there). available: some other published product is covered there. unavailable: none is. A state is never unlocked without a licence behind it: a product with no firm on Mynt (a reference product) covers nowhere. not_covered: the products its apps use that aren't covered there, each with the reason.",
       "area": "compliance",
       "roles": [
         "developer",

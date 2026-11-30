@@ -179,6 +179,8 @@ A live key is served a product a licence provider sponsors only while the app ha
 - A client session already open isn't cut off; it expires within the hour, and no new one can be minted.
 - Sandbox keys are never asked.
 
+A live key is never served a product with no firm behind it (one of Mynt's reference products): no licence covers it, so it reaches no real customer. `GET /v1/products` leaves it out, and the other routes answer `403 licence_required`. Sandbox keys still build against it.
+
 ### Routes for a device
 
 The device calls `/v1/client/*` with that secret, and only from the origins the app's key allows.

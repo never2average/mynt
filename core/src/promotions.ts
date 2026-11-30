@@ -5,7 +5,7 @@ import { z } from "zod";
 import { missingAgreementText, programAgreementCoverage, type ProgramCoverage } from "./app-agreements.js";
 import { inTransaction, type Db } from "./db.js";
 import type { App, Store, User } from "./store.js";
-import { coveredStates, US_STATE_NAMES } from "./workspace-compliance.js";
+import { coveredStates, productCoverage, US_STATE_NAMES } from "./workspace-compliance.js";
 import { lockAppStage } from "./promotion-schema.js";
 import { reviewCounts, reviewStanding, seriousOf, stagingReviewWords, type ReviewStanding } from "./production-review-records.js";
 import { appRole, frozenReason, isUuid, memberApp, type AppStage } from "./workspaces.js";
@@ -239,15 +239,26 @@ async function licenceCheck(store: Store, app: App, s: State): Promise<{ check: 
       problems.push(`${record.product.name}'s sales are paused`);
       continue;
     }
-    const states = await coveredStates(store, record);
+    const { states, gaps, reason } = await productCoverage(store, record);
     for (const covers of states.values()) for (const c of covers) firms.add(c.entity_id);
     const action = record.action;
-    if (!states.size) {
-      problems.push(`${record.product.name} (${action}) has no licence in force covering it in any US state`);
+    // One reason holds everywhere (no firm behind the product, so no licence anywhere): say it.
+    if (reason) {
+      problems.push(reason);
       continue;
     }
-    const missing = targets.filter((t) => !states.has(t));
-    if (missing.length) problems.push(`${record.product.name} (${action}) isn't covered in ${missing.map(stateName).join(", ")}`);
+    // Covered in a state only with a licence behind it there: a state recorded with none doesn't count.
+    const licensed = (t: string) => (states.get(t)?.length ?? 0) > 0;
+    const why = (among: string[]) => {
+      const reasons = [...new Set(among.map((t) => gaps.get(t)).filter((r): r is string => Boolean(r)))];
+      return reasons.length ? `: ${reasons.slice(0, 3).join("; ")}${reasons.length > 3 ? `; and ${reasons.length - 3} more reason(s)` : ""}` : "";
+    };
+    if (![...states.keys()].some(licensed)) {
+      problems.push(`${record.product.name} (${action}) has no licence in force covering it in any US state${why(targets)}`);
+      continue;
+    }
+    const missing = targets.filter((t) => !licensed(t));
+    if (missing.length) problems.push(`${record.product.name} (${action}) isn't covered in ${missing.map(stateName).join(", ")}${why(missing)}`);
     else covered.push(`${record.product.name} (${action}) in ${targets.length ? targets.length : states.size} state(s)`);
   }
   const moneyFirms = [...firms];
