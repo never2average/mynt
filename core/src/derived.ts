@@ -14,7 +14,7 @@ type Regime = Awaited<ReturnType<typeof productRegime>>;
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // Mynt's reasons name roster parties and held licences by id; the stored summary says what, not who.
-const redact = (reason: string) =>
+export const redact = (reason: string) =>
   reason
     .replace(new RegExp(`\\bparty '?${UUID}'?`, "gi"), "a party")
     .replace(new RegExp(`\\bLicence '${UUID}'`, "g"), "The pinned licence")

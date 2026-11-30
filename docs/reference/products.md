@@ -170,6 +170,7 @@ A product can be built on others instead of declaring what they already provide.
 - A v2 definition lists its bases in `builds_on`: a `product_id`, and optionally the components the base `funds` and those that `settles_from` back through it.
 - Saving the definition sets the product's `underlying_product_ids`.
 - The composed product inherits the base's coverage. In each state it is offered in, every base must be published, not drifted, and covered there. Otherwise publishing is blocked there with a `builds_on:<product id>` blocker that names the base's reason.
+- A reference product that has a composition is never a covered base: it has no firm, so no licence stands behind its components. The blocker says so.
 - Its live version pins each base. It drifts when a base drifts (naming the base's states), is offered somewhere else, or is unpublished.
 
 The first base product is US money transmission, [`core/schemas/examples/us/money-transmission.v2.json`](../../core/schemas/examples/us/money-transmission.v2.json). It is owned by the ramp partner's firm and offered in the states where that firm holds a money transmitter licence. Dollar products such as [`dollar-account.v2.json`](../../core/schemas/examples/us/dollar-account.v2.json) are built on it.
@@ -192,7 +193,7 @@ Some countries license state by state: US money transmission and virtual-currenc
 
 A product lists where it is offered with `offered_in`, on its v2 definition or on a component in `set_product_composition`: `["us-ny", "us-ca"]`, or `["us"]` for the whole country, which needs a licence covering all of it.
 
-Each component is then checked in each state. It is covered there when its provider holds a verified, in-force licence that grants it and covers that state. The provider is the firm itself, a party on its roster, or a licence provider sponsoring the component.
+Each component is then checked in each state. It is covered there when its provider holds a verified, in-force licence that grants it and covers that state. The provider is the firm itself, a party on its roster, or a licence provider sponsoring the component. Nothing else covers a component: not a status that merely doesn't block publishing.
 
 Publishing is blocked for every pair of component and state with no cover; `publish_blockers` carry `jurisdiction`.
 
@@ -229,13 +230,20 @@ Computing them never stops a publish: a failure is stored as a note. A Mynt admi
 
 The reference catalogue is the set of products with no owning firm, which a Mynt admin publishes. They are open to every builder to build on. Only a Mynt admin changes them, and they pass the same checks as any other product.
 
+A reference product has no licence behind it. Its components read `reference` in `get_product_regime` and the catalogue, which describes them and covers nothing:
+
+- an app that uses one fails production's `licences` check in every state, with the reason that the product needs a firm holding a licence for it;
+- `get_compliance_coverage` never shows a state as unlocked by one;
+- a live key is never served one (`403 licence_required`); sandbox keys are;
+- a firm's product built on one that has a composition can't be published on it.
+
 ### Reference definitions
 
 A reference product has no firm, so its definition names no providers, partner handoffs or risk models. Those belong to the firm that offers the product, with its consent purposes and its model governance.
 
 A reference definition carries everything else: components, segments, algorithms, terms, rates, fees, limits, servicing, lifecycle events and the register obligations each part satisfies.
 
-A Mynt admin saves one with `set_product_definition`. `test_product` and `publish_product` then publish it as the product's next version, with a developer contract. `admin_set_product_composition` sets a reference product's composition directly.
+A Mynt admin saves one with `set_product_definition`. `test_product` and `publish_product` then publish it as the product's next version, with a developer contract. `admin_set_product_composition` sets a reference product's composition directly, and takes it away again with `{ product_id, components: [], clear: true, reason }`. Clearing is for reference products only, needs the reason, and is recorded in the audit trail with the components that were there. A product whose composition comes from its definition is changed through the definition instead.
 
 ### The seed definitions
 
