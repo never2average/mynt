@@ -16,24 +16,28 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
-  coverageText,
   durationText,
   FINDING_TABLE_HEAD,
   findingsText,
   isActive,
+  kindWords,
   limitWords,
   NOT_MEASURED,
+  REVIEW_KIND_LABELS,
   REVIEW_STATUS_LABELS,
   REVIEW_TABLE_HEAD,
   REVIEW_TONE,
+  reviewCoverageText,
   sentReview,
   shortId,
+  stagingLimitWords,
   usdText,
   waiverOf,
   waiverWords,
   whenText,
   type ProductionReview,
   type ProductionReviews,
+  type ReviewKind,
   type ReviewsUnavailable,
   type ReviewStatus,
 } from "@/lib/production-reviews"
@@ -57,12 +61,15 @@ export function reviewCells(r: ProductionReview): React.ReactNode[] {
     <code key="b" className="text-xs">
       {shortId(r.buildId)}
     </code>,
+    <span key="k" data-review-kind={r.kind}>
+      {REVIEW_KIND_LABELS[r.kind]}
+    </span>,
     <ReviewStatusMark key="s" status={r.status} />,
     <span key="f" className="whitespace-normal" data-review-findings>
       {findingsText(r.findings)}
     </span>,
     <span key="c" className="whitespace-normal" data-review-coverage>
-      {coverageText(r.coverage)}
+      {reviewCoverageText(r)}
     </span>,
     <span key="$" className="tabular-nums" data-review-cost>
       {usdText(r.costUsd)}
@@ -83,29 +90,38 @@ export function ProductionReviewsView({
   data,
   noun = "app",
   onRequest,
+  onRequestStaging,
   onOpen,
 }: {
   appId: string
   data: ProductionReviews | ReviewsUnavailable
   noun?: "app" | "service"
   onRequest?: () => void
+  onRequestStaging?: () => void
   onOpen?: (r: ProductionReview) => void
 }) {
   return (
     <section className="flex min-w-0 flex-col gap-2" data-production-reviews aria-labelledby="production-reviews-title">
       <div className="flex items-center justify-between gap-2">
         <h2 id="production-reviews-title" className="text-sm font-semibold">
-          Production code reviews
+          Code reviews
         </h2>
-        {data.available && data.canRequest && onRequest && (
-          <Button size="sm" variant="outline" onClick={onRequest} data-request-review>
-            <FileSearch /> Request production review
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {data.available && data.canRequestStaging && onRequestStaging && (
+            <Button size="sm" variant="outline" onClick={onRequestStaging} data-request-staging-review>
+              <FileSearch /> Request staging review
+            </Button>
+          )}
+          {data.available && data.canRequest && onRequest && (
+            <Button size="sm" variant="outline" onClick={onRequest} data-request-review>
+              <FileSearch /> Request production review
+            </Button>
+          )}
+        </div>
       </div>
       <p className="text-xs text-muted-foreground">
         Before a build of this {noun} goes to Production, Mynt reviews its code in full, once, on that exact build. Mynt reads the review tool&apos;s own records and decides: the reviewer never grades its work, and a review that
-        didn&apos;t finish doesn&apos;t pass.
+        didn&apos;t finish doesn&apos;t pass. A staging code review is a quicker, cheaper one for a build while this {noun} is an idea or in Staging: it finds problems early and never counts as the production review.
       </p>
       {!data.available ? (
         <p className="py-3 text-sm text-muted-foreground" data-reviews-unavailable>
@@ -163,9 +179,11 @@ export function RequestReviewView({
   busy = false,
   error = null,
   result = null,
+  kind = "production",
   onConfirm,
 }: {
   data: ProductionReviews
+  kind?: ReviewKind
   busy?: boolean
   error?: string | null
   result?: string | null
@@ -173,24 +191,26 @@ export function RequestReviewView({
 }) {
   const builds = data.builds ?? []
   const [build, setBuild] = useState(builds[0]?.id ?? "")
-  const words = limitWords(data.limits)
+  const staging = kind === "staging"
+  const words = staging ? stagingLimitWords(data.stagingLimits) : { ...limitWords(data.limits), what: `The build's code, in full, with Mynt's review workflows: ${limitWords(data.limits).what}` }
   const chosen = builds.find((b) => b.id === build)
+  const last = (b: (typeof builds)[number]) => (staging ? b.stagingReviewStatus : b.reviewStatus)
   const running = data.reviews.find((r) => isActive(r.status))
   const why = !data.canRun
-    ? "Production code reviews can't run on this Mynt yet."
+    ? `${staging ? "Staging" : "Production"} code reviews can't run on this Mynt yet.`
     : !builds.length
       ? "No build has passed Mynt's verification and pushed a commit yet: a review is for a verified build."
       : running
         ? `A review of build ${shortId(running.buildId)} is ${REVIEW_STATUS_LABELS[running.status].toLowerCase()}: one review runs at a time.`
-        : chosen?.reviewStatus === "complete"
-          ? "This build already has a complete review. A new build needs its own."
+        : chosen && last(chosen) === "complete"
+          ? `This build already has a complete ${staging ? "staging review" : "review"}. A new build needs its own.`
           : null
-  const used = data.usage
+  const used = staging ? data.stagingUsage : data.usage
   return (
     <div className="flex flex-col gap-4" data-request-review-view>
       <ApprovalSummary
         rows={[
-          ["What it reviews", `The build's code, in full, with Mynt's review workflows: ${words.what}`, "what"],
+          ["What it reviews", words.what, "what"],
           ["How long it may take", words.time, "time"],
           ["What it costs at most", words.cost, "cost"],
           ["The workspace's limit", words.monthly, "monthly"],
@@ -199,7 +219,9 @@ export function RequestReviewView({
             used ? `${used.reviews ?? NOT_MEASURED} review(s), ${usdText(used.usd)}${used.month ? ` (${used.month}; a review in progress counts at its cap)` : ""}` : NOT_MEASURED,
             "used",
           ],
-          ["Then", "It runs by itself; this tab shows its findings as they are recorded. A review that runs out of time or budget doesn't pass, and isn't run again by itself.", "meaning"],
+          staging
+            ? ["Then", "It runs by itself and blocks nothing: the move to Staging lists it as advisory. Critical and high findings Mynt verifies in the source count as this build's open findings and keep it out of Production until a new build fixes them. Production still needs the full production review.", "meaning"]
+            : ["Then", "It runs by itself; this tab shows its findings as they are recorded. A review that runs out of time or budget doesn't pass, and isn't run again by itself.", "meaning"],
         ]}
       />
       {result === null && (
@@ -219,7 +241,7 @@ export function RequestReviewView({
                   Build {shortId(b.id)}
                   {i === 0 ? " (latest verified)" : ""}
                   {b.verifiedAt ? `, verified ${b.verifiedAt.slice(0, 10)}` : ""}
-                  {b.reviewStatus ? `, last review ${REVIEW_STATUS_LABELS[b.reviewStatus].toLowerCase()}` : ", no review yet"}
+                  {last(b) ? `, last ${staging ? "staging " : ""}review ${REVIEW_STATUS_LABELS[last(b)!].toLowerCase()}` : staging ? ", no staging review yet" : ", no review yet"}
                 </option>
               ))}
             </select>
@@ -232,7 +254,7 @@ export function RequestReviewView({
           <div>
             <Button type="submit" variant="outline" disabled={busy || !build || why !== null} data-request-review-confirm>
               <FileSearch />
-              {busy ? "Requesting…" : "Request review"}
+              {busy ? "Requesting…" : staging ? "Request staging review" : "Request review"}
             </Button>
           </div>
         </form>
@@ -276,12 +298,13 @@ export function ReviewDetailView({
         rows={[
           ["Build", <code key="b">{shortId(review.buildId)}</code>, "build"],
           ["Commit", review.commit ? <code key="c">{review.commit.slice(0, 12)}</code> : "—", "commit"],
+          ["Kind", kindWords(review.kind), "kind"],
           ["Status", <ReviewStatusMark key="s" status={review.status} />, "status"],
           ...(review.reason ? ([["Why", review.reason, "reason"]] as [string, React.ReactNode, string][]) : []),
           ...(review.nextStep ? ([["What to do", review.nextStep, "next"]] as [string, React.ReactNode, string][]) : []),
           ...(review.waiver ? ([["Exception", waiverWords(review.waiver), "waiver"]] as [string, React.ReactNode, string][]) : []),
           ["Findings by severity", findingsText(review.findings), "findings"],
-          ["Coverage", coverageText(review.coverage), "coverage"],
+          ["Coverage", reviewCoverageText(review), "coverage"],
           ["Cost", usdText(review.costUsd), "cost"],
           ["Time", durationText(review.seconds), "time"],
           ["Limits", `${review.limits.minutes ?? NOT_MEASURED} min, ${usdText(review.limits.capUsd)}, ${review.limits.workflows.join(", ") || NOT_MEASURED}`, "limits"],
@@ -300,6 +323,22 @@ export function ReviewDetailView({
             ))}
         </ul>
       )}
+      {review.staging && (review.staging.notCovered.length > 0 || review.staging.droppedFindings.length > 0) && (
+        <ul className="list-disc pl-5 text-sm text-muted-foreground" data-review-staging-gaps>
+          {review.staging.notCovered.map((i) => (
+            <li key={i.title}>
+              Not covered: {i.title}
+              {i.problem ? ` (${i.problem})` : ""}
+            </li>
+          ))}
+          {review.staging.droppedFindings.map((f, i) => (
+            <li key={`${i}:${f.title}`}>
+              Dropped by Mynt: {f.title}
+              {f.reason ? ` (${f.reason})` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="min-w-0 overflow-x-auto rounded-lg border" data-review-findings-table>
         <Table>
           <TableHeader>
@@ -315,7 +354,7 @@ export function ReviewDetailView({
                 <TableRow key={`${i}:${f.title}`} data-finding={f.severity}>
                   <TableCell className="capitalize">{f.severity}</TableCell>
                   <TableCell className="whitespace-normal font-medium">{f.title}</TableCell>
-                  <TableCell className="whitespace-normal">{f.file ? <code className="text-xs">{f.file}</code> : "—"}</TableCell>
+                  <TableCell className="whitespace-normal">{f.file ? <code className="text-xs">{f.line === null ? f.file : `${f.file}:${f.line}`}</code> : "—"}</TableCell>
                   <TableCell>{f.workflow ?? "—"}</TableCell>
                 </TableRow>
               ))
@@ -367,7 +406,7 @@ export function ProductionReviewsSection({
   fetcher?: Fetcher
 }) {
   const url = `/api/apps/${encodeURIComponent(appId)}/production-reviews`
-  const [requesting, setRequesting] = useState(false)
+  const [requesting, setRequesting] = useState<ReviewKind | null>(null)
   const [opened, setOpened] = useState<ProductionReview | null>(null)
   const [detail, setDetail] = useState<ProductionReview | null>(null)
   const [loading, setLoading] = useState(false)
@@ -415,7 +454,11 @@ export function ProductionReviewsSection({
         noun={noun}
         onRequest={() => {
           reset()
-          setRequesting(true)
+          setRequesting("production")
+        }}
+        onRequestStaging={() => {
+          reset()
+          setRequesting("staging")
         }}
         onOpen={(r) => {
           reset()
@@ -423,14 +466,18 @@ export function ProductionReviewsSection({
         }}
       />
       {data.available && (
-        <Sheet open={requesting} onOpenChange={(o) => !o && setRequesting(false)}>
+        <Sheet open={requesting !== null} onOpenChange={(o) => !o && setRequesting(null)}>
           <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-request-review-sheet>
             <SheetHeader>
-              <SheetTitle>Request production review</SheetTitle>
-              <SheetDescription>Mynt&apos;s full code review of one verified build. A build needs it, complete and with no critical or high finding, before it goes to Production.</SheetDescription>
+              <SheetTitle>{requesting === "staging" ? "Request staging review" : "Request production review"}</SheetTitle>
+              <SheetDescription>
+                {requesting === "staging"
+                  ? "A quick, cheap code review of one verified build while it is an idea or in Staging, to find problems early. It never counts as the production review."
+                  : "Mynt's full code review of one verified build. A build needs it, complete and with no critical or high finding, before it goes to Production."}
+              </SheetDescription>
             </SheetHeader>
             <div className="px-4 pb-4">
-              <RequestReviewView data={data} busy={busy} error={error} result={result} onConfirm={(build) => act({ action: "request", build_id: build })} />
+              <RequestReviewView key={requesting ?? "none"} data={data} kind={requesting ?? "production"} busy={busy} error={error} result={result} onConfirm={(build) => act({ action: "request", build_id: build, ...(requesting === "staging" ? { kind: "staging" } : {}) })} />
             </div>
           </SheetContent>
         </Sheet>
@@ -438,7 +485,7 @@ export function ProductionReviewsSection({
       <Sheet open={opened !== null} onOpenChange={(o) => !o && setOpened(null)}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-2xl" data-review-sheet>
           <SheetHeader>
-            <SheetTitle>Production code review</SheetTitle>
+            <SheetTitle>{opened?.kind === "staging" ? "Staging code review" : "Production code review"}</SheetTitle>
             <SheetDescription>{opened ? `Build ${shortId(opened.buildId)}: what Mynt's review found, what it covered, and what it cost.` : ""}</SheetDescription>
           </SheetHeader>
           <div className="px-4 pb-4">

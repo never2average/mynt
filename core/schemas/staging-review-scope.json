@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "title": "Mynt's staging code review: what it covers",
+  "description": "The fixed scope of the staging code review (production-reviews.ts, workspaces/staging-review). The reviewer answers every item; Mynt checks the answers against this file, so whether a review is complete is read from the report and Mynt's own record of what the reviewer opened, never from the reviewer's opinion. `guides` are the files of the vendored security-review skill for the item. `always_applies`: no application can call the item not applicable.",
+  "items": [
+    {
+      "id": "authentication_sessions",
+      "title": "Authentication and session handling",
+      "covers": "How a caller proves who they are, and how that is remembered: sign-in, tokens and cookies (flags, lifetime, rotation, sign-out), password and credential handling, and how the app mints and scopes Mynt client sessions for its devices.",
+      "guides": ["references/authentication.md", "references/csrf.md", "references/cryptography.md"],
+      "always_applies": false
+    },
+    {
+      "id": "authorisation_routes",
+      "title": "Authorisation on every route",
+      "covers": "Every route, handler, server action and webhook the app exposes, one by one: who may call it, where that is enforced, and whether a caller can reach another caller's record by changing an id. A route with no check is reported with the route named.",
+      "guides": ["references/authorization.md", "references/api-security.md", "references/business-logic.md"],
+      "always_applies": false
+    },
+    {
+      "id": "input_validation_injection",
+      "title": "Input validation and injection",
+      "covers": "Everything that arrives from outside (bodies, queries, path segments, headers, files, webhook payloads) and where it ends up: database queries, shell commands, file paths, templates and HTML, outbound requests, deserialisers.",
+      "guides": ["references/injection.md", "references/xss.md", "references/ssrf.md", "references/file-security.md", "references/deserialization.md", "references/modern-threats.md"],
+      "always_applies": true
+    },
+    {
+      "id": "secrets_keys",
+      "title": "Secrets and key handling",
+      "covers": "Secrets in the source, its configuration and its client bundles; how keys are read, stored and logged. Mynt's own rule is part of this item: a hosted app never holds or forwards the Mynt app key. On Mynt's hosting the key is added to the app's requests on the way out and is never on the app's machine; only the app's own server part may name it at all (the starter reads MYNT_API_KEY from its environment, which is empty there). So an app key written in the source or a committed file, sent to a browser or device, put in a client bundle, logged, returned in a response, or stored anywhere is a finding, and so is copying a caller's Authorization header onto a request to Mynt.",
+      "guides": ["references/data-protection.md", "references/cryptography.md", "references/misconfiguration.md"],
+      "always_applies": true
+    },
+    {
+      "id": "mynt_server_routes",
+      "title": "Calls to Mynt's server-side routes",
+      "covers": "Every call the app makes to Mynt: which routes it calls from its server and which from its devices, that devices use client sessions and never an app key, that the app never forwards a caller's request to one of Mynt's server-side routes (a proxy or pass-through handler is a finding, because the key added on the way out would then act for any caller), and that webhooks from Mynt are verified before they are trusted.",
+      "guides": ["references/api-security.md", "references/ssrf.md", "references/authorization.md"],
+      "always_applies": false
+    },
+    {
+      "id": "data_exposure_between_users",
+      "title": "Data exposure between users",
+      "covers": "Whether one customer can read or change another's data: queries without an owner filter, list endpoints, caches and module-level state shared between requests, identifiers that can be guessed, responses that return more fields than the caller may see.",
+      "guides": ["references/authorization.md", "references/data-protection.md", "references/api-security.md"],
+      "always_applies": false
+    },
+    {
+      "id": "dependencies_supply_chain",
+      "title": "Dependency and supply-chain use",
+      "covers": "The manifests, lockfiles, Dockerfiles and install scripts as written: unpinned or unusual sources, install-time scripts, dependencies fetched at run time, base images, and how the code uses its riskier dependencies. Known vulnerabilities by version are Mynt's own scan (the pipeline record); read what it found and say what the source adds to it.",
+      "guides": ["references/supply-chain.md", "infrastructure/docker.md"],
+      "always_applies": true
+    },
+    {
+      "id": "error_handling_logging",
+      "title": "Error handling and logging of sensitive data",
+      "covers": "What is written to logs and returned in errors: personal and financial data, tokens, keys, stack traces and internal addresses; handlers that fail open; errors swallowed where a failure should stop a money or identity step.",
+      "guides": ["references/error-handling.md", "references/logging.md", "references/data-protection.md"],
+      "always_applies": true
+    },
+    {
+      "id": "required_disclosures",
+      "title": "The app's use of the product's required disclosures",
+      "covers": "Where the app shows the disclosures its products require (the texts Mynt serves for each product): that they come from Mynt and are not rewritten or hard-coded, that they are shown before the customer commits, and that acceptance is recorded through Mynt and cannot be skipped by calling the next step directly.",
+      "guides": ["references/business-logic.md"],
+      "always_applies": false
+    }
+  ],
+  "source": {
+    "description": "What counts as the application's source for the coverage figure: every regular file whose name ends in one of `extensions` or is one of `names`, outside the folders in `skip_dirs` (at any depth), not one of `skip_names`, not ending in one of `skip_suffixes`, and no larger than `max_file_bytes`. Lockfiles, generated output, vendored packages and binary assets aren't source.",
+    "extensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".rs", ".rb", ".java", ".kt", ".swift", ".php", ".cs", ".sql", ".sh", ".html", ".vue", ".svelte", ".json", ".toml"],
+    "names": ["Dockerfile", "Caddyfile", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml", ".env.example"],
+    "skip_dirs": [".git", "node_modules", "dist", "build", "out", ".next", ".expo", "coverage", "vendor", "target", "__pycache__", ".venv", ".mynt"],
+    "skip_names": ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "Cargo.lock", "poetry.lock", "uv.lock", "go.sum", "tsconfig.tsbuildinfo"],
+    "skip_suffixes": [".min.js", ".min.css", ".map", ".d.ts", ".snap", ".lock"],
+    "max_file_bytes": 400000
+  },
+  "evidence": {
+    "description": "How Mynt checks a finding's quote: with white space collapsed it must be at least `min_quote_chars` long and found in the named file. When it isn't within `line_tolerance` lines of the line given but is elsewhere in the file, Mynt keeps the finding at the line where the quote really is. A finding whose quote isn't in the file is dropped, with a note; more than `max_unverified` of them and the review is incomplete.",
+    "min_quote_chars": 12,
+    "line_tolerance": 3,
+    "max_unverified": 2
+  },
+  "read": {
+    "description": "A read of a file with no line range covers its first `default_lines` lines (the reading tool's own limit); the rest of a longer file counts only when a later read asks for it.",
+    "default_lines": 2000
+  }
+}

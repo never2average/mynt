@@ -2161,9 +2161,10 @@ export class BuildService {
    * verified the build (each check and its result, what produced it, the images and their scans, the signed release),
    * into the reviewer's job folder in sandbox `sid`. The release's signed files are put where the record says they
    * are, and each image's SBOM is fetched from the image store and checked against its sha256. Nothing runs again.
-   * Null when Mynt kept no results for the build (it was verified before it kept them).
+   * Null when Mynt kept no results for the build (it was verified before it kept them). `workspace`: the
+   * reviewer's workspace (the build audit's, or the staging review's own).
    */
-  async writeStoredPipelineEvidence(buildId: string, sid: string): Promise<boolean> {
+  async writeStoredPipelineEvidence(buildId: string, sid: string, workspace = "build-audit"): Promise<boolean> {
     const sandboxes = this.sandboxes;
     const row = (await this.db.query("SELECT id::text AS id, source_sha256, readiness, pipeline_runs, finished_at, updated_at FROM financial_products.build_runs WHERE id::text = $1", [buildId])).rows[0] as Row | undefined;
     const checks = (typeof row?.readiness === "string" ? parseJson<Check[]>(row.readiness) : (row?.readiness as Check[] | null)) ?? null;
@@ -2204,7 +2205,7 @@ export class BuildService {
       verified_at: iso(row.finished_at ?? row.updated_at)!,
       sbom_paths: sboms,
     });
-    await sandboxes.writeFile(sid, `${workspaceCwd("build-audit")}/${PIPELINE_EVIDENCE_PATH}`, JSON.stringify(evidence, null, 2));
+    await sandboxes.writeFile(sid, `${workspaceCwd(workspace)}/${PIPELINE_EVIDENCE_PATH}`, JSON.stringify(evidence, null, 2));
     return true;
   }
 

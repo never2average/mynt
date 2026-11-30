@@ -19,14 +19,16 @@ import { ReviewStatusMark } from "@/components/production-reviews"
 import { Button } from "@/components/ui/button"
 import { csvOf } from "@/lib/admin"
 import {
-  coverageText,
   durationText,
   FINDING_TABLE_HEAD,
   findingsText,
   isActive,
+  kindWords,
   NOT_MEASURED,
+  REVIEW_KIND_LABELS,
   REVIEW_STATUS_LABELS,
   REVIEW_STATUSES,
+  reviewCoverageText,
   sentReview,
   sentReviews,
   shortId,
@@ -41,19 +43,20 @@ import {
 
 export const WAIVER_REASON_MIN = 20
 // The list's columns. A review's coverage, time, who started it and why it ended are on its page (and in the CSV).
-export const REVIEWS_HEAD = ["Workspace", "App or service", "Build", "Status", "Findings by severity", "Cost", "When", ACTIONS] as const
-const REVIEWS_COLS = ["w-[16%]", "w-[22%]", `w-24 ${HIDE.wider}`, null, null, `w-28 ${HIDE.wide}`, "w-36", null] as const
+export const REVIEWS_HEAD = ["Workspace", "App or service", "Build", "Kind", "Status", "Findings by severity", "Cost", "When", ACTIONS] as const
+const REVIEWS_COLS = ["w-[16%]", "w-[20%]", `w-24 ${HIDE.wider}`, "w-24", null, null, `w-28 ${HIDE.wide}`, "w-36", null] as const
 const FINDINGS_COLS = ["w-24", WRAP, "w-[26%]", `w-[18%] ${HIDE.wide}`] as const
 const COVERAGE_COLS = ["w-[30%]", "w-24", WRAP] as const
 export const WAIVED_ROW_NOTE = "Exception recorded for this build"
-const CSV_HEAD = ["Workspace", "App or service", "Build", "Status", "Findings by severity", "Coverage", "Cost (USD)", "Time", "Started by", "When", "Why", "Review id"]
+const CSV_HEAD = ["Workspace", "App or service", "Build", "Kind", "Status", "Findings by severity", "Coverage", "Cost (USD)", "Time", "Started by", "When", "Why", "Review id"]
 const csvRow = (r: ProductionReview) => [
   r.workspaceName ?? r.workspaceId ?? "",
   r.appName ?? r.appId,
   r.buildId,
+  REVIEW_KIND_LABELS[r.kind],
   REVIEW_STATUS_LABELS[r.status],
   findingsText(r.findings),
-  coverageText(r.coverage),
+  reviewCoverageText(r),
   r.costUsd === null ? NOT_MEASURED : r.costUsd.toFixed(2),
   durationText(r.seconds),
   r.startedBy ?? "",
@@ -121,6 +124,9 @@ export function ProductionReviewsListView({ data, onOpen }: { data: ProductionRe
             <Clip key="b" text={r.buildId} className="font-mono text-xs">
               {shortId(r.buildId)}
             </Clip>,
+            <span key="k" data-review-kind={r.kind}>
+              {REVIEW_KIND_LABELS[r.kind]}
+            </span>,
             <span key="s" className="flex min-w-0 items-center gap-2" title={waiver ? `${REVIEW_STATUS_LABELS[r.status]}. ${WAIVED_ROW_NOTE}` : REVIEW_STATUS_LABELS[r.status]}>
               <span className="truncate">
                 <ReviewStatusMark status={r.status} />
@@ -190,7 +196,9 @@ export function ProductionReviewDetailView({
       }
       fields={[
         ["Status", <ReviewStatusMark key="s" status={review.status} />],
+        ["Kind", <span key="k" className="whitespace-normal" data-review-kind={review.kind}>{kindWords(review.kind)}</span>],
         ["Findings by severity", findingsText(review.findings)],
+        ...(review.kind === "staging" ? ([["Coverage", <span key="v" className="whitespace-normal" data-review-coverage>{reviewCoverageText(review)}</span>]] as [string, React.ReactNode][]) : []),
         ["Cost", usdText(review.costUsd)],
         ["Time", durationText(review.seconds)],
         ["Limits", `${review.limits.minutes ?? NOT_MEASURED} min, ${usdText(review.limits.capUsd)}`],

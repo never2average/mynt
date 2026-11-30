@@ -4,14 +4,17 @@ import { z } from "zod";
 import { AGENT_DIR, agentState, launchAgent } from "./agent-host.js";
 import type { AgentRun } from "./agent-proxy.js";
 import { redact } from "./boxes.js";
-import { AUDIT_REPORT_FILE, AUDITOR_KILL, auditOutcome, auditorJob, type AuditProblem, type BuildService, type MaxwellReport } from "./builds.js";
+import { AUDIT_REPORT_FILE, AUDITOR_KILL, auditOutcome, auditorJob, modelRefusal, type AuditProblem, type BuildService, type MaxwellReport } from "./builds.js";
 import { inTransaction, type Db } from "./db.js";
+import { PIPELINE_EVIDENCE_PATH } from "./pipeline-evidence.js";
 import { operationalSetting } from "./platform-settings.js";
-import { PRODUCTION_REVIEW_STATUSES, REVIEW_ACTIVE, reviewCounts, reviewStanding, seriousOf, type ProductionReviewStatus } from "./production-review-records.js";
+import { STAGING_WORKFLOW, stagingView, judgeStagingReview, REVIEW_FACTS_SCRIPT, REVIEW_REPORT_SCHEMA_TEXT, REVIEW_SCOPE, REVIEW_SCOPE_TEXT, type StagingReport, type ReviewFacts } from "./staging-review.js";
+import { PRODUCTION_REVIEW_STATUSES, REVIEW_ACTIVE, REVIEW_KIND_LABELS, reviewCounts, reviewKindOf, reviewStanding, seriousOf, stagingReviewWords, type ProductionReviewStatus, type ReviewKind } from "./production-review-records.js";
 import { lockAppStage } from "./promotion-schema.js";
+import { effectiveStages } from "./promotions.js";
 import type { App, Store, User } from "./store.js";
 import { defaultGraceMs, failureMessage, GraceTracker } from "./transient.js";
-import { VERIFY_DIR, VERIFY_SCRIPT } from "./verify-script.js";
+import { VERIFY_AUDIT_SRC, VERIFY_DIR, VERIFY_SCRIPT } from "./verify-script.js";
 import { serialLoop } from "./worker.js";
 import { appRole, frozenReason, isUuid, memberApp } from "./workspaces.js";
 
@@ -33,6 +36,20 @@ import { appRole, frozenReason, isUuid, memberApp } from "./workspaces.js";
 // The source is the commit the build pushed, which Mynt checked was exactly the verified source when the build
 // succeeded, and which is what hosting fetches when the build goes online.
 //
+// The staging code review is the second kind of review kept here (kind 'staging'). It is NOT a lighter production
+// review and never counts as one: Production always needs the full review above, for every app and service. It is a
+// quick, cheap review a workspace's owners and admins (or a Mynt admin) can ask for while the app is an idea or in
+// Staging, so builders get findings early, before they pay for the full one. ONE reviewer, steered by
+// workspaces/staging-review, reads the same read-only copy of the same commit against a fixed, written scope
+// (schemas/staging-review-scope.json) and writes a report Mynt checks itself (staging-review.ts): the report's
+// schema, every scope item answered, every finding's quote found in the source, and Mynt's own count of how much of
+// the source the reviewer opened. Complete is Mynt's reading of those, never the reviewer's word. It gates nothing
+// by itself: the move to Staging shows it as an advisory check (promotions.ts: staging_code_review), and its
+// verified critical and high findings count as the build's open findings (audit_findings), which block where that
+// check already blocks. Everything else is the same for both kinds: the sandbox, the source and its hash, the
+// meter, the limits a review keeps from when it was asked for, how a refusal or running out of time or budget is
+// said, and no second run by itself.
+//
 // Who: an owner or admin of the app's workspace asks for a review of their app, within the workspace's monthly
 // limits (it is Mynt's spend, not the workspace's). Every member reads the results. Mynt admins ask, stop and read
 // across workspaces, and only a Mynt admin outside the workspace records an exception for one build
@@ -45,6 +62,9 @@ type Row = Record<string, unknown>;
 export class ProductionReviewError extends Error {}
 
 export interface ProductionReviewConfig {
+  // The staging code review's own model and limits, the share of the source its reviewer must open for it to be
+  // complete, and how many a workspace's own people may start per calendar month.
+  staging: { model: string; minutes: number; capUsd: number; minCoverage: number; workspaceMonthly: number };
   workflows: string[];
   model: string;
   minutes: number;
@@ -61,6 +81,24 @@ export interface ProductionReviewConfig {
 export function productionReviewConfigFromEnv(env = process.env): ProductionReviewConfig {
   const setting = (key: string) => operationalSetting(key, env);
   return {
+    staging: {
+      get model() {
+        return setting("STAGING_REVIEW_MODEL") ?? "claude-sonnet-5-5";
+      },
+      get minutes() {
+        return Number(setting("STAGING_REVIEW_MINUTES") ?? 60);
+      },
+      get capUsd() {
+        return Number(setting("STAGING_REVIEW_CAP_USD") ?? 15);
+      },
+      get minCoverage() {
+        const n = Number(setting("STAGING_REVIEW_MIN_COVERAGE") ?? 0.9);
+        return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.9;
+      },
+      get workspaceMonthly() {
+        return Number(setting("STAGING_REVIEW_WORKSPACE_MONTHLY") ?? 20);
+      },
+    },
     get workflows() {
       return (setting("PRODUCTION_REVIEW_WORKFLOWS") ?? "execute-scr").split(",").map((w) => w.trim()).filter(Boolean);
     },
@@ -103,6 +141,64 @@ export const REVIEW_NEXT = {
   stopped: "A stopped review doesn't count: request the review again when you're ready.",
 } as const;
 export type ReviewProblem = keyof typeof REVIEW_NEXT;
+// The same for a staging code review: its limits are its own settings, nothing waits on it, and it is never the
+// production code review.
+const STAGING_NEXT: Record<ReviewProblem, string> = {
+  ...REVIEW_NEXT,
+  time:
+    "Nothing in your code needs changing for this, and nothing waits on a staging review. The time limit is Mynt's setting, and asking again is likely to end the same way (and counts towards the workspace's monthly staging reviews) until it changes: ask a Mynt admin to raise STAGING_REVIEW_MINUTES, then request the staging review again.",
+  budget:
+    "Nothing in your code needs changing for this, and nothing waits on a staging review. The budget is Mynt's setting, and asking again is likely to end the same way (and counts towards the workspace's monthly staging reviews) until it changes: ask a Mynt admin to raise STAGING_REVIEW_CAP_USD, then request the staging review again.",
+  refused:
+    "Nothing in your code needs changing for this, and asking again will be refused again: the model provider's safeguards declined the security review. Nothing waits on a staging review. A Mynt admin can get the provider's approval for security work on Mynt's account, or run staging reviews on a model the provider allows them on (STAGING_REVIEW_MODEL). The request id above is what the provider will ask for.",
+  no_report: "Nothing in your code needs changing for this. Request the staging review again. If it ends the same way, ask a Mynt admin, who can read the reviewer's own account of the run.",
+  incomplete:
+    "Request the staging review again: the reasons above are what the reviewer left out. If it ends the same way, ask a Mynt admin, who can read the reviewer's own account of the run and raise the staging review's limits for an app this size (STAGING_REVIEW_MINUTES, STAGING_REVIEW_CAP_USD). Nothing waits on a staging review.",
+  error: "Nothing in your code needs changing for this. Request the staging review again. If it fails the same way, ask a Mynt admin.",
+  stopped: "A stopped staging review tells you nothing: request it again when you're ready.",
+};
+/** What to do about a review that isn't complete, for its kind. */
+export const reviewNext = (problem: ReviewProblem, kind: ReviewKind = "production") => (kind === "staging" ? STAGING_NEXT[problem] : REVIEW_NEXT[problem]);
+
+// Where the staging review's reviewer writes its report, and where Mynt's own script leaves what it gathered.
+export const STAGING_REPORT_FILE = `${VERIFY_DIR}/staging-review.json`;
+const STAGING_FACTS_FILE = `${VERIFY_DIR}/review-facts.json`;
+// How many times the reviewer's own script will check its draft report before it must end (CLAUDE.md).
+const STAGING_DRAFT_CHECKS = 3;
+/**
+ * What the staging review's one reviewer is started with: Mynt's staging-review workspace as its working folder,
+ * its job file, and beside it the scope it must answer and the schema its report must match (the files Mynt checks
+ * the report against).
+ */
+export function reviewerJob(o: { minutes: number; budgetUsd: number; model: string; minCoverage: number }) {
+  return {
+    prompt: "Review the application described in job/review.json, following CLAUDE.md and its skill.",
+    workspace: "staging-review",
+    budgetUsd: o.budgetUsd,
+    jobFiles: {
+      "job/review.json": JSON.stringify(
+        {
+          app_dir: VERIFY_AUDIT_SRC,
+          output: STAGING_REPORT_FILE,
+          scope: "job/scope.json",
+          schema: "job/report.schema.json",
+          pipeline_evidence: PIPELINE_EVIDENCE_PATH,
+          // The reviewer's own tool-call log, as Mynt's runner writes it: what Mynt counts coverage from.
+          tool_log: `${AGENT_DIR}/agent.jsonl`,
+          minutes: o.minutes,
+          budget_usd: Math.floor(o.budgetUsd * 100) / 100,
+          model: o.model,
+          min_coverage: o.minCoverage,
+          draft_checks: STAGING_DRAFT_CHECKS,
+        },
+        null,
+        2,
+      ),
+      "job/scope.json": REVIEW_SCOPE_TEXT,
+      "job/report.schema.json": REVIEW_REPORT_SCHEMA_TEXT,
+    },
+  };
+}
 
 const STATUS_OF: Record<AuditProblem["kind"], ProductionReviewStatus> = { time: "incomplete", budget: "incomplete", stalled: "incomplete", no_report: "incomplete", incomplete: "incomplete", refused: "refused", tool: "failed" };
 
@@ -158,6 +254,8 @@ function findingsOf(report: unknown) {
       title: clip(redact(String(f.title ?? "untitled").replace(/\s+/g, " ").trim()), 300),
       file: f.file ? clip(String(f.file), 300) : null,
       workflow: f.workflow ? String(f.workflow) : null,
+      // A staging review's finding: where it is, which scope item it is under, and the evidence Mynt found there.
+      ...(typeof f.line === "number" ? { line: f.line, scope_item: (f.scope_item as string | null) ?? null, quote: typeof f.quote === "string" ? clip(f.quote, 600) : null } : {}),
     }));
 }
 
@@ -171,8 +269,16 @@ export function reviewView(r: Row, o: { findings?: boolean; admin?: boolean } = 
   const started = iso(r.started_at);
   const finished = iso(r.finished_at);
   const workflows = (r.workflows as string[]) ?? [];
+  const kind = reviewKindOf(r);
   return {
     id: r.id as string,
+    // Which review this is: the production code review (the full one a build needs before Production) or a staging
+    // code review (quick, advisory, never the production one), and in plain words.
+    kind,
+    kind_words:
+      kind === "staging"
+        ? `${REVIEW_KIND_LABELS.staging}: ${stagingReviewWords(r.report)}. It never counts as the production code review`
+        : `${REVIEW_KIND_LABELS.production}: the full review, the review tool's workflows, many agents${workflows.length ? ` (${workflows.join(", ")})` : ""}`,
     app_id: r.app_id as string,
     app_name: (r.app_name as string | undefined) ?? null,
     app_kind: (r.app_kind as string | undefined) ?? "app",
@@ -185,11 +291,15 @@ export function reviewView(r: Row, o: { findings?: boolean; admin?: boolean } = 
     // Counts by severity from the report so far; null when no report was written (not measured, never 0).
     findings: reviewCounts(r.report),
     coverage: reviewCoverage(r.report, workflows),
+    // A staging review's own figures, all Mynt's: each scope item, the share of the source the reviewer opened, and
+    // the findings Mynt dropped for want of evidence. Null for a production review, and until Mynt has checked the
+    // report.
+    staging: stagingView(r.report),
     // Mynt's own spend on it (the model, and the sandbox's machine time); null until it has been measured.
     cost_usd: num(r.cost_usd),
     // How long it ran; null when it never started.
     seconds: started ? Math.max(0, Math.round((Date.parse(finished ?? new Date().toISOString()) - Date.parse(started)) / 1000)) : null,
-    limits: { workflows, minutes: Number(r.minutes), cap_usd: Number(r.cap_usd), model: r.model as string },
+    limits: { workflows, minutes: Number(r.minutes), cap_usd: Number(r.cap_usd), model: r.model as string, ...(kind === "staging" ? { min_coverage: num(r.min_coverage) } : {}) },
     problem: (r.problem as string | null) ?? null,
     reason: (r.reason as string | null) ?? null,
     next_step: (r.next_step as string | null) ?? null,
@@ -252,17 +362,35 @@ export class ProductionReviewService {
   /** The limits a review asked for now would run with, and the workspace's monthly limits. */
   limits() {
     const c = this.config;
-    return { workflows: c.workflows, model: c.model, minutes: c.minutes, cap_usd: c.capUsd, workspace_monthly_reviews: c.workspaceMonthly, workspace_monthly_usd: c.workspaceMonthlyUsd };
+    return {
+      workflows: c.workflows,
+      model: c.model,
+      minutes: c.minutes,
+      cap_usd: c.capUsd,
+      workspace_monthly_reviews: c.workspaceMonthly,
+      workspace_monthly_usd: c.workspaceMonthlyUsd,
+      // A staging code review's own limits: a separate, quicker review that never counts for Production.
+      staging: { model: c.staging.model, minutes: c.staging.minutes, cap_usd: c.staging.capUsd, min_coverage: c.staging.minCoverage, workspace_monthly_reviews: c.staging.workspaceMonthly, scope_items: REVIEW_SCOPE.items.length, scope_version: REVIEW_SCOPE.version },
+    };
+  }
+  private limitsOf(kind: ReviewKind) {
+    const c = this.config;
+    return kind === "staging"
+      ? { workflows: [STAGING_WORKFLOW], model: c.staging.model, minutes: c.staging.minutes, capUsd: c.staging.capUsd, minCoverage: c.staging.minCoverage as number | null, monthly: c.staging.workspaceMonthly, monthlyUsd: c.staging.workspaceMonthly * c.staging.capUsd }
+      : { workflows: c.workflows, model: c.model, minutes: c.minutes, capUsd: c.capUsd, minCoverage: null, monthly: c.workspaceMonthly, monthlyUsd: c.workspaceMonthlyUsd };
   }
 
-  /** What a workspace's own owners and admins have used of its monthly limits (reviews in progress at their cap). */
-  async usage(q: Q, workspaceId: string) {
+  /**
+   * What a workspace's own owners and admins have used of its monthly limits for one kind of review (reviews in
+   * progress at their cap). The two kinds are counted apart: staging reviews never use up production reviews.
+   */
+  async usage(q: Q, workspaceId: string, kind: ReviewKind = "production") {
     const r = (
       await q.query(
         `SELECT count(*) FILTER (WHERE started_at IS NOT NULL OR status = ANY($2))::int AS reviews,
            COALESCE(sum(CASE WHEN status = ANY($2) THEN cap_usd ELSE COALESCE(cost_usd, 0) END), 0)::float AS usd
-         FROM ${T}.production_reviews WHERE workspace_id::text = $1 AND NOT by_admin AND created_at >= date_trunc('month', now())`,
-        [workspaceId, REVIEW_ACTIVE],
+         FROM ${T}.production_reviews WHERE workspace_id::text = $1 AND NOT by_admin AND kind = $3 AND created_at >= date_trunc('month', now())`,
+        [workspaceId, REVIEW_ACTIVE, kind],
       )
     ).rows[0] as { reviews: number; usd: number };
     return { month: monthName(), reviews: Number(r.reviews), usd: Math.round(Number(r.usd) * 100) / 100 };
@@ -281,12 +409,19 @@ export class ProductionReviewService {
     return app;
   }
 
-  async request(user: Pick<User, "id">, appId: string, buildId: string | undefined, o: { admin: boolean }) {
-    const app = await this.managed(user, appId, o.admin, "request a production code review");
-    if (!this.enabled) throw new ProductionReviewError("Production code reviews can't run on this deployment yet: they need Mynt's agent sandboxes, its model backend and its repository host");
+  async request(user: Pick<User, "id">, appId: string, buildId: string | undefined, o: { admin: boolean; kind?: ReviewKind }) {
+    const kind: ReviewKind = o.kind ?? "production";
+    const staging = kind === "staging";
+    const a = staging ? "a staging code review" : "a production code review";
+    const app = await this.managed(user, appId, o.admin, `request ${a}`);
+    if (!this.enabled) throw new ProductionReviewError(`${staging ? "Staging" : "Production"} code reviews can't run on this deployment yet: they need Mynt's agent sandboxes, its model backend and its repository host`);
+    // A staging review is for an app that isn't in Production yet: there, a build needs the full review.
+    if (staging && (await effectiveStages(this.db, [app])).get(app.id) === "production")
+      throw new ProductionReviewError(`This ${app.kind === "service" ? "service" : "app"} is in Production: a staging code review is for an app that is an idea or in Staging. A build that goes online in Production needs the full production code review (request_production_review)`);
     if (buildId !== undefined && !isUuid(buildId)) throw new ProductionReviewError(`Build '${buildId}' isn't a build of this app`);
     const c = this.config;
-    if (!c.workflows.length) throw new ProductionReviewError("PRODUCTION_REVIEW_WORKFLOWS names no workflow: a Mynt admin must set it");
+    const lim = this.limitsOf(kind);
+    if (!staging && !lim.workflows.length) throw new ProductionReviewError("PRODUCTION_REVIEW_WORKFLOWS names no workflow: a Mynt admin must set it");
     const out = await inTransaction(this.db, async (tx) => {
       const one = async (sql: string, params: unknown[]) => (await tx.query(sql, params)).rows[0] as Row | undefined;
       await lockAppStage(tx, app.id);
@@ -298,35 +433,37 @@ export class ProductionReviewService {
       const build = buildId
         ? await one(`SELECT * FROM ${T}.build_runs WHERE id = $1 AND app_id = $2`, [buildId, app.id])
         : await one(`SELECT * FROM ${T}.build_runs WHERE app_id = $1 AND status = 'succeeded' ORDER BY COALESCE(finished_at, updated_at) DESC, created_at DESC LIMIT 1`, [app.id]);
-      if (!build) throw new ProductionReviewError(buildId ? `Build '${buildId}' isn't a build of this app` : "This app has no build that passed Mynt's verification yet: a production code review is for a verified build (start_build)");
+      if (!build) throw new ProductionReviewError(buildId ? `Build '${buildId}' isn't a build of this app` : `This app has no build that passed Mynt's verification yet: ${a} is for a verified build (start_build)`);
       const name = `Build ${short(build.id)}`;
-      if (build.status !== "succeeded") throw new ProductionReviewError(`${name} is ${build.status}: a production code review is for a build that passed Mynt's verification`);
+      if (build.status !== "succeeded") throw new ProductionReviewError(`${name} is ${build.status}: ${a} is for a build that passed Mynt's verification`);
       if (!build.repository || !/^[0-9a-f]{40}$/.test(String(build.commit_sha ?? ""))) throw new ProductionReviewError(`${name} pushed no commit, so it can't go online and there is nothing to review: build again in the app's repository`);
-      const active = await one(`SELECT id, build_id, status FROM ${T}.production_reviews WHERE app_id = $1 AND status = ANY($2)`, [app.id, REVIEW_ACTIVE]);
-      if (active) throw new ProductionReviewError(`A production code review of build ${short(active.build_id)} is already ${active.status} for this ${app.kind === "service" ? "service" : "app"} (${active.id}): wait for it, or stop it first (stop_production_review)`);
-      const done = await one(`SELECT id, finished_at FROM ${T}.production_reviews WHERE app_id = $1 AND build_id = $2 AND status = 'complete'`, [app.id, build.id]);
-      if (done) throw new ProductionReviewError(`${name} already has a complete production code review (${done.id}, finished ${iso(done.finished_at)!.slice(0, 10)}): get_production_review shows it. A review is for one build; a new build needs its own`);
+      const active = await one(`SELECT id, build_id, status, kind FROM ${T}.production_reviews WHERE app_id = $1 AND status = ANY($2)`, [app.id, REVIEW_ACTIVE]);
+      if (active) throw new ProductionReviewError(`${active.kind === "staging" ? "A staging" : "A production"} code review of build ${short(active.build_id)} is already ${active.status} for this ${app.kind === "service" ? "service" : "app"} (${active.id}): wait for it, or stop it first (stop_production_review)`);
+      // One complete review of each kind per build. A staging review never stands in for the production one.
+      const done = await one(`SELECT id, finished_at FROM ${T}.production_reviews WHERE app_id = $1 AND build_id = $2 AND status = 'complete' AND kind = $3 ORDER BY created_at DESC LIMIT 1`, [app.id, build.id, kind]);
+      if (done) throw new ProductionReviewError(`${name} already has a complete ${staging ? "staging" : "production"} code review (${done.id}, finished ${iso(done.finished_at)!.slice(0, 10)}): get_production_review shows it. A review is for one build; a new build needs its own`);
       // The workspace's monthly limits, for what its own people start. A Mynt admin's start is Mynt's own decision.
       if (!o.admin && app.workspace_id) {
-        const used = await this.usage(tx, app.workspace_id);
-        if (used.reviews >= c.workspaceMonthly)
+        const used = await this.usage(tx, app.workspace_id, kind);
+        const words = staging ? "staging code reviews" : "production code reviews";
+        if (used.reviews >= lim.monthly)
           throw new ProductionReviewError(
-            `This workspace has started ${used.reviews} of its ${c.workspaceMonthly} production code reviews for ${used.month} (PRODUCTION_REVIEW_WORKSPACE_MONTHLY). The count starts again on the 1st; before then, ask a Mynt admin, who can start one or raise the limit`,
+            `This workspace has started ${used.reviews} of its ${lim.monthly} ${words} for ${used.month} (${staging ? "STAGING_REVIEW_WORKSPACE_MONTHLY" : "PRODUCTION_REVIEW_WORKSPACE_MONTHLY"}). The count starts again on the 1st; before then, ask a Mynt admin, who can start one or raise the limit`,
           );
-        if (used.usd + c.capUsd > c.workspaceMonthlyUsd)
+        if (!staging && used.usd + lim.capUsd > lim.monthlyUsd)
           throw new ProductionReviewError(
-            `This workspace's production code reviews have used US$${used.usd.toFixed(2)} of its US$${c.workspaceMonthlyUsd} for ${used.month} (a review in progress counts at its cap), and one more may spend up to US$${c.capUsd} (PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD). It starts again on the 1st; before then, ask a Mynt admin, who can start one or raise the limit`,
+            `This workspace's production code reviews have used US$${used.usd.toFixed(2)} of its US$${lim.monthlyUsd} for ${used.month} (a review in progress counts at its cap), and one more may spend up to US$${lim.capUsd} (PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD). It starts again on the 1st; before then, ask a Mynt admin, who can start one or raise the limit`,
           );
       }
       const id = randomUUID();
       await tx.query(
-        `INSERT INTO ${T}.production_reviews (id, app_id, workspace_id, build_id, source_sha256, commit_sha, repository, status, workflows, minutes, cap_usd, model, tool_commit, requested_by, by_admin)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $9, $10, $11, $12, $13, $14)`,
-        [id, app.id, app.workspace_id, build.id, build.source_sha256 ?? null, build.commit_sha, build.repository, c.workflows, Math.round(c.minutes), c.capUsd, c.model, this.builds.config.maxwellCommit ?? "", user.id, o.admin],
+        `INSERT INTO ${T}.production_reviews (id, app_id, workspace_id, build_id, source_sha256, commit_sha, repository, status, workflows, minutes, cap_usd, model, tool_commit, requested_by, by_admin, kind, min_coverage)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+        [id, app.id, app.workspace_id, build.id, build.source_sha256 ?? null, build.commit_sha, build.repository, lim.workflows, Math.round(lim.minutes), lim.capUsd, lim.model, staging ? null : (this.builds.config.maxwellCommit ?? ""), user.id, o.admin, kind, lim.minCoverage],
       );
       return { id, build_id: build.id as string };
     });
-    await this.store.audit(user.id, "request_production_review", app.id, { app_id: app.id, workspace_id: app.workspace_id, review_id: out.id, build_id: out.build_id, by_mynt_admin: o.admin, limits: this.limits() });
+    await this.store.audit(user.id, staging ? "request_staging_review" : "request_production_review", app.id, { app_id: app.id, workspace_id: app.workspace_id, review_id: out.id, build_id: out.build_id, by_mynt_admin: o.admin, kind, limits: staging ? this.limits().staging : this.limits() });
     return this.get(out.id);
   }
 
@@ -370,12 +507,13 @@ export class ProductionReviewService {
       ? (
           await this.all(
             `SELECT b.id::text AS id, COALESCE(b.finished_at, b.updated_at) AS at, b.commit_sha,
-               (SELECT r.status FROM ${T}.production_reviews r WHERE r.app_id = b.app_id AND r.build_id = b.id ORDER BY (r.status = 'complete') DESC, r.created_at DESC LIMIT 1) AS review_status
+               (SELECT r.status FROM ${T}.production_reviews r WHERE r.app_id = b.app_id AND r.build_id = b.id AND r.kind = 'production' ORDER BY (r.status = 'complete') DESC, r.created_at DESC LIMIT 1) AS review_status,
+               (SELECT r.status FROM ${T}.production_reviews r WHERE r.app_id = b.app_id AND r.build_id = b.id AND r.kind = 'staging' ORDER BY (r.status = 'complete') DESC, r.created_at DESC LIMIT 1) AS staging_review_status
              FROM ${T}.build_runs b WHERE b.app_id = $1 AND b.status = 'succeeded' AND b.repository IS NOT NULL AND b.commit_sha IS NOT NULL
              ORDER BY COALESCE(b.finished_at, b.updated_at) DESC, b.created_at DESC LIMIT 10`,
             [app.id],
           ).catch(() => [])
-        ).map((b) => ({ id: b.id as string, verified_at: iso(b.at), commit_sha: (b.commit_sha as string | null) ?? null, review_status: (b.review_status as string | null) ?? null }))
+        ).map((b) => ({ id: b.id as string, verified_at: iso(b.at), commit_sha: (b.commit_sha as string | null) ?? null, review_status: (b.review_status as string | null) ?? null, staging_review_status: (b.staging_review_status as string | null) ?? null }))
       : null;
     return {
       reviews: rows.map((r) => reviewView(r)),
@@ -384,7 +522,9 @@ export class ProductionReviewService {
       limits: this.limits(),
       available: this.enabled,
       ...(app ? { builds, can_request: o.admin || role === "owner" || role === "admin" } : {}),
-      ...(app?.workspace_id ? { workspace_usage: await this.usage(this.db, app.workspace_id) } : {}),
+      // A staging review can be asked for while the app is an idea or in Staging.
+      ...(app ? { can_request_staging: (o.admin || role === "owner" || role === "admin") && (await effectiveStages(this.db, [app])).get(app.id) !== "production" } : {}),
+      ...(app?.workspace_id ? { workspace_usage: await this.usage(this.db, app.workspace_id), workspace_staging_usage: await this.usage(this.db, app.workspace_id, "staging") } : {}),
     };
   }
 
@@ -403,7 +543,7 @@ export class ProductionReviewService {
     const ended = await this.finish(r, "stopped", {
       problem: "stopped",
       reason: `Stopped by ${o.admin ? "a Mynt admin" : who} before it finished`,
-      next_step: REVIEW_NEXT.stopped,
+      next_step: reviewNext("stopped", reviewKindOf(r)),
       stopped_by: user.id,
       ...(measured?.fields ?? {}),
     });
@@ -487,7 +627,7 @@ export class ProductionReviewService {
       [r.id, REVIEW_ACTIVE, ...keys.map((k) => (json.has(String(k)) && set[k] != null ? JSON.stringify(set[k]) : set[k]))],
     );
     if (done && status !== "stopped")
-      await this.store.audit(null, "production_review_finished", r.app_id as string, { app_id: r.app_id, workspace_id: r.workspace_id, review_id: r.id, build_id: r.build_id, status, problem: f.problem ?? null, cost_usd: f.cost_usd ?? num(r.cost_usd) });
+      await this.store.audit(null, "production_review_finished", r.app_id as string, { app_id: r.app_id, workspace_id: r.workspace_id, review_id: r.id, build_id: r.build_id, kind: reviewKindOf(r), status, problem: f.problem ?? null, cost_usd: f.cost_usd ?? num(r.cost_usd) });
     return !!done;
   }
 
@@ -499,7 +639,9 @@ export class ProductionReviewService {
     const meter = this.builds.meter;
     const modelUsd = Math.max(auditor.cost, meter ? await meter.spent(`production-review:${r.id}`) : 0);
     const sandboxUsd = await sandboxes.costDollars(sid);
-    const report = parse<MaxwellReport>(await sandboxes.readFile(sid, AUDIT_REPORT_FILE));
+    // A production review's report is its script's, rewritten from the tool's ledger at every look. A staging review's is the
+    // reviewer's own draft until Mynt has checked it at the end, so it isn't kept while the review runs.
+    const report = reviewKindOf(r) === "staging" ? null : parse<MaxwellReport>(await sandboxes.readFile(sid, AUDIT_REPORT_FILE));
     return { auditor, modelUsd, report, fields: { model_cost_usd: modelUsd, sandbox_cost_usd: sandboxUsd, cost_usd: modelUsd + sandboxUsd, ...(report ? { report } : {}) } as Row };
   }
 
@@ -561,10 +703,14 @@ export class ProductionReviewService {
       }
       // The pipeline's record for this build, from what Mynt kept when it verified it (nothing runs again): the
       // reviewer reads it as a build's auditor reads the one written beside it. A build Mynt kept no results for has none.
-      await this.builds.writeStoredPipelineEvidence(String(r.build_id), sid).catch((e) => console.error(`Pipeline record for review ${id}: ${(e as Error).name}`));
+      const staging = reviewKindOf(r) === "staging";
+      await this.builds.writeStoredPipelineEvidence(String(r.build_id), sid, staging ? "staging-review" : "build-audit").catch((e) => console.error(`Pipeline record for review ${id}: ${(e as Error).name}`));
       const agentToken = `mynt_agent_${randomBytes(24).toString("base64url")}`;
       await this.update(id, { token_hash: hashToken(agentToken) });
-      const job = auditorJob({ maxwellRepo: this.builds.config.maxwellRepo, maxwellCommit: (r.tool_commit as string | null) ?? this.builds.config.maxwellCommit }, { workflows, minutes, budgetUsd: capUsd, model: r.model as string, attempt: 1, attempts: 1 });
+      // One reviewer over Mynt's scope, or the review tool's workflows through the build audit's workspace.
+      const job = staging
+        ? reviewerJob({ minutes, budgetUsd: capUsd, model: r.model as string, minCoverage: num(r.min_coverage) ?? this.config.staging.minCoverage })
+        : auditorJob({ maxwellRepo: this.builds.config.maxwellRepo, maxwellCommit: (r.tool_commit as string | null) ?? this.builds.config.maxwellCommit }, { workflows, minutes, budgetUsd: capUsd, model: r.model as string, attempt: 1, attempts: 1 });
       const processId = await launchAgent(sandboxes, this.builds.config, sid, { ...job, model: r.model as string, token: agentToken });
       await this.db.query(`UPDATE ${T}.production_reviews SET step = 'reviewing', process_id = $2, tree_sha256 = $3, review_started_at = now(), updated_at = now() WHERE id = $1`, [id, processId, tree]);
       return;
@@ -574,7 +720,8 @@ export class ProductionReviewService {
     const m = await this.measure(r);
     // Findings are kept as they are recorded: the report file is the reviewer's script's, rewritten from the tool's
     // ledger at every look.
-    if (m.fields.cost_usd !== num(r.cost_usd) || JSON.stringify(m.report ?? null) !== JSON.stringify(r.report ?? null)) await this.update(id, m.fields);
+    const staging = reviewKindOf(r) === "staging";
+    if (m.fields.cost_usd !== num(r.cost_usd) || (!staging && JSON.stringify(m.report ?? null) !== JSON.stringify(r.report ?? null))) await this.update(id, m.fields);
     const { auditor } = m;
     const timedOut = auditor.running && Date.now() - Date.parse(String(r.review_started_at)) > minutes * 60_000;
     const outOfBudget = m.modelUsd >= capUsd || auditor.state?.last_subtype === "error_max_budget_usd";
@@ -585,8 +732,9 @@ export class ProductionReviewService {
     await sandboxes.exec(sid, AUDITOR_KILL, { timeoutSeconds: 30 }).catch(() => undefined);
     const rehash = await sandboxes.exec(sid, `bash ${VERIFY_DIR}/verify.sh --rehash`, { timeoutSeconds: 300 }).catch(() => null);
     const after = rehash?.stdout.match(/^rehash ([0-9a-f]{64})$/m)?.[1];
-    const [reportText, changedText] = await Promise.all([sandboxes.readFile(sid, AUDIT_REPORT_FILE), sandboxes.readFile(sid, `${VERIFY_DIR}/changed.txt`).catch(() => null)]);
-    const report = parse<MaxwellReport>(reportText);
+    const [reportText, changedText] = await Promise.all([sandboxes.readFile(sid, staging ? STAGING_REPORT_FILE : AUDIT_REPORT_FILE), sandboxes.readFile(sid, `${VERIFY_DIR}/changed.txt`).catch(() => null)]);
+    // A staging review's report is the reviewer's until Mynt has checked it: nothing of it is kept before that.
+    const report = staging ? null : parse<MaxwellReport>(reportText);
     const fields: Row = { ...m.fields, report: report ?? null };
     const end = async (status: ProductionReviewStatus, f: Row) => {
       await sandboxes.stop(sid).catch(() => undefined);
@@ -600,17 +748,58 @@ export class ProductionReviewService {
         next_step: REVIEW_NEXT.changed,
       });
     }
+    const s = auditor.state;
+    // The reviewer's own account of a run that didn't finish, kept for the admins who must put it right: the sandbox,
+    // the only other record of it, goes next.
+    const account = async (reportWritten: boolean) => {
+      const log = await sandboxes
+        .exec(sid, `tail -c 1500 ${AGENT_DIR}/runner.log 2>/dev/null; echo; tail -n 3 ${AGENT_DIR}/agent.jsonl 2>/dev/null | cut -c1-600`, { timeoutSeconds: 30 })
+        .then((x) => x.stdout ?? "")
+        .catch(() => "");
+      return { result: timedOut ? `timed out after ${minutes} min` : outOfBudget ? `out of its US$${capUsd} budget` : (s?.last_subtype ?? null), exit_code: s?.exit_code ?? null, error: s?.error ? redact(s.error) : null, summary: s?.summary ? redact(s.summary).slice(0, 1500) : null, log: redact(log).slice(-3000) || null, report_written: reportWritten };
+    };
+
+    if (staging) {
+      // Mynt's own check of the reviewer's report. The facts come from a script Mynt writes now, after the reviewer
+      // was ended and the source hashed the same: the source files, the reviewer's reads, the files its findings name.
+      const draft = parse<unknown>(reportText);
+      const minCoverage = num(r.min_coverage) ?? this.config.staging.minCoverage;
+      let verdict: StagingReport | null = null;
+      if (draft) {
+        await sandboxes.writeFile(sid, `${VERIFY_DIR}/review-facts.py`, REVIEW_FACTS_SCRIPT);
+        await sandboxes.writeFile(sid, `${VERIFY_DIR}/review-scope.json`, REVIEW_SCOPE_TEXT);
+        const got = await sandboxes.exec(sid, `rm -f ${STAGING_FACTS_FILE}; python3 ${VERIFY_DIR}/review-facts.py ${VERIFY_AUDIT_SRC} ${VERIFY_DIR}/review-scope.json ${AGENT_DIR}/agent.jsonl ${STAGING_REPORT_FILE} ${STAGING_FACTS_FILE}`, { timeoutSeconds: 300 }).catch(() => null);
+        const facts = got?.exitCode === 0 ? parse<ReviewFacts>(await sandboxes.readFile(sid, STAGING_FACTS_FILE)) : null;
+        if (!facts || !Array.isArray(facts.manifest) || !Array.isArray(facts.reads) || !facts.files || typeof facts.files !== "object")
+          return end("failed", { problem: "error", reason: `Mynt couldn't read the source and the reviewer's tool-call log back from the review's sandbox, so it couldn't check the report${got ? ` (${clip(redact((got.stderr || got.stdout || "no output").trim()), 200)})` : ""}`, next_step: STAGING_NEXT.error, run: await account(true) });
+        verdict = judgeStagingReview({ report: draft, facts, minCoverage });
+        fields.report = verdict;
+      }
+      if (verdict?.complete) return end("complete", { problem: null, reason: null, next_step: null });
+      const refusal = modelRefusal(s?.summary) ?? modelRefusal(s?.error);
+      const kind: AuditProblem["kind"] = refusal ? "refused" : timedOut ? "time" : outOfBudget ? "budget" : !verdict ? "no_report" : "incomplete";
+      const serious = seriousOf(verdict);
+      const sofar = !verdict
+        ? ""
+        : `; so far Mynt verified ${verdict.findings.length} finding(s) in its report${serious ? `, ${serious} of them critical or high` : ""}, ${verdict.scope.filter((i) => i.ok).length} of ${verdict.scope.length} scope items covered${verdict.coverage.share === null ? "" : ` and ${Math.floor(verdict.coverage.share * 1000) / 10}% of the source opened`}`;
+      const what =
+        kind === "refused"
+          ? `The staging review didn't finish: its model refused the security review${refusal!.category ? ` [${refusal!.category}]` : ""}${refusal!.request_id ? ` (request id ${refusal!.request_id})` : ""}${sofar}`
+          : kind === "time"
+            ? `The staging review ran out of time (${minutes} min) before its report was complete${sofar}`
+            : kind === "budget"
+              ? `The staging review used up its US$${capUsd} budget before its report was complete${sofar}`
+              : kind === "no_report"
+                ? `The staging review didn't finish: the reviewer ${s?.last_subtype === "success" ? "ended its turn" : "stopped"} without writing its report`
+                : `The staging review is incomplete: ${clip(verdict!.problems.join("; "), 1500)}`;
+      return end(STATUS_OF[kind], { problem: kind, reason: what, next_step: reviewNext(kind, "staging"), run: await account(!!draft) });
+    }
+
     const problem = auditOutcome({ report, workflows, timedOut, outOfBudget, minutes, capUsd, spentUsd: m.modelUsd, attempt: 1, runner: auditor.state });
     if (!problem) return end("complete", { problem: null, reason: null, next_step: null });
 
-    // Not complete. What it covered and found so far is said with the reason, and the reviewer's own account of the
-    // run is kept for the admins who must put it right: the sandbox, the only other record of it, goes next.
-    const log = await sandboxes
-      .exec(sid, `tail -c 1500 ${AGENT_DIR}/runner.log 2>/dev/null; echo; tail -n 3 ${AGENT_DIR}/agent.jsonl 2>/dev/null | cut -c1-600`, { timeoutSeconds: 30 })
-      .then((x) => x.stdout ?? "")
-      .catch(() => "");
-    const s = auditor.state;
-    const run = { result: timedOut ? `timed out after ${minutes} min` : outOfBudget ? `out of its US$${capUsd} budget` : (s?.last_subtype ?? null), exit_code: s?.exit_code ?? null, error: s?.error ? redact(s.error) : null, summary: s?.summary ? redact(s.summary).slice(0, 1500) : null, log: redact(log).slice(-3000) || null, report_written: !!report };
+    // Not complete. What it covered and found so far is said with the reason.
+    const run = await account(!!report);
     const cover = reviewCoverage(report, workflows);
     const serious = seriousOf(report);
     const covered = !cover ? "" : `; so far it covers ${cover.reviewed.length ? cover.reviewed.join(", ") : "no workflow"}${serious ? `, with ${serious} critical or high finding(s)` : ""}`;
@@ -646,10 +835,21 @@ export function registerProductionReviewTools(server: McpServer, user: User, rev
     {
       title: "Request a production code review",
       description:
-        "Developer (an owner or admin of the app's workspace; Mynt admins for any app): ask Mynt for the full agent code review a build needs before it goes to Production. It reviews ONE verified build of an app or service (build_id; default: the latest build that passed Mynt's verification), exactly the commit that build pushed, in a clean sandbox, with Mynt's secure code review workflows (PRODUCTION_REVIEW_WORKFLOWS, default execute-scr). It is long: up to PRODUCTION_REVIEW_MINUTES (default 180) and PRODUCTION_REVIEW_CAP_USD (default 60) of Mynt's own budget, not the workspace's build budget; list_production_reviews gives the limits in force. So a workspace's own people start at most PRODUCTION_REVIEW_WORKSPACE_MONTHLY reviews (default 4) and PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD (default 200) per calendar month; one review per app runs at a time, and a build that already has a complete review isn't reviewed again. Returns the review, queued; follow it with get_production_review. Mynt reads the review tool's own ledger and decides: the reviewer never grades its work, and a review that ends without a complete report (out of time or budget, refused by the model provider, a broken tool) doesn't pass and isn't run again by itself; its reason says what to do.",
+        "Developer (an owner or admin of the app's workspace; Mynt admins for any app): ask Mynt for the full agent code review a build needs before it goes to Production. It reviews ONE verified build of an app or service (build_id; default: the latest build that passed Mynt's verification), exactly the commit that build pushed, in a clean sandbox, with Mynt's secure code review workflows (PRODUCTION_REVIEW_WORKFLOWS, default execute-scr). It is long: up to PRODUCTION_REVIEW_MINUTES (default 180) and PRODUCTION_REVIEW_CAP_USD (default 60) of Mynt's own budget, not the workspace's build budget; list_production_reviews gives the limits in force. So a workspace's own people start at most PRODUCTION_REVIEW_WORKSPACE_MONTHLY reviews (default 4) and PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD (default 200) per calendar month; one review per app runs at a time, and a build that already has a complete review isn't reviewed again. Returns the review, queued; follow it with get_production_review. Mynt reads the review tool's own ledger and decides: the reviewer never grades its work, and a review that ends without a complete report (out of time or budget, refused by the model provider, a broken tool) doesn't pass and isn't run again by itself; its reason says what to do. Production always needs this review: a staging code review (request_staging_review) is quicker and cheaper, for finding problems early, and never counts in its place.",
       inputSchema: { app_id: z.string(), build_id: z.string().optional().describe("A verified build of this app. Default: its latest verified build") },
     },
     async ({ app_id, build_id }) => guard(() => reviews.request(user, app_id, build_id, o)),
+  );
+
+  server.registerTool(
+    "request_staging_review",
+    {
+      title: "Request a staging code review",
+      description:
+        "Developer (an owner or admin of the app's workspace; Mynt admins for any app): ask Mynt for a staging code review of ONE verified build of an app or service that is an idea or in Staging (build_id; default: the latest build that passed Mynt's verification): a quick, cheap code review so you get findings early, before you ask for the full production code review. It is never the production code review and never counts as one: a build going to Production always needs request_production_review. One reviewer reads exactly the commit that build pushed, in a clean sandbox, against Mynt's fixed scope (authentication and sessions, authorisation on every route, input validation and injection, secrets and keys including the rule that a hosted app never holds or forwards the Mynt app key, calls to Mynt's server-side routes, data exposure between users, dependencies and supply chain, error handling and logging, the product's required disclosures), and Mynt checks its report itself: the report's schema, every scope item answered, every finding's quote found in the source at the file named (a finding without it is dropped and listed), and Mynt's own count of how much of the source the reviewer opened, which must reach STAGING_REVIEW_MIN_COVERAGE (default 0.9). Up to STAGING_REVIEW_MINUTES (default 60) and STAGING_REVIEW_CAP_USD (default 15) of Mynt's own budget; a workspace's own people start at most STAGING_REVIEW_WORKSPACE_MONTHLY (default 20) per calendar month, counted apart from production reviews. What it gates: nothing by itself. The move to Staging shows it as an advisory check (staging_code_review: a warning when a build has none, never a block). Its critical and high findings, which Mynt verified in the source, count as that build's open findings: they fail the production check 'No open blocking audit findings' and the production deploy gate until a new build fixes them. Returns the review, queued; follow it with get_production_review (list_production_reviews lists both kinds).",
+      inputSchema: { app_id: z.string(), build_id: z.string().optional().describe("A verified build of this app. Default: its latest verified build") },
+    },
+    async ({ app_id, build_id }) => guard(() => reviews.request(user, app_id, build_id, { ...o, kind: "staging" })),
   );
 
   server.registerTool(
@@ -657,7 +857,7 @@ export function registerProductionReviewTools(server: McpServer, user: User, rev
     {
       title: "A production code review",
       description:
-        "Developer (any member of the app's workspace; Mynt admins for any): one production code review: its build and commit, status (queued, running, complete, incomplete, refused, failed or stopped), findings by severity with each finding's title, file and workflow (as recorded so far while it runs), coverage (the workflows that finished, and those that didn't with why), Mynt's measured cost and time (null when not measured, never 0), the limits it ran with, the reason and next step when it isn't complete, and any exception a Mynt admin recorded for its build.",
+        "Developer (any member of the app's workspace; Mynt admins for any): one code review of a build, by id: a production code review or a staging code review (kind, with kind_words saying which in plain words). Its build and commit, status (queued, running, complete, incomplete, refused, failed or stopped), findings by severity with each finding's title, file and workflow (as recorded so far while a production review runs; a staging review's are the ones whose quoted evidence Mynt found in the source, each with its line, scope item and quote), coverage (the workflows that finished, and those that didn't with why), for a staging review `staging`: every scope item with its status and whether Mynt accepts it, Mynt's own count of the source files and lines the reviewer opened against the share required, and the findings Mynt dropped because their evidence isn't in the source; Mynt's measured cost and time (null when not measured, never 0), the limits it ran with, the reason and next step when it isn't complete, and any exception a Mynt admin recorded for its build.",
       inputSchema: { id: z.string() },
       annotations: { readOnlyHint: true },
     },
@@ -669,7 +869,7 @@ export function registerProductionReviewTools(server: McpServer, user: User, rev
     {
       title: "Production code reviews",
       description:
-        "Developer (any member of the app's workspace; Mynt admins see every workspace's): production code reviews, newest first, for one app or service (app_id) or for every app you can see, optionally by status. Each has its build, status, findings by severity, coverage, cost, time, who started it and when. Also: the exceptions Mynt admins recorded (waivers, each for one build, with its reason), the limits a review asked for now would run with (how long it may take, what it may cost at most), whether reviews can run on this deployment and, for one app, the verified builds a review can be asked for, whether you may ask, and what its workspace has used of its monthly limits.",
+        "Developer (any member of the app's workspace; Mynt admins see every workspace's): code reviews of builds, newest first, for one app or service (app_id) or for every app you can see, optionally by status. Both kinds are listed, each saying which it is (kind: production, the full review a build needs before Production; or staging, the quicker advisory one that never counts for Production). Each has its build, status, findings by severity, coverage, cost, time, who started it and when. Also: the exceptions Mynt admins recorded (waivers, each for one build, with its reason), the limits a production review asked for now would run with (how long it may take, what it may cost at most) and a staging review's (limits.staging), whether reviews can run on this deployment and, for one app, the verified builds a review can be asked for (with each build's production and staging review status), whether you may ask for each kind (can_request, can_request_staging: staging reviews are for an app that is an idea or in Staging), and what its workspace has used of its monthly limits for each kind.",
       inputSchema: { app_id: z.string().optional(), status: z.enum(PRODUCTION_REVIEW_STATUSES).optional(), limit: z.number().int().min(1).max(500).optional() },
       annotations: { readOnlyHint: true },
     },
@@ -681,7 +881,7 @@ export function registerProductionReviewTools(server: McpServer, user: User, rev
     {
       title: "Stop a production code review",
       description:
-        "Developer (an owner or admin of the app's workspace; Mynt admins for any): stop a review that is queued or running. Its sandbox is ended; what it had found and spent so far is kept. A stopped review doesn't pass the production check, and one that had started still counts towards the workspace's monthly reviews.",
+        "Developer (an owner or admin of the app's workspace; Mynt admins for any): stop a production or staging code review that is queued or running. Its sandbox is ended; what it had found and spent so far is kept. A stopped review doesn't pass the production check, and one that had started still counts towards the workspace's monthly reviews of its kind.",
       inputSchema: { id: z.string() },
       annotations: { destructiveHint: true },
     },

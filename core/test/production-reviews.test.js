@@ -12,6 +12,7 @@ import { ProductionReviewService, productionReviewConfigFromEnv, reviewCoverage 
 import { productionBlockers, productionDeployBlockers } from "../dist/promotions.js";
 import { workspaceFiles } from "../dist/agent-host.js";
 import { CATALOG } from "./helpers.js";
+import { factsFor, filesOf, fixture, PLANTED, reportFor, toolLog } from "./staging-review-standins.js";
 
 // The production code review, with a stand-in sandbox host and a stand-in reviewer: sandboxes become ready when told
 // to, files live in memory, and the reviewer's work is what the test writes (the report file its script would write,
@@ -63,6 +64,15 @@ function fakeSandboxHost() {
       if (command.includes("verify.sh --rehash")) {
         s.files.set(`${V}/changed.txt`, host.tamper ? "./api/index.ts\n" : "");
         return { exitCode: 0, stdout: `rehash ${host.tamper ? "e".repeat(64) : TREE}\n`, stderr: "" };
+      }
+      if (command.includes("review-facts.py")) {
+        // Mynt's own facts script, the real one, run on the fixture app that stands in for the sandbox's source, with
+        // the reviewer's tool-call log and report as the sandbox holds them.
+        if (host.factsFail) return { exitCode: 1, stdout: "", stderr: "python3: not found" };
+        assert.equal(command, `rm -f ${V}/review-facts.json; python3 ${V}/review-facts.py /home/user/audit-src ${V}/review-scope.json ${A}/agent.jsonl ${V}/staging-review.json ${V}/review-facts.json`);
+        const got = factsFor(host.appDir, s.files.get(`${A}/agent.jsonl`) ?? null, s.files.get(`${V}/staging-review.json`));
+        s.files.set(`${V}/review-facts.json`, JSON.stringify(got.facts));
+        return { exitCode: 0, stdout: got.stdout, stderr: "" };
       }
       if (command.includes("[r]unner.mjs")) {
         s.agentRunning = false;
@@ -259,7 +269,16 @@ test("who may ask: owners and admins of the app's workspace and Mynt admins; for
   assert.equal(all.reviews.length, 1);
   assert.equal(all.reviews[0].workspace_name, "Team");
   assert.equal(all.reviews[0].app_name, "Saver");
-  assert.deepEqual(all.limits, { workflows: ["execute-scr"], model: "claude-sonnet-5-5", minutes: 180, cap_usd: 60, workspace_monthly_reviews: 4, workspace_monthly_usd: 200 });
+  // A production review's limits, and beside them a staging code review's own.
+  assert.deepEqual(all.limits, {
+    workflows: ["execute-scr"],
+    model: "claude-sonnet-5-5",
+    minutes: 180,
+    cap_usd: 60,
+    workspace_monthly_reviews: 4,
+    workspace_monthly_usd: 200,
+    staging: { model: "claude-sonnet-5-5", minutes: 60, cap_usd: 15, min_coverage: 0.9, workspace_monthly_reviews: 20, scope_items: 9, scope_version: 1 },
+  });
   // Only Mynt admins have the exception tool.
   assert.match((await w.ana.call("waive_production_review", { app_id: app.id, build_id: latest, reason: "The provider refuses this security review" })).data.error, /not found|Unknown tool|waive_production_review/i);
 });
@@ -854,4 +873,294 @@ test("the reviewer gets the pipeline's record too, written from what Mynt kept w
   assert.deepEqual(e.images.map((i) => [i.service, i.sbom.path, "archive" in i]), [["api", `${V}/sbom-images/api.cdx.json`, false], ["web", null, false]]);
   // The reviewer's own instructions say what the file is for a review.
   assert.match(r.sandbox.files.get(`${AUDIT}/CLAUDE.md`), /A production code review gets the same file, written from what Mynt kept when it verified the build/);
+});
+
+
+// ---- the staging code review: quick, advisory, and never the production one ----
+
+const REVIEWER = "/home/user/workspaces/staging-review";
+const STAGING = "staging_code_review";
+// Asks for a staging review and takes it to the point where the reviewer is running in its sandbox.
+async function startedStaging(w, who, appId, buildId) {
+  const asked = await who.call("request_staging_review", { app_id: appId, ...(buildId ? { build_id: buildId } : {}) });
+  assert.equal(asked.isError, false, JSON.stringify(asked.data));
+  await w.reviews.tick();
+  const sid = (await w.row(asked.data.id)).sandbox_id;
+  w.sandboxes.ready(sid);
+  await w.reviews.tick();
+  return { id: asked.data.id, sid, sandbox: w.sandboxes.sandboxes.get(sid), asked: asked.data };
+}
+// The stand-in reviewer ends its turn: its tool-call log (its Read calls) and the report it wrote.
+async function finishStaging(w, sid, dir, o = {}) {
+  w.sandboxes.appDir = dir;
+  const reads = o.reads ?? filesOf(dir).map((path) => ({ path }));
+  w.sandboxes.write(sid, `${A}/agent.jsonl`, toolLog(dir, reads));
+  if (o.report !== null) w.sandboxes.write(sid, `${V}/staging-review.json`, o.report ?? reportFor(filesOf(dir), o.findings ?? []));
+  w.sandboxes.sandboxes.get(sid).cost = o.machine ?? 0.25;
+  if (!o.stillRunning) w.sandboxes.finishAgent(sid, o.subtype ?? "success", o.model ?? 6.5, o.state ?? {});
+  await w.reviews.tick();
+}
+const stagingChecks = (w, app) => w.ana.call("get_promotion_checks", { app_id: app.id, to_stage: "staging" });
+
+test("a staging code review: one reviewer in the staging-review workspace on the same clean copy, with its own limits; complete is Mynt's verdict", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  const b = await w.build(app.id);
+  assert.match((await w.eve.call("request_staging_review", { app_id: app.id })).data.error, /No app of yours/);
+  assert.match((await w.mem.call("request_staging_review", { app_id: app.id })).data.error, /Only the workspace's owners and admins request a staging code review/);
+  const { id, sid, sandbox, asked } = await startedStaging(w, w.ana, app.id);
+  assert.equal(asked.kind, "staging");
+  assert.equal(asked.kind_words, "Staging code review: one reviewer over Mynt's fixed scope. It never counts as the production code review");
+  assert.deepEqual(asked.limits, { workflows: ["staging-review"], minutes: 60, cap_usd: 15, model: "claude-sonnet-5-5", min_coverage: 0.9 });
+  assert.equal(asked.staging, null, "nothing of the reviewer's draft is shown before Mynt has checked it");
+  const [audit] = await w.audits("request_staging_review");
+  assert.deepEqual([audit.actor_id, audit.details.kind, audit.details.build_id], [w.ana.user.id, "staging", b]);
+  assert.deepEqual(await w.audits("request_production_review"), []);
+  // The same clean sandbox and the same read-only copy of the commit as a production review.
+  assert.deepEqual(sandbox.opts.env, {});
+  assert.equal(sandbox.opts.ttlSeconds, 60 * 60 + 1800);
+  assert.ok(sandbox.commands.some((c) => c.command.includes(`--review-copy 'https://api.github.com/repos/acme/app/tarball/${COMMIT}'`)));
+  // One reviewer, steered by its workspace folder; the review tool isn't fetched or named.
+  for (const [path, content] of Object.entries(workspaceFiles("staging-review"))) assert.equal(sandbox.files.get(`${REVIEWER}/${path}`), content, path);
+  assert.ok(![...sandbox.files.keys()].some((p) => p.startsWith(AUDIT)), "the build audit's workspace isn't loaded");
+  const job = JSON.parse(sandbox.files.get(`${REVIEWER}/job/review.json`));
+  assert.deepEqual([job.app_dir, job.output, job.minutes, job.budget_usd, job.min_coverage], ["/home/user/audit-src", `${V}/staging-review.json`, 60, 15, 0.9]);
+  assert.ok(sandbox.files.get(`${REVIEWER}/job/scope.json`) && sandbox.files.get(`${REVIEWER}/job/report.schema.json`));
+  const run = JSON.parse(sandbox.files.get(`${A}/config.json`));
+  assert.deepEqual([run.cwd, run.budgetUsd, run.model], [REVIEWER, 15, "claude-sonnet-5-5"]);
+  assert.match(run.prompt, /^Review the application described in job\/review\.json, following CLAUDE\.md and its skill\.$/);
+  const token = JSON.parse(sandbox.files.get(`${A}/auth.json`)).token;
+  assert.deepEqual(await w.reviews.agentRun(token), { key: `production-review:${id}`, capUsd: 15, model: "claude-sonnet-5-5" });
+  assert.equal((await w.row(id)).tool_commit, null);
+
+  // The reviewer's draft is never the record while it runs.
+  w.sandboxes.write(sid, `${V}/staging-review.json`, reportFor(["api/src/server.ts"], [{ ...PLANTED.app_key_forward }]));
+  w.sandboxes.sandboxes.get(sid).agentRunning = true;
+  await w.reviews.tick();
+  assert.equal((await w.row(id)).report, null);
+
+  await finishStaging(w, sid, fixture("sound"));
+  const r = (await w.mem.call("get_production_review", { id })).data;
+  assert.equal(r.status, "complete", r.reason);
+  assert.deepEqual(r.findings, { critical: 0, high: 0, medium: 0, low: 0 });
+  assert.deepEqual(r.coverage, { reviewed: ["staging-review"], not_reviewed: [], progress: [] });
+  assert.equal(r.staging.scope.length, 9);
+  assert.ok(r.staging.scope.every((i) => i.ok));
+  assert.deepEqual([r.staging.coverage.share, r.staging.coverage.min_share, r.staging.coverage.files_read, r.staging.coverage.source_files], [1, 0.9, 4, 4]);
+  assert.match(r.kind_words, /^Staging code review: one reviewer over Mynt's fixed scope of 9 items; it opened 100% of the source \(\d+ of \d+ lines\), by Mynt's count\. It never counts as the production code review$/);
+  assert.equal(r.cost_usd, 6.75);
+  assert.equal(sandbox.killed, true, "the reviewer is ended before Mynt reads its log and report");
+  assert.ok(sandbox.commands.findIndex((c) => c.command.includes("--rehash")) < sandbox.commands.findIndex((c) => c.command.includes("review-facts.py")), "the source is hashed again before Mynt reads anything");
+  assert.equal(sandbox.stopped, true);
+  assert.match((await w.row(id)).report.written_by, /^Mynt /, "the record is Mynt's verdict, not the reviewer's report");
+  // Both kinds are listed, each saying which it is; the build shows each kind's status apart.
+  const listed = (await w.mem.call("list_production_reviews", { app_id: app.id })).data;
+  assert.deepEqual(listed.reviews.map((x) => x.kind), ["staging"]);
+  assert.deepEqual(listed.builds.map((x) => [x.id, x.review_status, x.staging_review_status]), [[b, null, "complete"]]);
+  assert.equal(listed.can_request_staging, false, "a member reads; owners and admins ask");
+  assert.equal((await w.ana.call("list_production_reviews", { app_id: app.id })).data.can_request_staging, true);
+  assert.match((await w.ana.call("request_staging_review", { app_id: app.id })).data.error, /already has a complete staging code review/);
+});
+
+test("a complete staging code review never satisfies Production: the check, the deploy gate and a service's takeover still need the full review", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  const b = await w.build(app.id);
+  const { id, sid } = await startedStaging(w, w.ana, app.id);
+  await finishStaging(w, sid, fixture("sound"));
+  assert.equal((await w.row(id)).status, "complete");
+  await readyForProduction(w, app, b);
+  let r = await checks(w, app);
+  const c = check(r, REVIEW);
+  assert.equal(c.status, "fail");
+  assert.equal(c.detail, `Build ${b.slice(0, 8)} has a staging code review; Production needs the full code review. An owner or admin of the workspace requests it (request_production_review): it is Mynt's full code review of the build that goes online, and takes a while`);
+  assert.equal(c.fix.tool, "request_production_review");
+  assert.equal(r.data.can_promote, false);
+  assert.match((await w.ana.call("promote_app", { app_id: app.id, to_stage: "production" })).data.error, /Production code review passed/);
+  // The deploy gate of an app in Production reads the same.
+  const blockers = await productionDeployBlockers(w.store, await w.store.getApp(app.id), b);
+  assert.deepEqual(blockers.filter((x) => x.id === REVIEW).map((x) => x.detail), [c.detail]);
+  // A complete staging review doesn't stand in the way of asking for the production one, which then decides.
+  const full = await w.started(w.ana, app.id);
+  assert.equal((await w.row(full.id)).kind, "production");
+  assert.equal(check(await checks(w, app), REVIEW).status, "pending");
+  await w.finish(full.sid, clean);
+  assert.equal(check(await checks(w, app), REVIEW).status, "pass");
+  // A Mynt admin's exception is for the production review; the staging one changes nothing about it.
+  const other = await w.newApp("Other");
+  const ob = await w.build(other.id);
+  const st = await startedStaging(w, w.ana, other.id);
+  await finishStaging(w, st.sid, fixture("sound"));
+  assert.equal((await w.ada.call("waive_production_review", { app_id: other.id, build_id: ob, reason: "The provider refuses the full security review of this build" })).isError, false);
+  await readyForProduction(w, other, ob);
+  assert.match(check(await checks(w, other), REVIEW).detail, /^Waived by a Mynt admin: /);
+
+  // A service in Production: a build with only a staging review doesn't take over.
+  const { rows } = await w.pg.query("SELECT id FROM financial_products.production_reviews WHERE kind = 'staging' AND status = 'complete'");
+  assert.equal(rows.length, 2);
+  const svc = await w.newApp("Svc");
+  await w.pg.query("UPDATE financial_products.apps SET kind = 'service' WHERE id = $1", [svc.id]);
+  const sb = await w.build(svc.id);
+  const ss = await startedStaging(w, w.ana, svc.id);
+  await finishStaging(w, ss.sid, fixture("sound"));
+  assert.ok((await productionBlockers(w.store, svc.id, sb)).some((x) => x.startsWith(`Production code review passed: Build ${sb.slice(0, 8)} has a staging code review; Production needs the full code review`)));
+});
+
+test("a staging code review is for an app that is an idea or in Staging, with its own monthly limit counted apart", async () => {
+  const w = await setup({ STAGING_REVIEW_WORKSPACE_MONTHLY: "2", STAGING_REVIEW_MINUTES: "30", STAGING_REVIEW_CAP_USD: "8", STAGING_REVIEW_MIN_COVERAGE: "0.5" });
+  const live = await w.newApp("Live");
+  await w.build(live.id);
+  await w.setStage(live.id, "production");
+  assert.match((await w.ana.call("request_staging_review", { app_id: live.id })).data.error, /^This app is in Production: a staging code review is for an app that is an idea or in Staging\. A build that goes online in Production needs the full production code review \(request_production_review\)$/);
+  assert.equal((await w.ana.call("list_production_reviews", { app_id: live.id })).data.can_request_staging, false);
+  // In Staging it can; the limits are the settings' when it was asked for, and the coverage threshold with them.
+  const app = await w.newApp("One");
+  await w.build(app.id);
+  await w.setStage(app.id, "staging");
+  const one = await startedStaging(w, w.ana, app.id);
+  assert.deepEqual(one.asked.limits, { workflows: ["staging-review"], minutes: 30, cap_usd: 8, model: "claude-sonnet-5-5", min_coverage: 0.5 });
+  await finishStaging(w, one.sid, fixture("sound"), { reads: [{ path: "api/src/server.ts" }, { path: "web/src/App.tsx" }], report: reportFor(["api/src/server.ts", "web/src/App.tsx"]) });
+  const r = (await w.ana.call("get_production_review", { id: one.id })).data;
+  assert.equal(r.status, "complete", r.reason);
+  assert.ok(r.staging.coverage.share >= 0.5 && r.staging.coverage.share < 0.9);
+  assert.deepEqual(r.staging.coverage.not_read_in_full.map((u) => u.path).sort(), ["api/src/statements.ts", "package.json"]);
+  // The monthly limit is the staging reviews' own: production reviews don't use it up, nor the other way.
+  const two = await w.newApp("Two");
+  await w.build(two.id);
+  await startedStaging(w, w.ana, two.id);
+  const three = await w.newApp("Three");
+  await w.build(three.id);
+  assert.match((await w.ana.call("request_staging_review", { app_id: three.id })).data.error, /^This workspace has started 2 of its 2 staging code reviews for .* \(STAGING_REVIEW_WORKSPACE_MONTHLY\)/);
+  const usage = (await w.ana.call("list_production_reviews", { app_id: three.id })).data;
+  assert.deepEqual([usage.workspace_usage.reviews, usage.workspace_staging_usage.reviews], [0, 2]);
+  assert.equal((await w.ana.call("request_production_review", { app_id: three.id })).isError, false, "the production reviews' own limit is untouched");
+  // A Mynt admin's start isn't refused by the workspace's limit.
+  const four = await w.newApp("Four");
+  await w.build(four.id);
+  assert.equal((await w.ada.call("request_staging_review", { app_id: four.id })).isError, false);
+});
+
+test("the move to Staging lists the staging code review as advisory: a warning when missing, running, unfinished or with findings; never a block", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  const b = await w.build(app.id);
+  const name = `build ${b.slice(0, 8)}`;
+  let r = await stagingChecks(w, app);
+  let c = check(r, STAGING);
+  assert.deepEqual([c.status, c.label, c.fix.tool], ["warn", "Staging code review", "request_staging_review"]);
+  assert.match(c.detail, new RegExp(`^No staging code review of ${name} yet: a quick review of its code .* It is optional and never blocks the move to Staging; Production needs the full production code review whatever it says$`));
+  assert.equal(r.data.can_promote, true, "missing, and the app still moves to Staging");
+  const { id, sid } = await startedStaging(w, w.ana, app.id);
+  r = await stagingChecks(w, app);
+  assert.deepEqual([check(r, STAGING).status, r.data.can_promote], ["warn", true]);
+  assert.match(check(r, STAGING).detail, /is running\. It is optional/);
+  // It found the two planted issues: still a warning here, and it says what they will stop.
+  await finishStaging(w, sid, fixture("flawed"), { findings: [PLANTED.missing_authorisation, PLANTED.app_key_forward] });
+  assert.deepEqual((await w.ana.call("get_production_review", { id })).data.findings, { critical: 1, high: 1, medium: 0, low: 0 });
+  r = await stagingChecks(w, app);
+  c = check(r, STAGING);
+  assert.equal(c.status, "warn");
+  assert.equal(c.detail, `Mynt's staging code review of ${name} found 2 critical or high finding(s), each quoted from the source. They count as this build's open findings and keep it out of Production: fix them and build again`);
+  assert.equal(r.data.can_promote, true);
+  assert.equal((await w.ana.call("promote_app", { app_id: app.id, to_stage: "staging" })).isError, false);
+
+  // A clean one passes; an unfinished one warns with its reason.
+  const good = await w.newApp("Good");
+  const gb = await w.build(good.id);
+  const g = await startedStaging(w, w.ana, good.id);
+  await finishStaging(w, g.sid, fixture("sound"));
+  c = check(await stagingChecks(w, good), STAGING);
+  assert.equal(c.status, "pass");
+  assert.match(c.detail, new RegExp(`^Mynt's staging code review of build ${gb.slice(0, 8)} finished on \\d{4}-\\d{2}-\\d{2} with no critical or high finding \\(medium 0, low 0; one reviewer over Mynt's fixed scope of 9 items; it opened 100% of the source \\(\\d+ of \\d+ lines\\), by Mynt's count\\)\\. Production still needs the full production code review$`));
+  const part = await w.newApp("Part");
+  await w.build(part.id);
+  const p = await startedStaging(w, w.ana, part.id);
+  await finishStaging(w, p.sid, fixture("sound"), { reads: [{ path: "package.json" }] });
+  r = await stagingChecks(w, part);
+  assert.deepEqual([check(r, STAGING).status, r.data.can_promote], ["warn", true]);
+  assert.match(check(r, STAGING).detail, /^The staging review is incomplete: the reviewer opened [\d.]+% of the source/);
+});
+
+test("a staging review's verified critical and high findings are the build's open findings: they block Production where findings already block; a fabricated one is dropped and said", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  const b = await w.build(app.id);
+  const { id, sid } = await startedStaging(w, w.ana, app.id);
+  const fabricated = { ...PLANTED.missing_authorisation, id: "F3", severity: "critical", title: "SQL injection in the statements query", line: 12, quote: 'db.query("SELECT * FROM statements WHERE id = " + id)' };
+  await finishStaging(w, sid, fixture("flawed"), { findings: [PLANTED.missing_authorisation, PLANTED.app_key_forward, fabricated] });
+  const r = (await w.mem.call("get_production_review", { id })).data;
+  assert.equal(r.status, "complete", r.reason);
+  assert.deepEqual(r.findings, { critical: 1, high: 1, medium: 0, low: 0 });
+  assert.deepEqual(r.finding_list.map((f) => [f.severity, f.file, f.line, f.scope_item, f.workflow]), [["high", "api/src/server.ts", 60, "authorisation_routes", "staging-review"], ["critical", "api/src/server.ts", 69, "mynt_server_routes", "staging-review"]]);
+  assert.equal(r.finding_list[0].quote, PLANTED.missing_authorisation.quote);
+  assert.deepEqual(r.staging.dropped_findings, [{ id: "F3", severity: "critical", title: "SQL injection in the statements query", file: "api/src/server.ts", line: 12, reason: "the quote isn't in that file" }]);
+  await readyForProduction(w, app, b);
+  let pc = await checks(w, app);
+  assert.equal(check(pc, "audit_findings").status, "fail");
+  assert.equal(check(pc, "audit_findings").detail, `2 critical or high finding(s) in the staging code review of build ${b.slice(0, 8)}, each quoted from its source: fix them and build again`);
+  // Even a complete, clean production review of the same build doesn't clear them: a new build does.
+  const full = await w.started(w.ana, app.id);
+  await w.finish(full.sid, clean);
+  pc = await checks(w, app);
+  assert.deepEqual([check(pc, REVIEW).status, check(pc, "audit_findings").status, pc.data.can_promote], ["pass", "fail", false]);
+  assert.ok((await productionDeployBlockers(w.store, await w.store.getApp(app.id), b)).some((x) => x.id === "audit_findings"));
+  const next = await w.build(app.id);
+  await w.host(app.id, next);
+  assert.notEqual(check(await checks(w, app), "audit_findings").status, "fail", "the new build has none of them");
+});
+
+test("a staging review short of complete is incomplete with the reason, and is never run again by itself: coverage, evidence, scope, no report, time, budget, a refusal", async () => {
+  const w = await setup();
+  const flawed = fixture("flawed");
+  const files = filesOf(flawed);
+  const fab = (n) => ({ ...PLANTED.missing_authorisation, id: `X${n}`, title: `Invented finding ${n}`, quote: `this text is in no file of the app at all ${n}` });
+  const unanswered = reportFor(files);
+  unanswered.scope = unanswered.scope.filter((a) => a.id !== "secrets_keys");
+  const cases = [
+    { name: "under the coverage threshold", o: { reads: [{ path: "api/src/server.ts" }] }, status: "incomplete", problem: "incomplete", reason: /^The staging review is incomplete: the reviewer opened [\d.]+% of the source \(80 of \d+ lines in 1 of 4 files\), under the 90% a complete review needs; not read in full: web\/src\/App\.tsx/, next: /the reasons above are what the reviewer left out.*STAGING_REVIEW_MINUTES.*Nothing waits on a staging review/ },
+    { name: "too many fabricated findings", o: { findings: [fab(1), fab(2), fab(3)] }, status: "incomplete", problem: "incomplete", reason: /3 of the report's 3 findings quote evidence Mynt couldn't find in the source/, next: /Request the staging review again/ },
+    { name: "a scope item unanswered", o: { report: unanswered }, status: "incomplete", problem: "incomplete", reason: /1 of the scope's 9 items isn't covered: Secrets and key handling \(the report has no answer for it\)/, next: /Request the staging review again/ },
+    { name: "a report that isn't its schema", o: { report: { complete: true, findings: [] } }, status: "incomplete", problem: "incomplete", reason: /the report doesn't match its schema/, next: /Request the staging review again/ },
+    { name: "no report", o: { report: null }, status: "incomplete", problem: "no_report", reason: /^The staging review didn't finish: the reviewer ended its turn without writing its report$/, next: /Request the staging review again/ },
+    { name: "out of budget", o: { reads: [{ path: "api/src/server.ts" }], subtype: "error_max_budget_usd", model: 15 }, status: "incomplete", problem: "budget", reason: /^The staging review used up its US\$15 budget before its report was complete; so far Mynt verified 0 finding\(s\) in its report, 9 of 9 scope items covered and [\d.]+% of the source opened$/, next: /raise STAGING_REVIEW_CAP_USD/ },
+    { name: "out of time", o: { report: null, stillRunning: true }, late: true, status: "incomplete", problem: "time", reason: /^The staging review ran out of time \(60 min\) before its report was complete$/, next: /raise STAGING_REVIEW_MINUTES/ },
+    { name: "refused by the model provider", o: { report: null, state: { summary: "API Error: claude-sonnet-5-5 can't help with this. Start a new session to continue. Details: `[cyber]` Request ID: req_011Cstage" } }, status: "refused", problem: "refused", reason: /^The staging review didn't finish: its model refused the security review \[cyber\] \(request id req_011Cstage\)$/, next: /asking again will be refused again.*STAGING_REVIEW_MODEL/ },
+    { name: "Mynt can't read the facts back", o: {}, factsFail: true, status: "failed", problem: "error", reason: /^Mynt couldn't read the source and the reviewer's tool-call log back from the review's sandbox, so it couldn't check the report \(python3: not found\)$/, next: /Request the staging review again/ },
+  ];
+  for (const c of cases) {
+    const app = await w.newApp(`App ${c.name}`);
+    await w.build(app.id);
+    const { id, sid, sandbox } = await startedStaging(w, w.ada, app.id);
+    if (c.late) await w.pg.query("UPDATE financial_products.production_reviews SET review_started_at = now() - interval '61 minutes' WHERE id = $1", [id]);
+    w.sandboxes.factsFail = !!c.factsFail;
+    await finishStaging(w, sid, flawed, c.o);
+    w.sandboxes.factsFail = false;
+    const r = (await w.ada.call("get_production_review", { id })).data;
+    assert.equal(r.status, c.status, `${c.name}: ${r.reason}`);
+    assert.equal(r.problem, c.problem, c.name);
+    assert.match(r.reason, c.reason, c.name);
+    assert.match(r.next_step, c.next, c.name);
+    assert.equal(sandbox.stopped, true, c.name);
+    assert.equal(r.run.report_written, c.o.report !== null, c.name);
+    await w.reviews.tick();
+    assert.equal((await w.pg.query("SELECT count(*)::int AS n FROM financial_products.production_reviews WHERE app_id = $1", [app.id])).rows[0].n, 1, c.name);
+    // Advisory: it warns on the staging checks with its reason, and blocks nothing there.
+    const sc = await stagingChecks(w, app);
+    assert.equal(check(sc, STAGING).status, "warn", c.name);
+    assert.equal(sc.data.can_promote, true, c.name);
+  }
+});
+
+test("nothing chooses a lighter review for Production: there is no such setting, and a production request is always the full review", async () => {
+  const w = await setup({ PRODUCTION_REVIEW_KIND: "focused" });
+  const app = await w.newApp();
+  await w.build(app.id);
+  const { id, sandbox } = await w.started(w.ana, app.id);
+  const r = (await w.ana.call("get_production_review", { id })).data;
+  assert.deepEqual([r.kind, r.staging], ["production", null]);
+  assert.equal(r.kind_words, "Production code review: the full review, the review tool's workflows, many agents (execute-scr)");
+  assert.deepEqual(r.limits, { workflows: ["execute-scr"], minutes: 180, cap_usd: 60, model: "claude-sonnet-5-5" });
+  assert.ok(sandbox.files.get(`${AUDIT}/job/audit.json`), "it runs through the build audit's workspace");
+  assert.ok(![...sandbox.files.keys()].some((p) => p.startsWith(REVIEWER)));
+  assert.ok(!("kind" in productionReviewConfigFromEnv({ PRODUCTION_REVIEW_KIND: "focused" })));
 });

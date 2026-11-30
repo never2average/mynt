@@ -1,0 +1,40 @@
+{
+  "repo": "getsentry/skills",
+  "path": "skills/security-review/SKILL.md",
+  "commit": "a582c51ee29d0f35e6ac321340796f77d43da733",
+  "url": "https://github.com/getsentry/skills/blob/a582c51ee29d0f35e6ac321340796f77d43da733/skills/security-review/SKILL.md",
+  "license": "Apache-2.0",
+  "licenses": {
+    "SKILL.md": "Apache-2.0 (the repository's licence: LICENSE.Apache-2.0)",
+    "references/, languages/, infrastructure/": "CC-BY-SA-4.0: reference material derived from the OWASP Cheat Sheet Series, as the skill's own LICENSE file states (kept here as LICENSE)"
+  },
+  "found_by": "HyDE",
+  "draft": "staging-code-review",
+  "query": "secure code review skill for a coding agent, OWASP based (authentication, authorization, injection, secrets, supply chain, error handling and logging), reports only findings with evidence, filename:SKILL.md, maintained, with a licence (GitHub search with the draft's key terms)",
+  "score": null,
+  "files": [
+    "SKILL.md",
+    "LICENSE",
+    "references/api-security.md",
+    "references/authentication.md",
+    "references/authorization.md",
+    "references/business-logic.md",
+    "references/cryptography.md",
+    "references/csrf.md",
+    "references/data-protection.md",
+    "references/deserialization.md",
+    "references/error-handling.md",
+    "references/file-security.md",
+    "references/injection.md",
+    "references/logging.md",
+    "references/misconfiguration.md",
+    "references/modern-threats.md",
+    "references/ssrf.md",
+    "references/supply-chain.md",
+    "references/xss.md",
+    "languages/javascript.md",
+    "languages/python.md",
+    "infrastructure/docker.md"
+  ],
+  "modified": "Every file verbatim from Sentry's security-review skill at that commit. Not vendored: its SPEC.md (the skill's own maintenance notes). LICENSE.Apache-2.0 is the repository's licence text, added beside the skill's own LICENSE so both licences travel with it. The two other skills SKILL.md names (django-access-review, gha-security-review) aren't here, and it says what to use without them. workspaces/staging-review/CLAUDE.md says how Mynt uses the skill: its scope, its report and its evidence rules are Mynt's."
+}

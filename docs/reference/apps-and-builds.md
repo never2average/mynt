@@ -342,6 +342,52 @@ Operational settings: a Mynt admin changes them in the platform admin's [Operati
 
 **What to expect.** `execute-scr` makes 31 agent runs for a small app with no finding and 67 with one candidate per unit, one after another (see [The independent audit](#the-independent-audit)). Maxwell's own recorded run on a two-app example took about 85 minutes and about US$98. The defaults (180 minutes, US$60) are a bound, not a measurement: what a review of one starter-sized app takes and costs on Mynt has not been measured yet, and a larger app may need a higher cap.
 
+### The staging code review
+
+A staging code review is a quick, cheap code review of one verified build while its app or service is an idea or in Staging. It exists so builders get findings early, before they ask for the [production code review](#the-production-code-review), which for a one-page app was measured at 2 h 38 min, US$60.30 and 151 agent runs.
+
+**It never counts as the production code review.** Production always needs the full review, for every app and service: the `production_code_review` check, the production deploy gate and a service's takeover read production reviews only. A build that has only a staging review fails there with "has a staging code review; Production needs the full code review". No setting changes this.
+
+An owner or admin of the app's workspace asks with `request_staging_review` (a Mynt admin for any app); every member reads it. `get_production_review`, `list_production_reviews` and `stop_production_review` cover both kinds, and each review says which it is (`kind`: `production` or `staging`). Once the app is in Production the tool refuses: there, a build needs the full review.
+
+**How it runs.** One reviewer, in the same clean sandbox as a production review, on the same read-only copy of the commit the build pushed, hashed by Mynt before and after:
+
+- the reviewer is steered by `core/workspaces/staging-review/`: its `CLAUDE.md`, a helper script, and a secure-code-review skill vendored from GitHub with its licences and source (`UPSTREAM.json`). It gets the [pipeline's record](#the-independent-audit) written from the build's stored results, as a production review does;
+- it answers a fixed, written scope that Mynt owns, `core/schemas/staging-review-scope.json`, item by item: authentication and session handling; authorisation on every route; input validation and injection; secrets and key handling, including the rule that a hosted app never holds or forwards the Mynt app key; calls to Mynt's server-side routes; data exposure between users; dependency and supply-chain use; error handling and logging of sensitive data; the app's use of the product's required disclosures;
+- its report must match `core/schemas/staging-review-report.schema.json`: every scope item as `reviewed` (with the files read and notes), `not_applicable` (with why) or `not_reviewed` (with why), the files examined, and each finding with its severity, file, line and a quote copied from the source.
+
+**Mynt checks the report itself.** The reviewer never grades its work, and the report has no field in which to call itself complete. Once the reviewer has been ended and the source has hashed the same, Mynt reads four things:
+
+| Mynt checks | How |
+| --- | --- |
+| The report's shape | Validated against the report schema |
+| The scope | Every item is answered. `reviewed` must name a file Mynt saw the reviewer open. `not_applicable` needs a reason and is refused for an item that applies to every application. `not_reviewed` is incomplete |
+| The evidence | Each finding's quote must be in the file it names, white space aside. A quote found away from the line given is kept at the line where it really is. A finding whose quote isn't there is dropped and listed (`staging.dropped_findings`), and never counts. More than two dropped findings make the review incomplete |
+| Coverage | The share of the app's source lines the reviewer opened. Mynt lists the source files itself (lockfiles, generated output and installed packages are not source) and counts the reviewer's successful `Read` calls from its tool-call log, as Mynt's runner recorded it. What the report says it examined is not counted, nor is a shell `cat` or a search |
+
+**Complete** means all four hold, with coverage at or above `STAGING_REVIEW_MIN_COVERAGE`. Anything else is `incomplete`, with each reason in words. Out of time, out of budget and a model refusal are said as for a production review, and a staging review is never run again by itself. The record kept is Mynt's verdict (its verified findings, its coverage figures), not the reviewer's report.
+
+**What it gates.** Nothing by itself:
+
+- the move to Staging lists it as `staging_code_review`, advisory: a warning when the build has no staging review, when one is running, when it didn't finish, or when it found something. It never blocks the move;
+- its critical and high findings, each verified by Mynt in the source, are that build's open findings. They fail `audit_findings` on the move to Production and at the production deploy gate, until a new build fixes them. A clean production review of the same build does not clear them.
+
+**What it will miss.** It is one pass by one reviewer over a fixed list, with one verification pass over its own candidates. The production review reads the code per trust boundary and attack class with a separate reviewer for each, has every candidate finding refuted by two or three independent agents and verified by another, and audits the pipeline and the developer environment. So a staging review is weaker on flaws that need several files read together, on anything outside its nine items, and on a mistaken finding surviving (Mynt checks that the quoted code exists, not that it is exploitable).
+
+#### Staging review settings
+
+Operational settings, changed by admins and read when a review is asked for; a review keeps the limits it was asked with.
+
+| Setting | Default | What it sets |
+| --- | --- | --- |
+| `STAGING_REVIEW_MODEL` | `claude-sonnet-5-5` | The model it runs on |
+| `STAGING_REVIEW_MINUTES` | 60 | Time limit for one staging review (10 to 240) |
+| `STAGING_REVIEW_CAP_USD` | 15 | The most one staging review may spend on the model (1 to 200) |
+| `STAGING_REVIEW_MIN_COVERAGE` | 0.9 | The share of the source lines the reviewer must have opened, by Mynt's count (0.5 to 1) |
+| `STAGING_REVIEW_WORKSPACE_MONTHLY` | 20 | Staging reviews one workspace's owners and admins may start per calendar month, counted apart from production reviews |
+
+Staging reviews share the production review's worker and `PRODUCTION_REVIEW_CONCURRENCY`; one review of either kind runs per app at a time.
+
 ### Tracking a build
 
 | Tool | Shows |
@@ -748,6 +794,7 @@ When an agent starts, Mynt copies its folder into the sandbox and makes it the a
 | --- | --- |
 | `coding-build/` | The builders' coding agent: `CLAUDE.md`, `.claude/agents/` (its team), skills, `templates/mynt-app` (the Compose app) and scripts |
 | `build-audit/` | The audit-only agent in a build's clean verification sandbox, and the reviewer of a [production code review](#the-production-code-review) (`maxwell-static-audit`) |
+| `staging-review/` | The one reviewer of a [staging code review](#the-staging-code-review) (`security-review`, vendored from Sentry's skills) |
 | `product-desk/` | The product desk agent, which designs models in the firm's repository (`model-contract`, `financial-modelling`) |
 | `algorithm-explorer/` | The explorers that try to improve one decision algorithm of a product, with their angles in `angles.json` |
 | `governance-review/` | The Mynt admins' review agent: checklists, register skills and evidence scripts |
