@@ -8,7 +8,7 @@ import { rederiveProduct } from "./derived.js";
 import { buildPins, driftDependents } from "./pins.js";
 import { runProductTests } from "./product-tests.js";
 import type { CheckStatus, PromotionCheck } from "./promotions.js";
-import { blockingComponents, productRegime } from "./regime.js";
+import { blockingComponents, NO_FIRM, productRegime } from "./regime.js";
 import { emitProductEvent } from "./runtime.js";
 import { productStage, type ProductRecord, type ProductStage, type ProductVersion, type Store, type User } from "./store.js";
 import { vendorBindingsOf, vendorServedActions, vendorStateOf } from "./vendors.js";
@@ -111,7 +111,10 @@ export async function publishGate(store: Store, user: Pick<User, "entity_id">, r
       const error = `Not ready: ${blocking.map((b) => `${b.key} (${b.primitive} ${b.action}, ${b.region}): ${b.reason}`).join("; ")}`;
       checks.push(check("licences", label, "fail", error, { label: "See licences", href: "/licences", tool: "request_sponsorship" }));
       refusals.push({ error });
-    } else checks.push(check("licences", label, "pass", `Every component is covered (${regime.regions.map((r) => r.region).join(", ")})`));
+    } else if (!record.entity_id && !record.owner_id)
+      // Mynt's own catalogue entry: it's listed for reference, and nothing here licenses it.
+      checks.push(check("licences", label, "pass", `Not applicable: a Mynt reference product, listed for reference. ${data.name} ${NO_FIRM} before an app can serve it in production`));
+    else checks.push(check("licences", label, "pass", `Every component is covered (${regime.regions.map((r) => r.region).join(", ")})`));
   } else {
     held = await coveringLicenses(store, user.entity_id, data.region, data.category, record.action);
     if (!held.length) {

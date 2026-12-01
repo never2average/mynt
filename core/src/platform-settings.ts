@@ -22,7 +22,7 @@ const IMAGES = "Build verification and hosting (build once, deploy by digest)";
 export interface PlatformSettingSpec {
   key: string;
   default: string; // "" where Mynt has none: the setting is not set until an admin (or the environment) sets it
-  kind: "usd" | "usd_per_hour" | "usd_per_mtok" | "minutes" | "count" | "megabytes" | "days" | "text" | "list";
+  kind: "usd" | "usd_per_hour" | "usd_per_mtok" | "minutes" | "count" | "megabytes" | "days" | "share" | "text" | "list";
   description: string;
   used_by: string;
   check: Check;
@@ -32,6 +32,7 @@ const usd = (min: number, max: number): Check => ({ type: "number", min, max });
 // What a million tokens cost on a model: never 0 (a price of nothing would meter nothing).
 const perMtok: Check = { type: "number", min: 0.0001, max: 10_000 };
 const RED_TEAM = "The mainnet program gate's red team";
+const STAGING_REVIEWS = "Staging code reviews";
 // The first nine are the settings the server has always listed; the rest are the other agents' budgets and limits.
 export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
   { key: "BUILD_CAP_USD", default: "10", kind: "usd", description: "Spend cap for one coding-agent build", used_by: "Coding-agent builds", check: usd(0.5, 500) },
@@ -126,6 +127,35 @@ export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
     description: "The most one workspace's production code reviews may spend per calendar month, counting each review in progress at its cap",
     used_by: "Production code reviews",
     check: usd(1, 50_000),
+  },
+  // The staging code review (production-reviews.ts, staging-review.ts): a quick, cheap review of a build while its app
+  // is an idea or in Staging. One reviewer over Mynt's fixed scope, its report checked by Mynt. Advisory: it never
+  // counts as the production code review.
+  {
+    key: "STAGING_REVIEW_MODEL",
+    default: "claude-sonnet-5-5",
+    kind: "text",
+    description: "The model the staging code review runs on",
+    used_by: STAGING_REVIEWS,
+    check: { type: "text", pattern: /^[a-z0-9][a-z0-9.@:_-]{2,79}$/, words: "a model id: lower-case letters, digits, dots and dashes", max: 80 },
+  },
+  { key: "STAGING_REVIEW_MINUTES", default: "60", kind: "minutes", description: "Time limit for one staging code review", used_by: STAGING_REVIEWS, check: { type: "number", min: 10, max: 240, integer: true } },
+  { key: "STAGING_REVIEW_CAP_USD", default: "15", kind: "usd", description: "Spend cap for one staging code review (Mynt's own spend)", used_by: STAGING_REVIEWS, check: usd(1, 200) },
+  {
+    key: "STAGING_REVIEW_MIN_COVERAGE",
+    default: "0.9",
+    kind: "share",
+    description: "The share of the app's source lines a staging code review's reviewer must have opened, by Mynt's own count, for the review to be complete (0.9 is 90%)",
+    used_by: STAGING_REVIEWS,
+    check: { type: "number", min: 0.5, max: 1 },
+  },
+  {
+    key: "STAGING_REVIEW_WORKSPACE_MONTHLY",
+    default: "20",
+    kind: "count",
+    description: "The most staging code reviews one workspace's owners and admins may start per calendar month (counted apart from production code reviews)",
+    used_by: STAGING_REVIEWS,
+    check: { type: "number", min: 1, max: 1_000, integer: true },
   },
   // The image store (image-store.ts): where the container images Mynt verified are kept, so hosting runs those exact
   // bytes. With its address, bucket and access key (two keys in the key vault) set, Mynt builds once and deploys by

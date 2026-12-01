@@ -160,12 +160,12 @@ describe("the Security & risk tab", () => {
     const html = renderToStaticMarkup(<views.ProductionReviewsView appId={APP} data={DATA} onRequest={() => undefined} onOpen={() => undefined} />);
     const el = document.createElement("div");
     el.innerHTML = html;
-    expect([...el.querySelectorAll("th")].map((t) => t.textContent)).toEqual(["Build", "Status", "Findings by severity", "Coverage", "Cost", "Time", "Started by", "When"]);
+    expect([...el.querySelectorAll("th")].map((t) => t.textContent)).toEqual(["Build", "Kind", "Status", "Findings by severity", "Coverage", "Cost", "Time", "Started by", "When"]);
     const rows = [...el.querySelectorAll("[data-review]")];
     expect(rows.map((r) => r.getAttribute("data-status"))).toEqual(["incomplete", "complete"]);
-    expect([...rows[1].querySelectorAll("td")].map((t) => t.textContent)).toEqual(["c1c1c1c1", "Complete", "0 critical, 0 high, 1 medium, 2 low", "Reviewed: execute-scr", "$21.25", "1 h 12 min", "Ana", "2026-11-20 10:00 UTC"]);
+    expect([...rows[1].querySelectorAll("td")].map((t) => t.textContent)).toEqual(["c1c1c1c1", "Production", "Complete", "0 critical, 0 high, 1 medium, 2 low", "Reviewed: execute-scr", "$21.25", "1 h 12 min", "Ana", "2026-11-20 10:00 UTC"]);
     // Nothing measured for the one that wrote no report: said so in each cell, never 0.
-    expect([...rows[0].querySelectorAll("td")].slice(2, 6).map((t) => t.textContent)).toEqual(["Not measured", "Not measured", "Not measured", "Not measured"]);
+    expect([...rows[0].querySelectorAll("td")].slice(3, 7).map((t) => t.textContent)).toEqual(["Not measured", "Not measured", "Not measured", "Not measured"]);
     const button = el.querySelector("[data-request-review]")!;
     expect(button.textContent?.trim()).toBe("Request production review");
     // No icon-only button anywhere in it.
@@ -380,7 +380,7 @@ describe("platform admin: Audit trails → Production reviews", () => {
     const opened: string[] = [];
     render(<adminViews.ProductionReviewsListView data={ALL} onOpen={(id) => opened.push(id)} />);
     // Coverage, time and who started a review are on its page (and in the CSV), not in the row.
-    expect([...document.querySelectorAll("th")].map((t) => t.textContent)).toEqual(["Workspace", "App or service", "Build", "Status", "Findings by severity", "Cost", "When", "Actions"]);
+    expect([...document.querySelectorAll("th")].map((t) => t.textContent)).toEqual(["Workspace", "App or service", "Build", "Kind", "Status", "Findings by severity", "Cost", "When", "Actions"]);
     expect([...document.querySelectorAll("th")].map((t) => t.textContent)).toEqual([...adminViews.REVIEWS_HEAD]);
     expect(document.querySelector("table")!.className).toContain("table-fixed");
     const rows = [...document.querySelectorAll("tbody tr")];
@@ -495,5 +495,110 @@ describe("platform admin: Audit trails → Production reviews", () => {
     // An older Mynt.
     fake.tools = [];
     expect(await (await adminRoute.GET(req("/api/admin/production-reviews"))).json()).toEqual({ supported: false });
+  });
+});
+
+describe("staging code reviews: shown beside production reviews, each row saying which kind it is", () => {
+  const STAGED = row({
+    id: "55555555-5555-4555-8555-555555555555",
+    build_id: B2,
+    kind: "staging",
+    status: "complete",
+    findings: { critical: 1, high: 1, medium: 0, low: 0 },
+    coverage: { reviewed: ["staging-review"], not_reviewed: [], progress: [] },
+    staging: {
+      scope_version: 1,
+      scope: [
+        { id: "authorisation_routes", title: "Authorisation on every route", status: "reviewed", ok: true, why: null, problem: null, files_read: 2 },
+        { id: "required_disclosures", title: "The app's use of the product's required disclosures", status: "not_reviewed", ok: false, why: "Ran out of time", problem: "not reviewed: Ran out of time" },
+      ],
+      coverage: { source_files: 4, files_read: 4, source_lines: 160, lines_read: 152, share: 0.95, min_share: 0.9, not_read_in_full: [] },
+      dropped_findings: [{ id: "F3", severity: "critical", title: "SQL injection in the statements query", file: "api/src/server.ts", line: 12, reason: "the quote isn't in that file" }],
+      problems: [],
+    },
+    cost_usd: 6.75,
+    seconds: 1500,
+    limits: { workflows: ["staging-review"], minutes: 60, cap_usd: 15, model: "claude-sonnet-5-5", min_coverage: 0.9 },
+    created_at: "2026-11-24T10:00:00.000Z",
+  });
+  const BOTH = {
+    ...LIST,
+    reviews: [STAGED, INCOMPLETE, COMPLETE],
+    limits: { ...LIST.limits, staging: { model: "claude-sonnet-5-5", minutes: 60, cap_usd: 15, min_coverage: 0.9, workspace_monthly_reviews: 20, scope_items: 9, scope_version: 1 } },
+    builds: [{ ...LIST.builds[0], staging_review_status: "complete" }, { ...LIST.builds[1], staging_review_status: null }],
+    can_request_staging: true,
+    workspace_staging_usage: { month: "November 2026", reviews: 1, usd: 6.75 },
+  };
+
+  it("reads the kind, a staging review's own figures and its limits from Mynt's answer; an older answer is a production review", () => {
+    const data = lib.reviewsFrom(BOTH)!;
+    expect(data.reviews.map((r) => r.kind)).toEqual(["staging", "production", "production"]);
+    expect(data.reviews[0].staging).toEqual({ scopeItems: 2, scopeCovered: 1, notCovered: [{ title: "The app's use of the product's required disclosures", problem: "not reviewed: Ran out of time" }], share: 0.95, minShare: 0.9, linesRead: 152, sourceLines: 160, droppedFindings: [{ title: "SQL injection in the statements query", reason: "the quote isn't in that file" }] });
+    expect(data.reviews[1].staging).toBeNull();
+    expect(data.stagingLimits).toEqual({ minutes: 60, capUsd: 15, minCoverage: 0.9, workspaceMonthly: 20, scopeItems: 9 });
+    expect([data.canRequestStaging, data.stagingUsage?.reviews]).toEqual([true, 1]);
+    expect(data.builds!.map((b) => [b.reviewStatus, b.stagingReviewStatus])).toEqual([["incomplete", "complete"], ["complete", null]]);
+    const old = lib.reviewsFrom(LIST)!;
+    expect([old.canRequestStaging, old.stagingLimits, old.stagingUsage]).toEqual([false, null, null]);
+    expect(lib.reviewCoverageText(data.reviews[0])).toBe("1 of 2 scope items covered. 95% of the source read (152 of 160 lines), 90% needed. 1 finding(s) dropped: evidence not in the source");
+    expect(lib.reviewCoverageText({ kind: "staging", coverage: null, staging: null })).toBe("Not measured");
+  });
+
+  it("the table has a Kind column, and each kind has its own labelled request button", () => {
+    const data = lib.reviewsFrom(BOTH)!;
+    const html = renderToStaticMarkup(<views.ProductionReviewsView appId={APP} data={data} onRequest={() => undefined} onRequestStaging={() => undefined} onOpen={() => undefined} />);
+    const el = document.createElement("div");
+    el.innerHTML = html;
+    const rows = [...el.querySelectorAll("[data-review]")];
+    expect(rows.map((r) => r.querySelector("[data-review-kind]")?.textContent?.trim())).toEqual(["Staging", "Production", "Production"]);
+    expect(rows[0].querySelector("[data-review-coverage]")?.textContent).toContain("95% of the source read");
+    expect(el.querySelector("[data-request-staging-review]")?.textContent?.trim()).toBe("Request staging review");
+    expect(el.querySelector("[data-request-review]")?.textContent?.trim()).toBe("Request production review");
+    // In Production (or for a member) there is no staging button.
+    const none = renderToStaticMarkup(<views.ProductionReviewsView appId={APP} data={{ ...data, canRequestStaging: false }} onRequest={() => undefined} onRequestStaging={() => undefined} />);
+    expect(none).not.toContain("data-request-staging-review");
+    // The admin's table and CSV say the kind too.
+    render(<adminViews.ProductionReviewsListView data={data} onOpen={() => undefined} />);
+    expect([...document.querySelectorAll("tbody tr [data-review-kind]")].map((c) => c.textContent?.trim())).toEqual(["Staging", "Production", "Production"]);
+    cleanup();
+  });
+
+  it("the staging request sheet says what it is, its limits, and that it never counts for Production; the detail says the kind and what Mynt dropped", () => {
+    const data = lib.reviewsFrom(BOTH)!;
+    const sent: string[] = [];
+    render(<views.RequestReviewView data={data} kind="staging" onConfirm={(b) => sent.push(b)} />);
+    const text = (id: string) => document.querySelector(`[data-summary-row="${id}"] dd`)?.textContent;
+    expect(text("what")).toBe("One reviewer reads the build's code against Mynt's fixed scope of 9 items, and Mynt checks its report: every finding's quoted evidence, and how much of the source was read (at least 90%)");
+    expect(text("time")).toBe("Up to 1 h 0 min");
+    expect(text("cost")).toBe("At most $15.00, paid by Mynt (not your build budget)");
+    expect(text("monthly")).toBe("20 staging reviews per workspace per calendar month, counted apart from production reviews");
+    expect(text("used")).toContain("1 review(s), $6.75");
+    expect(text("meaning")).toContain("Production still needs the full production review");
+    // The latest build already has a complete staging review; the older one has none.
+    expect(document.querySelector("[data-request-review-why]")?.textContent).toBe("This build already has a complete staging review. A new build needs its own.");
+    fireEvent.change(document.querySelector("[data-review-build]")!, { target: { value: B1 } });
+    const confirm = document.querySelector("[data-request-review-confirm]") as HTMLButtonElement;
+    expect([confirm.textContent, confirm.disabled]).toEqual(["Request staging review", false]);
+    fireEvent.submit(document.querySelector("[data-request-review-form]")!);
+    expect(sent).toEqual([B1]);
+    cleanup();
+    const detail = lib.reviewFrom({ ...STAGED, finding_list: [{ severity: "critical", title: "A pass-through to Mynt's server-side routes with the app key", file: "api/src/server.ts", line: 69, scope_item: "mynt_server_routes", quote: "x", workflow: "staging-review" }] })!;
+    render(<views.ReviewDetailView review={detail} />);
+    expect(text("kind")).toBe("Staging code review: one reviewer over Mynt's fixed scope, its report checked by Mynt. Advisory; it never counts as the production code review");
+    expect(document.querySelector("[data-review-findings-table] code")?.textContent).toBe("api/src/server.ts:69");
+    expect([...document.querySelectorAll("[data-review-staging-gaps] li")].map((l) => l.textContent)).toEqual(["Not covered: The app's use of the product's required disclosures (not reviewed: Ran out of time)", "Dropped by Mynt: SQL injection in the statements query (the quote isn't in that file)"]);
+    cleanup();
+  });
+
+  it("the route asks Mynt for a staging review with its own tool", async () => {
+    fake.tools.push({ name: "request_staging_review" });
+    fake.reply.request_staging_review = STAGED;
+    const res = await appRoute.POST(new Request(`http://studio.test/api/apps/${APP}/production-reviews`, { method: "POST", body: JSON.stringify({ action: "request", build_id: B2, kind: "staging" }) }), { params: Promise.resolve({ appId: APP }) });
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(fake.calls.filter((c) => c.name.startsWith("request_")).map((c) => [c.name, c.args])).toEqual([["request_staging_review", { app_id: APP, build_id: B2 }]]);
+    expect(body.message).toContain("Staging review of build c2c2c2c2 requested");
+    expect(body.review.kind).toBe("staging");
+    expect(fake.calls.some((c) => c.name === "request_production_review")).toBe(false);
   });
 });

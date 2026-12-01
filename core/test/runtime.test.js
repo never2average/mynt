@@ -287,7 +287,10 @@ test("events and metrics: live only by default, per product and day; developers 
     const sandbox = (await key(ctx, dev, app.id, "sandbox")).key;
 
     for (let i = 0; i < 3; i++) assert.equal((await ctx.api("POST", "/v1/events", live, { type: "view", product_id: "green-fd", screen: "home" })).status, 202);
-    await ctx.api("POST", "/v1/events", live, { type: "view", product_id: "ppf" });
+    // The bundled ppf has no firm behind it, so no licence covers it: a live key isn't served it (sandbox is).
+    const firmless = await ctx.api("POST", "/v1/events", live, { type: "view", product_id: "ppf" });
+    assert.equal(firmless.status, 403);
+    assert.equal(firmless.body.error, "licence_required");
     await ctx.api("POST", "/v1/events", live, { type: "click", product_id: "green-fd", screen: "product/green-fd" });
     await ctx.api("POST", "/v1/events", live, { type: "handoff_started", product_id: "green-fd" });
     for (let i = 0; i < 5; i++) await ctx.api("POST", "/v1/events", sandbox, { type: "view", product_id: "green-fd" });
@@ -306,16 +309,16 @@ test("events and metrics: live only by default, per product and day; developers 
     const m = (await ctx.call(dev, "get_app_metrics", { app_id: app.id })).data;
     assert.deepEqual(
       { views: m.totals.views, clicks: m.totals.clicks, events: m.totals.handoff_events, started: m.totals.handoffs_started, completed: m.totals.handoffs_completed, failed: m.totals.handoffs_failed },
-      { views: 4, clicks: 1, events: 1, started: 2, completed: 1, failed: 0 },
+      { views: 3, clicks: 1, events: 1, started: 2, completed: 1, failed: 0 },
     );
-    assert.equal(m.totals.conversion_rate, 0.25);
+    assert.equal(m.totals.conversion_rate, 0.3333);
     assert.equal(m.totals.handoff_completion_rate, 0.5);
     const fd = m.by_product.find((p) => p.product_id === "green-fd");
     assert.equal(fd.views, 3);
     assert.equal(m.by_day.length, 1);
     assert.equal(m.by_day[0].day, new Date().toISOString().slice(0, 10));
     const withSandbox = (await ctx.call(dev, "get_app_metrics", { app_id: app.id, include_sandbox: true })).data;
-    assert.equal(withSandbox.totals.views, 9);
+    assert.equal(withSandbox.totals.views, 8);
     assert.equal(withSandbox.totals.handoffs_completed, 2);
     const past = (await ctx.call(dev, "get_app_metrics", { app_id: app.id, from: "2020-01-01", to: "2020-01-31" })).data;
     assert.equal(past.totals.views, 0);

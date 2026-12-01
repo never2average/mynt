@@ -57,7 +57,7 @@ const by = (data) => Object.fromEntries(data.settings.map((s) => [s.key, s]));
 test("the list: the nine settings first, then the other agents' budgets; never a secret; each with how it's checked", async () => {
   const keys = PLATFORM_SETTINGS.map((s) => s.key);
   assert.deepEqual(keys.slice(0, 9), NINE);
-  assert.deepEqual(keys.slice(9), ["EXPLORE_MAX_ITERATIONS", "EXPLORE_MAX_MINUTES", "DESK_JOB_CAP_USD", "DESK_MONTHLY_CAP_USD", "REVIEW_CASE_CAP_USD", "REVIEW_MONTHLY_CAP_USD", "BENCHMARK_CAP_USD", "RED_TEAM_BACKEND", "RED_TEAM_MODEL", "RED_TEAM_INPUT_USD_PER_MTOK", "RED_TEAM_OUTPUT_USD_PER_MTOK", "RED_TEAM_CACHED_INPUT_USD_PER_MTOK", "RED_TEAM_ACCESS_PROGRAM", "PRODUCTION_REVIEW_WORKFLOWS", "PRODUCTION_REVIEW_MODEL", "PRODUCTION_REVIEW_MINUTES", "PRODUCTION_REVIEW_CAP_USD", "PRODUCTION_REVIEW_WORKSPACE_MONTHLY", "PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD", "IMAGE_STORE_ENDPOINT", "IMAGE_STORE_BUCKET", "IMAGE_STORE_REGION", "IMAGE_MAX_MB", "IMAGE_KEEP_DAYS"]);
+  assert.deepEqual(keys.slice(9), ["EXPLORE_MAX_ITERATIONS", "EXPLORE_MAX_MINUTES", "DESK_JOB_CAP_USD", "DESK_MONTHLY_CAP_USD", "REVIEW_CASE_CAP_USD", "REVIEW_MONTHLY_CAP_USD", "BENCHMARK_CAP_USD", "RED_TEAM_BACKEND", "RED_TEAM_MODEL", "RED_TEAM_INPUT_USD_PER_MTOK", "RED_TEAM_OUTPUT_USD_PER_MTOK", "RED_TEAM_CACHED_INPUT_USD_PER_MTOK", "RED_TEAM_ACCESS_PROGRAM", "PRODUCTION_REVIEW_WORKFLOWS", "PRODUCTION_REVIEW_MODEL", "PRODUCTION_REVIEW_MINUTES", "PRODUCTION_REVIEW_CAP_USD", "PRODUCTION_REVIEW_WORKSPACE_MONTHLY", "PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD", "STAGING_REVIEW_MODEL", "STAGING_REVIEW_MINUTES", "STAGING_REVIEW_CAP_USD", "STAGING_REVIEW_MIN_COVERAGE", "STAGING_REVIEW_WORKSPACE_MONTHLY", "IMAGE_STORE_ENDPOINT", "IMAGE_STORE_BUCKET", "IMAGE_STORE_REGION", "IMAGE_MAX_MB", "IMAGE_KEEP_DAYS"]);
   // The production code review's own settings: safe defaults, each with its type and range.
   const spec = Object.fromEntries(PLATFORM_SETTINGS.map((x) => [x.key, x]));
   assert.deepEqual(
@@ -67,6 +67,18 @@ test("the list: the nine settings first, then the other agents' budgets; never a
   for (const [key, value] of [["PRODUCTION_REVIEW_MINUTES", "9"], ["PRODUCTION_REVIEW_MINUTES", "721"], ["PRODUCTION_REVIEW_MINUTES", "90.5"], ["PRODUCTION_REVIEW_CAP_USD", "0"], ["PRODUCTION_REVIEW_CAP_USD", "1001"], ["PRODUCTION_REVIEW_WORKSPACE_MONTHLY", "0"], ["PRODUCTION_REVIEW_WORKFLOWS", "Execute SCR"], ["PRODUCTION_REVIEW_WORKFLOWS", ""]])
     assert.equal(checkSetting(key, value).ok, false, `${key}=${value}`);
   assert.deepEqual(checkSetting("PRODUCTION_REVIEW_WORKFLOWS", "execute-scr, probe-cicd-env"), { ok: true, value: "execute-scr,probe-cicd-env" });
+  // The staging code review's own settings. No setting chooses a lighter review for Production.
+  assert.ok(!keys.includes("PRODUCTION_REVIEW_KIND"));
+  assert.deepEqual(
+    ["STAGING_REVIEW_MODEL", "STAGING_REVIEW_MINUTES", "STAGING_REVIEW_CAP_USD", "STAGING_REVIEW_MIN_COVERAGE", "STAGING_REVIEW_WORKSPACE_MONTHLY"].map((k) => [spec[k].default, spec[k].kind, spec[k].used_by]),
+    [["claude-sonnet-5-5", "text", "Staging code reviews"], ["60", "minutes", "Staging code reviews"], ["15", "usd", "Staging code reviews"], ["0.9", "share", "Staging code reviews"], ["20", "count", "Staging code reviews"]],
+  );
+  for (const [key, value] of [["STAGING_REVIEW_MINUTES", "9"], ["STAGING_REVIEW_MINUTES", "241"], ["STAGING_REVIEW_MINUTES", "45.5"], ["STAGING_REVIEW_CAP_USD", "0.5"], ["STAGING_REVIEW_CAP_USD", "201"], ["STAGING_REVIEW_MIN_COVERAGE", "0.49"], ["STAGING_REVIEW_MIN_COVERAGE", "1.01"], ["STAGING_REVIEW_MIN_COVERAGE", "90%"], ["STAGING_REVIEW_MIN_COVERAGE", "0"], ["STAGING_REVIEW_WORKSPACE_MONTHLY", "0"], ["STAGING_REVIEW_WORKSPACE_MONTHLY", "2.5"], ["STAGING_REVIEW_MODEL", "Some Model"]])
+    assert.equal(checkSetting(key, value).ok, false, `${key}=${value}`);
+  for (const [key, value] of [["STAGING_REVIEW_MINUTES", "45"], ["STAGING_REVIEW_CAP_USD", "12.5"], ["STAGING_REVIEW_MIN_COVERAGE", "0.85"], ["STAGING_REVIEW_MIN_COVERAGE", "1"], ["STAGING_REVIEW_WORKSPACE_MONTHLY", "40"]])
+    assert.deepEqual(checkSetting(key, value), { ok: true, value }, `${key}=${value}`);
+  assert.equal(checkSetting("STAGING_REVIEW_MIN_COVERAGE", "2").error, "STAGING_REVIEW_MIN_COVERAGE takes a number from 0.5 to 1");
+  assert.equal(checkSetting("PRODUCTION_REVIEW_KIND", "focused").error, "PRODUCTION_REVIEW_KIND isn't an operational setting");
   assert.ok(keys.every((k) => !/KEY|SECRET|TOKEN|PASSWORD|URL/.test(k)), "no secret is an operational setting");
   // Each default passes its own check. A setting Mynt has no default for (the red team's model, its token prices, its
   // access programme) has an empty one: it is not set until an admin sets it, and an empty value is never accepted.

@@ -19,6 +19,8 @@ const SECURITY = [
   // the production code review of a build before Production (production-reviews.ts): asked, stopped, ended, and a
   // Mynt admin's recorded exception for one build
   "request_production_review",
+  // a staging code review of a build while its app is an idea or in Staging (stopped and ended under the two below)
+  "request_staging_review",
   "stop_production_review",
   "production_review_finished",
   "waive_production_review",

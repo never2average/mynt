@@ -698,12 +698,39 @@ export function registerAdminTools(server: McpServer, store: Store, user: User, 
     "admin_set_product_composition",
     {
       title: "Set a reference product's composition",
-      description: "Admin: the regulated primitives one of Mynt's reference products (or any product) is made of, per jurisdiction. Reference products name no providers; a firm's product names them from its roster. Its regulatory regime follows (get_product_regime).",
-      inputSchema: { product_id: z.string(), components: z.array(ComponentSchema).min(1).max(20), parties: z.array(PartyBindingSchema).max(100).default([]) },
+      description:
+        "Admin: the regulated primitives one of Mynt's reference products (or any product) is made of, per jurisdiction. Reference products name no providers; a firm's product names them from its roster. Its regulatory regime follows (get_product_regime). A reference product's composition is for the catalogue only: no licence covers it, so it never counts as coverage for an app. To take a reference product's composition away again, send no components with clear: true and a reason.",
+      inputSchema: {
+        product_id: z.string(),
+        components: z.array(ComponentSchema).max(20),
+        parties: z.array(PartyBindingSchema).max(100).default([]),
+        clear: z.boolean().optional().describe("true, with no components: remove a reference product's composition"),
+        reason: z.string().min(3).optional().describe("Why it's cleared (kept in the audit trail)"),
+      },
     },
-    async ({ product_id, components, parties }) => {
+    async ({ product_id, components, parties, clear, reason }) => {
       const record = await store.getProduct(product_id);
       if (!record) return fail(`No product '${product_id}'`);
+      if (clear || !components.length) {
+        // Clearing is asked for in so many words, and only of Mynt's own reference products.
+        if (!clear) return fail("Name at least one component. To remove a reference product's composition, send clear: true with a reason");
+        if (components.length || parties.length) return fail("clear: true removes the composition: send no components or parties with it");
+        if (!reason) return fail("Say why the composition is cleared (reason): it's kept in the audit trail");
+        if (record.entity_id || record.owner_id) return fail("Only a Mynt reference product's composition is cleared here; a firm's product is recomposed by its firm (set_product_composition)");
+        if (record.definition) return fail("This product's composition comes from its definition: change the definition (set_product_definition) or unpublish the product instead");
+        const was = record.components.map((c) => c.key);
+        await store.setComposition(product_id, [], []);
+        await audit("admin_set_product_composition", product_id, { components: 0, cleared: true, was, reason });
+        await rederiveProduct(store, product_id);
+        const pinned = record.status === "published" && Boolean(record.pins?.components.length);
+        return json({
+          product_id,
+          cleared: true,
+          was,
+          ...(pinned ? { note: "Its live version keeps the composition pinned when it was published, until its next version is published or it's unpublished" } : {}),
+          regime: await productRegime(store, { ...record, components: [], parties: [] }),
+        });
+      }
       const errors = await validateComposition(store, record, components, parties);
       if (errors.length) return { ...json({ error: "The composition can't be saved", errors }), isError: true };
       await store.setComposition(product_id, components, parties);

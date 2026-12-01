@@ -219,6 +219,7 @@ export const STUDIO_TOOLS = {
   list_production_reviews: z.object({ app_id: id }).strict(),
   get_production_review: z.object({ id: uuid }).strict(),
   request_production_review: z.object({ app_id: id, build_id: uuid.optional() }).strict(),
+  request_staging_review: z.object({ app_id: id, build_id: uuid.optional() }).strict(),
   stop_production_review: z.object({ id: uuid }).strict(),
   // An app's Products, Agreements and Customers tabs: its products with their sponsors, its agreements with the firms
   // behind them (Propose agreement), and the personas it targets (Choose personas). Apps hold no licences themselves.

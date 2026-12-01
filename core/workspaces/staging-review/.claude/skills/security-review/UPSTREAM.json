@@ -1,0 +1,13 @@
+{
+  "repo": "affaan-m/ECC",
+  "path": "skills/security-review/SKILL.md",
+  "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+  "url": "https://github.com/affaan-m/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/security-review/SKILL.md",
+  "license": "MIT",
+  "found_by": "HyDE",
+  "draft": "staging-code-review",
+  "query": "secure code review checklist skill for a coding agent (secrets, input validation, injection, authentication and authorisation, data exposure, logging, dependencies), filename:SKILL.md, permissive licences only: MIT, Apache-2.0, BSD (GitHub search with the draft's key terms; each candidate's LICENSE file and per-file notices read)",
+  "score": null,
+  "files": ["SKILL.md", "cloud-infrastructure-security.md"],
+  "modified": "Both files verbatim from the repository's security-review skill at that commit; LICENSE is the repository's MIT licence text. Nothing was changed. workspaces/staging-review/CLAUDE.md says how Mynt uses the skill: its scope, its report and its evidence rules are Mynt's."
+}
