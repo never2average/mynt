@@ -20,12 +20,14 @@ test("the treasury is built with exactly the pinned toolchain its manifest names
   const why = "the treasury is reviewed at a pinned toolchain: re-review it and record its new build hash when the pins move";
   assert.equal(manifest.toolchain.anchor, SOLANA_TOOLCHAIN.anchor.version, why);
   assert.equal(manifest.toolchain.agave, SOLANA_TOOLCHAIN.agave.version, why);
-  assert.equal(manifest.toolchain.rust, SOLANA_TOOLCHAIN.rust.version, why);
+  // Rust is the one pin the treasury keeps apart from the starter's: a patch-level Rust bump for the starter must not
+  // silently rebuild audited treasury code. The treasury moves to a new Rust only with a new review and build hash.
+  assert.match(manifest.toolchain.rust, /^\d+\.\d+\.\d+$/, "the treasury names its own Rust version");
   assert.equal(manifest.toolchain.anchorImage, SOLANA_TOOLCHAIN.anchorImage, why);
   assert.match(read("programs/mynt_treasury/Cargo.toml"), new RegExp(`^anchor-lang = \\{ version = "=${esc(SOLANA_TOOLCHAIN.anchor.version)}"`, "m"));
   assert.match(read("programs/mynt_treasury/Cargo.toml"), new RegExp(`^anchor-spl = \\{ version = "=${esc(SOLANA_TOOLCHAIN.anchor.version)}"`, "m"));
   assert.match(read("programs/extension_probe/Cargo.toml"), new RegExp(`^anchor-lang = "=${esc(SOLANA_TOOLCHAIN.anchor.version)}"$`, "m"));
-  assert.match(read("rust-toolchain.toml"), new RegExp(`^channel = "${esc(SOLANA_TOOLCHAIN.rust.version)}"$`, "m"));
+  assert.match(read("rust-toolchain.toml"), new RegExp(`^channel = "${esc(manifest.toolchain.rust)}"$`, "m"), why);
   assert.equal(JSON.parse(read("package.json")).dependencies[SOLANA_TOOLCHAIN.anchorTs.package], SOLANA_TOOLCHAIN.anchorTs.version);
   assert.equal(JSON.parse(read("package-lock.json")).packages[`node_modules/${SOLANA_TOOLCHAIN.anchorTs.package}`].version, SOLANA_TOOLCHAIN.anchorTs.version);
 });
