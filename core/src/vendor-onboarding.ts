@@ -405,6 +405,20 @@ export async function vendorOnboarding(store: Store, entityId: string | null, op
     ...(opts.history ? { history } : {}),
   };
 }
+/**
+ * One service built on Mynt's offering steps and history, whether or not a firm offers it yet (services.ts, get_service).
+ * With no firm, nothing waits on a firm's onboarding: the builder builds, puts it online and has Mynt test it as for an
+ * app, and listing it waits on a firm (the service's own Production steps say so).
+ */
+export async function serviceOnboarding(store: Store, o: Offering) {
+  const entity = o.entity_id ? ((await store.getEntity(o.entity_id)) ?? null) : null;
+  const held = entity ? await store.licensesOf(entity.id) : [];
+  const gate = entity ? (await firmSteps(store, entity, await offeringsOf(store.db, entity.id))).gate : null;
+  const runs = await conformanceRuns(store, o.id, 20);
+  const practice = await practiceRunsOf(store, o.id, 20);
+  const onboarding = await offeringOnboarding(store, o, held, gate, runs, practice[0] ?? null);
+  return { onboarding, history: { offering_id: o.id, conformance_runs: runs, practice_runs: practice, terms_versions: await termsVersions(store, o) } };
+}
 // Firms that are vendors: one with a member holding the vendor role (or one invited with it who hasn't signed in yet),
 // or with an offering.
 export async function vendorFirms(store: Store) {
@@ -450,6 +464,8 @@ export function registerVendorOnboardingTools(server: McpServer, store: Store, u
       if (offering_id) {
         const o = await getOffering(store.db, offering_id);
         if (!o || (entityId && o.entity_id !== entityId)) return fail(`No offering '${offering_id}'${entityId ? " at that firm" : ""}`);
+        // A service no firm offers yet has no vendor onboarding: its own workspace shows where it stands (get_service).
+        if (!o.entity_id) return fail(`'${o.name}' is a service no firm offers yet: get_service shows where it stands`);
         entityId = o.entity_id;
       }
       if (entityId === null) {

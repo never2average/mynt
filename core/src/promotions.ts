@@ -1,4 +1,5 @@
 import { getOffering, serviceType, vendorLicenceGap } from "./vendors.js";
+import { attachServiceFirm, listingFirmGaps } from "./service-firm.js";
 import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -577,14 +578,31 @@ async function serviceChecks(q: Q, store: Store, app: App, s: State): Promise<Pr
   else if (run && !run.passed) out.push({ ...conformance, status: "fail", detail: `Mynt's conformance test failed on ${iso(run.created_at)!.slice(0, 10)}: fix the service and run it again`, fix: { label: "Run conformance", href, tool: "run_conformance" } });
   else out.push({ ...conformance, status: "fail", detail: "Mynt hasn't passed the build that is online yet: each build that goes online is tested before the service is listed", fix: { label: "Run conformance", href, tool: "run_conformance" } });
 
+  // Services work like apps until they are listed: listing is where a firm comes in (service-firm.ts).
+  const g = await listingFirmGaps(q, app.id);
+  const firm = { id: "service_firm", label: "Offered by a firm" };
+  if (g.firm_gap) out.push({ ...firm, status: "fail", detail: g.firm_gap, fix: { label: "Ask a Mynt admin to add the workspace's owner to their firm", href, tool: "invite_user" } });
+  else out.push({ ...firm, status: "pass", detail: `${g.firm.name} offers it${g.firm.attached ? "" : ": the workspace's owner belongs to it, and listing attaches it"}` });
+  const vendorRole = { id: "service_vendor_role", label: "Vendor role at that firm" };
+  if (g.vendor_gap) out.push({ ...vendorRole, status: "fail", detail: g.vendor_gap, fix: { label: "Ask a Mynt admin for the vendor role", href, tool: "invite_user" } });
+  else out.push({ ...vendorRole, status: "pass", detail: `${g.vendors.map((v) => v.name ?? "Someone").join(", ")} ${g.vendors.length === 1 ? "holds" : "hold"} the vendor role at ${g.firm.name} and ${g.vendors.length === 1 ? "owns or runs" : "own or run"} this workspace` });
+
   const terms = { id: "service_terms", label: "Standard terms set, with their scope" };
   const scopes = (row?.terms_scopes as string[] | null | undefined) ?? [];
-  if (row?.terms_version == null) out.push({ ...terms, status: "fail", detail: "No standard terms yet: app teams can't subscribe from the Marketplace without them", fix: { label: "Set standard terms", href, tool: "update_vendor_offering" } });
+  if (row?.terms_version == null)
+    out.push({
+      ...terms,
+      status: "fail",
+      detail: g.firm.attached ? "No standard terms yet: app teams can't subscribe from the Marketplace without them" : "No standard terms yet. They are the firm's: they are set once a firm offers the service",
+      fix: { label: "Set standard terms", href, tool: "update_vendor_offering" },
+    });
   else if (!scopes.length) out.push({ ...terms, status: "fail", detail: `Version ${row.terms_version} doesn't say what it covers: set terms with their scope`, fix: { label: "Set standard terms", href, tool: "update_vendor_offering" } });
   else out.push({ ...terms, status: "pass", detail: `Version ${row.terms_version}, covering ${scopes.join(", ").replace(/_/g, " ")}` });
 
   const licence = { id: "service_licence", label: "Licence verified by Mynt" };
-  const o = row ? await getOffering(store.db, row.id as string) : undefined;
+  const stored = row ? await getOffering(store.db, row.id as string) : undefined;
+  // The licence is the offering firm's: the one it would be attached to, when it isn't yet.
+  const o = stored && !stored.entity_id && g.firm.entity_id ? { ...stored, entity_id: g.firm.entity_id } : stored;
   const t = o ? await serviceType(store.db, o.region, o.service_type) : undefined;
   if (!o || !t) out.push({ ...licence, status: "fail", detail: "The service type is no longer defined" });
   else if (!t.vendor_licences.length) out.push({ ...licence, status: "pass", detail: `${t.name} in ${t.region} needs no licence from the firm that offers it` });
@@ -597,6 +615,8 @@ async function serviceChecks(q: Q, store: Store, app: App, s: State): Promise<Pr
 
 // Production is listed: promoting a service lists its offering, and moving it back unlists it. In the move's transaction.
 async function serviceStageMoved(q: Q, appId: string, to: AppStage) {
+  // Listing attaches the firm that offers it, if it isn't yet (the checks passed, so there is one).
+  if (to === "production") await attachServiceFirm(q, appId, { retest: false });
   if (to === "production") await q.query(`UPDATE ${T}.vendor_offerings SET status = 'listed', updated_at = now() WHERE app_id = $1 AND status = 'conformance_passed'`, [appId]);
   else await q.query(`UPDATE ${T}.vendor_offerings SET status = 'conformance_passed', updated_at = now() WHERE app_id = $1 AND status = 'listed'`, [appId]);
 }

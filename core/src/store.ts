@@ -1303,6 +1303,15 @@ const TABLES = `
   ALTER TABLE financial_products.vendor_offerings ADD COLUMN IF NOT EXISTS candidate_build_id uuid;
   ALTER TABLE financial_products.vendor_offerings ADD COLUMN IF NOT EXISTS candidate_secret text;
   ALTER TABLE financial_products.vendor_offerings ADD COLUMN IF NOT EXISTS candidate_at timestamptz;
+  -- Services work like apps until they are listed: a service's draft offering may have no firm yet (entity_id NULL)
+  -- while its builder builds, puts it online and tests it. A firm is attached once the workspace's owner belongs to
+  -- one (services.ts, service-firm.ts), and an offering is never listed, subscribed to or given terms without one. An
+  -- offering served at a vendor's own endpoint always has one. (A removed service's offering keeps its history with
+  -- app_id NULL, so the check is on listing, not on app_id.)
+  ALTER TABLE financial_products.vendor_offerings ALTER COLUMN entity_id DROP NOT NULL;
+  ALTER TABLE financial_products.vendor_offerings DROP CONSTRAINT IF EXISTS vendor_offerings_firm_check;
+  ALTER TABLE financial_products.vendor_offerings ADD CONSTRAINT vendor_offerings_firm_check
+    CHECK (entity_id IS NOT NULL OR status <> 'listed');
   -- Each run keeps what was sent and what came back, for its vendor to read: fixture requests only (never a
   -- customer's data), with the signature's digest and any credential left out. build_id: the build a service's run
   -- tested.

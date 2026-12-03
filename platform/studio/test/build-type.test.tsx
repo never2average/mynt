@@ -20,7 +20,7 @@ const TYPES = [
 ];
 const REQUESTS = [{ id: "r1", name: "Proof of address", region: "US", whatItDoes: "Checks an address", exampleInput: {}, exampleOutput: {}, status: "declined", statusWords: "Declined", decisionNote: "Covered by identity verification", serviceTypeKey: null, requestedBy: "Vera", firm: "KYC Works", requestedAt: "2026-11-20T10:00:00Z", decidedAt: null }];
 
-let vendor = true;
+let canCreate = true;
 let posted: { url: string; body: unknown }[] = [];
 let created: { status: number; body: unknown } = { status: 201, body: { serviceId: "svc-1", buildId: "build-1" } };
 
@@ -35,7 +35,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView ??= function () {};
 });
 beforeEach(() => {
-  vendor = true;
+  canCreate = true;
   posted = [];
   pushed.length = 0;
   created = { status: 201, body: { serviceId: "svc-1", buildId: "build-1" } };
@@ -48,7 +48,7 @@ beforeEach(() => {
     }
     if (url.startsWith("/api/products")) return new Response(JSON.stringify({ products: [] }), { status: 200 });
     if (url.startsWith("/api/app-kinds")) return new Response(JSON.stringify({ kinds: [] }), { status: 200 });
-    if (url === "/api/services/types") return new Response(JSON.stringify({ supported: true, vendor, canRequest: true, serviceTypes: TYPES, requests: REQUESTS }), { status: 200 });
+    if (url === "/api/services/types") return new Response(JSON.stringify({ supported: true, canCreate, canRequest: true, serviceTypes: TYPES, requests: REQUESTS }), { status: 200 });
     return new Response("{}", { status: 404 });
   });
 });
@@ -178,26 +178,28 @@ describe("the Type dropdown", () => {
 });
 
 describe("building a service", () => {
-  it("needs Mynt's vendor role: the choice is there, the plain message shows, and nothing can be created", async () => {
-    vendor = false;
+  it("on a Mynt without services: the choice is there, says so plainly, and nothing can be created", async () => {
+    canCreate = false;
     await loaded();
     await pickType("service");
     await settle();
-    expect(document.querySelector("[data-needs-vendor-role]")!.textContent).toBe("Ask a Mynt admin for the vendor role");
+    expect(document.querySelector("[data-services-unavailable]")!.textContent).toBe("Services come with Mynt's next update");
+    expect(document.body.textContent).not.toContain("vendor role");
     await pickServiceType("US/identity_verification");
     type("A service that verifies identity documents for lenders");
     await settle(0);
     expect(sendButton().disabled).toBe(true);
-    expect(sendButton().title).toBe("Ask a Mynt admin for the vendor role");
+    expect(sendButton().title).toBe("Services come with Mynt's next update");
     await act(async () => void fireEvent.keyDown(input(), { key: "Enter" }));
     await settle();
     expect(posted).toEqual([]);
     expect(pushed).toEqual([]);
   });
 
-  it("with the role: Send waits for a service type, then creates the service and opens its workspace on its first build", async () => {
+  it("like an app, with no vendor role: Send waits for a service type, then creates the service and opens its workspace on its first build", async () => {
     await loaded("?type=service");
-    expect(document.querySelector("[data-needs-vendor-role]")).toBeNull();
+    expect(document.querySelector("[data-services-unavailable]")).toBeNull();
+    expect(document.body.textContent).not.toContain("Ask a Mynt admin for the vendor role");
     type("A service that verifies identity documents for lenders");
     await settle(0);
     expect(sendButton().disabled).toBe(true);
@@ -212,14 +214,14 @@ describe("building a service", () => {
   });
 
   it("says why when Mynt refuses, and keeps what was typed", async () => {
-    created = { status: 403, body: { error: "not_vendor", message: "Ask a Mynt admin for the vendor role." } };
+    created = { status: 422, body: { error: "refused", message: "Only a workspace's owners and admins create a service in it." } };
     await loaded("?type=service");
     await pickServiceType("US/identity_verification");
     type("A service that verifies identity documents for lenders");
     await settle(0);
     await act(async () => void fireEvent.click(sendButton()));
     await settle();
-    expect(document.querySelector("[data-new-app-error]")!.textContent).toBe("Ask a Mynt admin for the vendor role.");
+    expect(document.querySelector("[data-new-app-error]")!.textContent).toBe("Only a workspace's owners and admins create a service in it.");
     expect(input().value).toBe("A service that verifies identity documents for lenders");
     expect(pushed).toEqual([]);
   });
@@ -260,7 +262,7 @@ describe("the type helpers", () => {
     expect(s.buildTypeFromSearch("?type=product&x=1")).toBe("product");
     expect(s.buildTypeFromSearch("?type=Service")).toBeNull();
     expect(s.buildTypeFromSearch("")).toBeNull();
-    expect(s.serviceBlockedReason(false, "US/identity_verification", "long enough text")).toBe("Ask a Mynt admin for the vendor role");
+    expect(s.serviceBlockedReason(false, "US/identity_verification", "long enough text")).toBe("Services come with Mynt's next update");
     expect(s.serviceBlockedReason(true, null, "")).toBe("Pick a service type to build.");
     expect(s.serviceBlockedReason(true, "US/identity_verification", "short")).toContain("at least 10 characters");
     expect(s.serviceBlockedReason(true, "US/identity_verification", "long enough text")).toBeNull();

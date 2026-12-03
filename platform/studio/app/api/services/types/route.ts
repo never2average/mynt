@@ -3,16 +3,16 @@ import { fromOwnOrigin } from "@/lib/session";
 import { callStudioTool, isAuthError, listMyntTools } from "@/lib/studio-server";
 import { STUDIO_TOOLS } from "@/lib/studio-tools";
 import { asDeveloper, json } from "@/lib/studio-route";
-import { sessionIsVendor } from "@/lib/vendor-server";
 
 export const dynamic = "force-dynamic";
 
 // GET: what Build's Service type picks from: Mynt's admin-defined service types with each one's licence prerequisite
-// (list_service_types), whether this account may create a service (Mynt's vendor role, and a Mynt that has services),
+// (list_service_types), whether this account may create a service (anyone who builds apps, on a Mynt that has services:
+// services work like apps until they are listed),
 // and the service types this account or its firm asked Mynt for, with where each stands (list_service_type_requests;
 // null on a Mynt without requests).
 export async function GET() {
-  return asDeveloper("loading service types", async (mynt, session) => {
+  return asDeveloper("loading service types", async (mynt) => {
     const tools = new Set((await listMyntTools(mynt)).map((t) => t.name));
     const optional = async <T>(tool: string, read: (reply: unknown) => T, none: T): Promise<T> => {
       if (!tools.has(tool)) return none;
@@ -25,7 +25,7 @@ export async function GET() {
     };
     return json({
       supported: tools.has("list_my_services"),
-      vendor: sessionIsVendor(session) && tools.has("create_service"),
+      canCreate: tools.has("create_service"),
       canRequest: tools.has("request_service_type"),
       serviceTypes: await optional("list_service_types", serviceTypeChoices, []),
       requests: await optional<ReturnType<typeof typeRequestsFrom> | null>("list_service_type_requests", typeRequestsFrom, null),

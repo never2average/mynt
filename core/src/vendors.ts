@@ -140,7 +140,9 @@ export interface ServiceType {
 export type OfferingStatus = "draft" | "conformance_passed" | "listed" | "suspended";
 export interface Offering {
   id: string;
-  entity_id: string;
+  // The firm that offers it. Null only for a service built on Mynt that no firm offers yet (service-firm.ts): such an
+  // offering is never listed, subscribed to or given standard terms.
+  entity_id: string | null;
   region: string;
   service_type: string;
   name: string;
@@ -198,9 +200,18 @@ const toType = (r: Row): ServiceType => ({
   moves_money: (r.moves_money as boolean | null) !== false, // never set: treated as moving money, so it can't skip the rails
   updated_at: iso(r.updated_at)!,
 });
+/**
+ * The firm that offers `o`, where it must have one: anything subscribed to, listed, given terms, billed or signed for.
+ * Only a service built on Mynt that no firm offers yet has none, and none of those reach it (inTesting, listing and the
+ * table's checks see to that); this says so rather than act for nobody.
+ */
+export function offeredBy(o: Pick<Offering, "entity_id" | "name">): string {
+  if (!o.entity_id) throw new Error(`${o.name} isn't offered by a firm yet`);
+  return o.entity_id;
+}
 const toOffering = (r: Row): Offering => ({
   id: r.id as string,
-  entity_id: r.entity_id as string,
+  entity_id: (r.entity_id as string | null) ?? null,
   region: r.region as string,
   service_type: r.service_type as string,
   name: r.name as string,
@@ -291,8 +302,9 @@ export async function hostedCopy(db: Db, appId: string): Promise<HostedCopy | nu
 // A service built on Mynt is open to sandbox testing while it is in Staging and the build online has passed Mynt's
 // conformance test. Builders its firm gives the offering's id to subscribe and call it in the sandbox only; it is
 // never in the Marketplace list and never called live until it is in Production (which lists it).
-export async function inTesting(db: Db, o: Pick<Offering, "app_id" | "app_pause" | "status">): Promise<boolean> {
-  if (!o.app_id || o.app_pause || o.status !== "conformance_passed") return false;
+export async function inTesting(db: Db, o: Pick<Offering, "app_id" | "app_pause" | "status" | "entity_id">): Promise<boolean> {
+  // A subscription is an agreement with a firm: a service no firm offers yet is tested by its builder only.
+  if (!o.app_id || o.app_pause || o.status !== "conformance_passed" || !o.entity_id) return false;
   return (await db.query(`SELECT 1 FROM ${T}.app_promotions WHERE app_id::text = $1 AND stage = 'staging'`, [o.app_id])).rows.length > 0;
 }
 export const IN_TESTING_WORDS = "In testing: sandbox only until its builder moves it to Production";
@@ -603,6 +615,7 @@ export async function innovatorLicenceGap(store: Store, entityId: string, t: Ser
 // The vendor-side prerequisite, against the licences the offering names.
 export async function vendorLicenceGap(store: Store, o: Offering, t: ServiceType): Promise<string | null> {
   if (!t.vendor_licences.length) return null;
+  if (!o.entity_id) return `${t.name} in ${t.region} needs the firm that offers it to hold, and name on it, a verified licence of one of: ${t.vendor_licences.join(", ")}. No firm offers it yet`;
   const named = (await store.licensesOf(o.entity_id)).filter((l) => o.licence_ids.includes(l.id));
   const ok = named.some((l) => l.region === t.region && licenseInForce(l) && t.vendor_licences.includes(l.license_id));
   return ok ? null : `${t.name} in ${t.region} needs the vendor to hold, and name on the offering, a verified licence of one of: ${t.vendor_licences.join(", ")}`;
@@ -772,7 +785,10 @@ export async function conformanceExchange(store: Store, o: Offering, t: ServiceT
     transcript.push(exchangeOf(name, path, body, header, Boolean(credential && !o.app_id && !o.adapter), r));
     return r;
   });
-  const gap = await vendorLicenceGap(store, o, t);
+  // A service no firm offers yet is tested on its own answers: whose licence it relies on is settled once a firm
+  // offers it (the firm attaching sends a licensed type's service back for a fresh test: service-firm.ts) and before
+  // it is listed (the licence check in Production).
+  const gap = !o.entity_id && o.app_id ? null : await vendorLicenceGap(store, o, t);
   return {
     passed: cases.every((c) => c.passed) && !gap,
     cases: gap ? [...cases, { case: "vendor_licences", passed: false, http_status: null, latency_ms: 0, problems: [gap] }] : cases,
@@ -1005,7 +1021,7 @@ export const MYNT_RAMP_SETTING = "mynt_ramp";
 export async function myntRampEntity(store: Store): Promise<string | null> {
   return (await store.getSetting<{ entity_id: string }>(MYNT_RAMP_SETTING))?.entity_id ?? null;
 }
-export async function rampRefusal(store: Store, t: ServiceType, entityId: string): Promise<string | null> {
+export async function rampRefusal(store: Store, t: ServiceType, entityId: string | null): Promise<string | null> {
   if (t.category !== "ramp") return null;
   const ramp = await myntRampEntity(store);
   if (!ramp) return "No firm operates the Mynt Ramp yet: an admin designates it with set_mynt_ramp";
@@ -1900,16 +1916,91 @@ export function registerVendorAdminTools(server: McpServer, store: Store, user: 
   );
 }
 
+/**
+ * run_conformance and run_practice_conformance: a vendor's own offerings (an admin's, any), and a service built on Mynt
+ * by the people who build it. Services work like apps until they are listed, so its builder has Mynt test it with no
+ * firm and no vendor role: the real test (it changes whether the service may serve) by an owner or admin of its
+ * workspace, the practice run (nothing leaves Mynt) by any member. Mynt runs both, outside the service.
+ */
+export function registerConformanceTools(server: McpServer, store: Store, user: User, opts: VendorCallOptions & { admin?: boolean; vendor?: boolean } = {}) {
+  const testable = async (id: string, kind: "conformance" | "practice"): Promise<Offering | undefined> => {
+    const o = await getOffering(store.db, id);
+    if (!o) return undefined;
+    if (opts.admin) return o;
+    if (opts.vendor && o.entity_id && o.entity_id === (await entityOf(store, user))) return o;
+    if (!o.app_id) return undefined;
+    const app = await memberApp(store, user, o.app_id);
+    if (!app || app.kind !== "service") return undefined;
+    if (kind === "practice") return o;
+    return ["owner", "admin"].includes((await appRole(store, user, app)) ?? "") ? o : undefined;
+  };
+  // An admin acting on another firm's offering is recorded as an admin action, naming the firm; a service's builder as
+  // themselves.
+  const auditOffering = async (action: string, o: Offering, details: Record<string, unknown>) => {
+    const mine = Boolean(o.entity_id) && o.entity_id === (await entityOf(store, user));
+    const builder = !mine && o.app_id ? await memberApp(store, user, o.app_id) : undefined;
+    await store.audit(user.id, mine || builder || !opts.admin ? action : `admin_${action}`, o.id, mine || builder || !opts.admin ? details : { ...details, as_admin: true, vendor_entity_id: o.entity_id });
+  };
+
+  server.registerTool(
+    "run_conformance",
+    {
+      title: "Have Mynt test your endpoint",
+      description:
+        "Vendor, or a builder of a service built on Mynt (an owner or admin of its workspace): Mynt calls your test endpoint with signed fixture requests and checks every answer against the service type's output schema, that a badly signed request is refused, and your licences. A pass lets you list the offering. If you require a credential, pass a test one; it isn't kept. To practise before your endpoint exists, see run_practice_conformance (a practice pass never counts here).",
+      inputSchema: { offering_id: z.string(), test_credential: z.string().min(1).max(2000).optional() },
+    },
+    async ({ offering_id, test_credential }) => {
+      const o = await testable(offering_id, "conformance");
+      if (!o) return fail(`No offering of yours '${offering_id}'`);
+      // A service built on Mynt: Mynt tests the deployed build itself, from outside it, at its hosted address.
+      const off = await appNotAnswering(store.db, o);
+      if (off) return fail(off);
+      if (!o.test_base_url && !o.adapter) return fail("This offering has no test endpoint yet: set yours (update_vendor_offering { test_base_url }) and run this again. To practise first, use run_practice_conformance");
+      // Defence in depth: the real test never runs against Mynt's own practice sandbox.
+      if (o.test_base_url && pointsAtVendorSandbox(o.test_base_url)) return fail("This offering's test endpoint is Mynt's practice sandbox: set your own (update_vendor_offering { test_base_url })");
+      if (o.requires_credential && !test_credential) return fail("This offering requires a credential: pass a test_credential");
+      const t = (await serviceType(store.db, o.region, o.service_type))!;
+      const result = await runConformance(store, o, t, opts, user.id, test_credential ?? null);
+      await auditOffering("run_conformance", o, { passed: result.passed });
+      return json(result);
+    },
+  );
+
+  server.registerTool(
+    "run_practice_conformance",
+    {
+      title: "Practise Mynt's conformance test",
+      description:
+        "Vendor, or a builder of a service built on Mynt (any member of its workspace): a practice run of run_conformance's own test cases against Mynt's sandbox endpoint for this offering (<PUBLIC_URL>/vendor-sandbox/<offering_id>), which answers as a correct vendor of the service type would, so you can see the test pass and build against it before your own test endpoint exists. Nothing leaves Mynt and no credential is needed. Returns each case's result and reference: what Mynt sends and expects for the service type (schemas, signature rule) with the run's request and response transcript, the signing secret redacted. A practice pass never counts as conformance: it is recorded as kind practice, never changes the offering's status and never allows listing. Then set your own endpoint (update_vendor_offering { test_base_url }) and run_conformance.",
+      inputSchema: { offering_id: z.string() },
+    },
+    async ({ offering_id }) => {
+      const o = await testable(offering_id, "practice");
+      if (!o) return fail(`No offering of yours '${offering_id}'`);
+      const t = (await serviceType(store.db, o.region, o.service_type))!;
+      try {
+        const result = await runPractice(store, o, t, user.id);
+        await auditOffering("run_practice_conformance", o, { passed: result.passed, kind: "practice" });
+        return json(result);
+      } catch (e) {
+        if (e instanceof PracticeRefused) return fail(e.message);
+        throw e;
+      }
+    },
+  );
+}
+
 export function registerVendorTools(server: McpServer, store: Store, user: User, opts: VendorCallOptions & { admin?: boolean } = {}) {
   const audit = (action: string, target: string, details: unknown = {}) => store.audit(user.id, action, target, details);
   const mine = async (id: string) => {
     const o = await getOffering(store.db, id);
     const entity = await entityOf(store, user);
-    return o && (o.entity_id === entity || opts.admin) ? o : undefined;
+    return o && ((o.entity_id && o.entity_id === entity) || opts.admin) ? o : undefined;
   };
   // An admin acting on another firm's offering is recorded as an admin action, naming the firm.
   const auditOffering = async (action: string, o: Offering, details: Record<string, unknown>) => {
-    const own = o.entity_id === (await entityOf(store, user));
+    const own = Boolean(o.entity_id) && o.entity_id === (await entityOf(store, user));
     await audit(own ? action : `admin_${action}`, o.id, own ? details : { ...details, as_admin: true, vendor_entity_id: o.entity_id });
   };
   const checkUrls = async (urls: (string | undefined)[]) => {
@@ -2010,7 +2101,7 @@ export function registerVendorTools(server: McpServer, store: Store, user: User,
       const o = await mine(a.offering_id);
       if (!o) return fail(`No offering of yours '${a.offering_id}'`);
       // The terms are the vendor's own standing acceptance, so only its members set them (never an admin for it).
-      if (standard_terms && o.entity_id !== (await entityOf(store, user))) return fail("Only the vendor's own members set its standard terms");
+      if (standard_terms && (!o.entity_id || o.entity_id !== (await entityOf(store, user)))) return fail(o.entity_id ? "Only the vendor's own members set its standard terms" : "No firm offers this service yet, and standard terms are a firm's: a Mynt admin adds its workspace's owner to their firm first");
       // An app-served offering's endpoint is the app's hosted address at Mynt's fixed path: derived, never typed.
       if (o.app_id && (a.test_base_url !== undefined || a.live_base_url !== undefined || a.requires_credential !== undefined))
         return fail(
@@ -2021,7 +2112,7 @@ export function registerVendorTools(server: McpServer, store: Store, user: User,
         return fail(a.listed ? "A service built on Mynt is listed by moving it to Production (promote_app with the service's id, once get_promotion_checks passes)" : "A service built on Mynt is unlisted by moving it back to staging (demote_app with the service's id)");
       const bad =
         (await checkUrls([a.test_base_url as string | undefined, a.live_base_url as string | undefined])) ??
-        (a.licence_ids ? await checkLicences(o.entity_id, o.region, a.licence_ids as string[]) : null);
+        (a.licence_ids ? (o.entity_id ? await checkLicences(o.entity_id, o.region, a.licence_ids as string[]) : "No firm offers this service yet: licences are named on it once a firm does") : null);
       if (bad) return fail(bad);
       const next: Offering = {
         ...o,
@@ -2067,54 +2158,6 @@ export function registerVendorTools(server: McpServer, store: Store, user: User,
         return json((await getOffering(store.db, o.id))!);
       }
       return json(toOffering(rows[0]));
-    },
-  );
-
-  server.registerTool(
-    "run_conformance",
-    {
-      title: "Have Mynt test your endpoint",
-      description:
-        "Vendor: Mynt calls your test endpoint with signed fixture requests and checks every answer against the service type's output schema, that a badly signed request is refused, and your licences. A pass lets you list the offering. If you require a credential, pass a test one; it isn't kept. To practise before your endpoint exists, see run_practice_conformance (a practice pass never counts here).",
-      inputSchema: { offering_id: z.string(), test_credential: z.string().min(1).max(2000).optional() },
-    },
-    async ({ offering_id, test_credential }) => {
-      const o = await mine(offering_id);
-      if (!o) return fail(`No offering of yours '${offering_id}'`);
-      // A service built on Mynt: Mynt tests the deployed build itself, from outside it, at its hosted address.
-      const off = await appNotAnswering(store.db, o);
-      if (off) return fail(off);
-      if (!o.test_base_url && !o.adapter) return fail("This offering has no test endpoint yet: set yours (update_vendor_offering { test_base_url }) and run this again. To practise first, use run_practice_conformance");
-      // Defence in depth: the real test never runs against Mynt's own practice sandbox.
-      if (o.test_base_url && pointsAtVendorSandbox(o.test_base_url)) return fail("This offering's test endpoint is Mynt's practice sandbox: set your own (update_vendor_offering { test_base_url })");
-      if (o.requires_credential && !test_credential) return fail("This offering requires a credential: pass a test_credential");
-      const t = (await serviceType(store.db, o.region, o.service_type))!;
-      const result = await runConformance(store, o, t, opts, user.id, test_credential ?? null);
-      await auditOffering("run_conformance", o, { passed: result.passed });
-      return json(result);
-    },
-  );
-
-  server.registerTool(
-    "run_practice_conformance",
-    {
-      title: "Practise Mynt's conformance test",
-      description:
-        "Vendor: a practice run of run_conformance's own test cases against Mynt's sandbox endpoint for this offering (<PUBLIC_URL>/vendor-sandbox/<offering_id>), which answers as a correct vendor of the service type would, so you can see the test pass and build against it before your own test endpoint exists. Nothing leaves Mynt and no credential is needed. Returns each case's result and reference: what Mynt sends and expects for the service type (schemas, signature rule) with the run's request and response transcript, the signing secret redacted. A practice pass never counts as conformance: it is recorded as kind practice, never changes the offering's status and never allows listing. Then set your own endpoint (update_vendor_offering { test_base_url }) and run_conformance.",
-      inputSchema: { offering_id: z.string() },
-    },
-    async ({ offering_id }) => {
-      const o = await mine(offering_id);
-      if (!o) return fail(`No offering of yours '${offering_id}'`);
-      const t = (await serviceType(store.db, o.region, o.service_type))!;
-      try {
-        const result = await runPractice(store, o, t, user.id);
-        await auditOffering("run_practice_conformance", o, { passed: result.passed, kind: "practice" });
-        return json(result);
-      } catch (e) {
-        if (e instanceof PracticeRefused) return fail(e.message);
-        throw e;
-      }
     },
   );
 
@@ -2257,7 +2300,7 @@ export function registerVendorInnovatorTools(server: McpServer, store: Store, us
   };
   const subscriptionView = async (s: Subscription) => {
     const o = (await getOffering(store.db, s.offering_id))!;
-    const vendor = await store.getEntity(o.entity_id);
+    const vendor = await store.getEntity(offeredBy(o));
     const keyView = async (id: string | null) => {
       const k = id ? (await store.db.query(`SELECT id, label, created_at FROM ${T}.key_vault WHERE id = $1`, [id])).rows[0] : null;
       return k ? { key_id: k.id, label: k.label, set_at: iso(k.created_at) } : null;
@@ -2304,7 +2347,7 @@ export function registerVendorInnovatorTools(server: McpServer, store: Store, us
         vendor_accepted_by: o.terms!.set_by,
         vendor_accepted_at: o.terms!.set_at,
       });
-      await noticeFirm(store, o.entity_id, "app_agreement.signed", { agreement_id: a.id, app_id: a.app_id, kind: "vendor", status: "signed", offering_id: o.id, vendor_subscription_id: subscriptionId, terms_version: o.terms!.version, scopes: o.terms!.scopes, via: "standard_terms" }).catch(() => null);
+      await noticeFirm(store, offeredBy(o), "app_agreement.signed", { agreement_id: a.id, app_id: a.app_id, kind: "vendor", status: "signed", offering_id: o.id, vendor_subscription_id: subscriptionId, terms_version: o.terms!.version, scopes: o.terms!.scopes, via: "standard_terms" }).catch(() => null);
     }
   };
 
@@ -2338,15 +2381,16 @@ export function registerVendorInnovatorTools(server: McpServer, store: Store, us
         // By id, an offering that is neither listed nor open to sandbox testing stays unseen (admins aside).
         if (o.status !== "listed" && availability.availability !== "in_testing" && !(include_unlisted && opts.admin)) continue;
         const t = (await serviceType(store.db, o.region, o.service_type))!;
-        const vendor = await store.getEntity(o.entity_id);
-        const licences = (await store.licensesOf(o.entity_id)).filter((l) => o.licence_ids.includes(l.id)).map(licenceView);
+        // Only an admin's include_unlisted reaches a service no firm offers yet.
+        const vendor = o.entity_id ? await store.getEntity(o.entity_id) : undefined;
+        const licences = o.entity_id ? (await store.licensesOf(o.entity_id)).filter((l) => o.licence_ids.includes(l.id)).map(licenceView) : [];
         const gap = entityId ? await innovatorLicenceGap(store, entityId, t) : "You don't belong to a firm";
         const run = (await store.db.query(`SELECT passed, created_at FROM ${T}.vendor_conformance_runs WHERE offering_id = $1 ORDER BY created_at DESC LIMIT 1`, [o.id])).rows[0];
         const subscribed = entityId ? (await store.db.query(`SELECT id FROM ${T}.vendor_subscriptions WHERE offering_id = $1 AND entity_id = $2 AND status = 'active'`, [o.id, entityId])).rows[0] : undefined;
         out.push({
           offering_id: o.id,
           name: o.name,
-          vendor: vendor?.name ?? o.entity_id,
+          vendor: vendor?.name ?? o.entity_id ?? "No firm yet",
           vendor_entity_id: o.entity_id,
           region: o.region,
           service_type: { key: t.key, name: t.name, category: t.category, consent_purpose: t.consent_purpose, fills: t.fills, innovator_licences: t.innovator_licences },
@@ -2423,7 +2467,7 @@ export function registerVendorInnovatorTools(server: McpServer, store: Store, us
         const covered = (await openSubscriptionAgreements(store.db, existing.id as string)).map((r) => r.app_id as string);
         const more = termsApps.filter((a) => !covered.includes(a.id));
         if (!more.length) return fail(`Your firm already subscribes to this offering (${existing.id}) for ${termsApps.length === 1 ? "that app" : "those apps"}`);
-        const made = await inTransaction(store.db, (tx) => recordClickThrough(tx, { subscription_id: existing.id as string, offering_id: o.id, vendor_entity_id: o.entity_id, terms: o.terms!, apps: more, by: user.id }));
+        const made = await inTransaction(store.db, (tx) => recordClickThrough(tx, { subscription_id: existing.id as string, offering_id: o.id, vendor_entity_id: offeredBy(o), terms: o.terms!, apps: more, by: user.id }));
         await auditTerms(made, o, existing.id as string);
         return json({ ...(await subscriptionView((await getSubscription(store.db, existing.id as string))!)), added_apps: more.map((a) => a.id) });
       }
@@ -2431,12 +2475,12 @@ export function registerVendorInnovatorTools(server: McpServer, store: Store, us
       if (o.requires_credential && !test_credential) return fail(`${o.name} requires a credential the vendor issues you: pass its test one as test_credential`);
       if (!vaultAvailable(false)) return fail("This server's vault key (MYNT_VAULT_KEY) isn't configured, so it can't keep credentials or signing secrets");
       // The vendor stands behind the handoffs bound to it, so it goes on the roster (an existing party is reused).
-      let party = (await store.partiesOf(entityId)).find((p) => p.kind === "external" && p.legal_entity_id === o.entity_id && partyActive(p));
+      let party = (await store.partiesOf(entityId)).find((p) => p.kind === "external" && p.legal_entity_id === offeredBy(o) && partyActive(p));
       let created = false;
       if (!party) {
-        const errors = await validateParty(store, entityId, { kind: "external", legal_entity_id: o.entity_id, fills: [] });
+        const errors = await validateParty(store, entityId, { kind: "external", legal_entity_id: offeredBy(o), fills: [] });
         if (errors.length) return fail("The vendor can't join your roster", { errors });
-        party = await store.addParty(user.id, { entity_id: entityId, kind: "external", person: null, legal_entity_id: o.entity_id, attributes: {}, fills: [], relationship: "vendor_service_agreement", since: today() });
+        party = await store.addParty(user.id, { entity_id: entityId, kind: "external", person: null, legal_entity_id: offeredBy(o), attributes: {}, fills: [], relationship: "vendor_service_agreement", since: today() });
         created = true;
         await audit("add_party", party.id, { entity_id: entityId, kind: "external", via: "subscribe_vendor_service" });
       }
@@ -2451,7 +2495,7 @@ export function registerVendorInnovatorTools(server: McpServer, store: Store, us
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
           [subscriptionId, o.id, entityId, party!.id, created, seal(newSecret(), false), testKey, liveKey, user.id],
         );
-        const made = o.terms ? await recordClickThrough(tx, { subscription_id: subscriptionId, offering_id: o.id, vendor_entity_id: o.entity_id, terms: o.terms, apps: termsApps, by: user.id }) : [];
+        const made = o.terms ? await recordClickThrough(tx, { subscription_id: subscriptionId, offering_id: o.id, vendor_entity_id: offeredBy(o), terms: o.terms, apps: termsApps, by: user.id }) : [];
         return { row: rows[0], made };
       });
       const s = toSubscription(row);

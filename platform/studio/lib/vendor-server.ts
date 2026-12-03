@@ -7,7 +7,7 @@ import type { NextResponse } from "next/server";
 import { z } from "zod";
 import { fromOwnOrigin } from "./session";
 import type { Session } from "./session-store";
-import { callStudioTool, listMyntTools } from "./studio-server";
+import { callStudioTool, listMyntTools, sessionIsDeveloper } from "./studio-server";
 import { asDeveloper, json } from "./studio-route";
 import { isVendor } from "./vendor-area";
 
@@ -45,7 +45,17 @@ export async function vendorWrite<T>(req: Request, schema: z.ZodType<T>): Promis
   return { ok: true, body: parsed.data };
 }
 
-/** An offering's write: own origin, a body, a uuid in the address, a vendor's session, and the firm's own offering. */
+/** Whether `offeringId` is the offering of a service built in one of the caller's workspaces (list_my_services). */
+export async function serviceOffering(mynt: Client, offeringId: string): Promise<boolean> {
+  const mine = await callStudioTool(mynt, "list_my_services", {});
+  return Array.isArray(mine) && mine.some((s) => typeof s === "object" && s !== null && (s as { offering_id?: unknown }).offering_id === offeringId);
+}
+
+/**
+ * An offering's write: own origin, a body, a uuid in the address, a vendor's session, and the firm's own offering.
+ * `builders`: Mynt's tests (run_conformance, run_practice_conformance), which a service's builders run too: services
+ * work like apps until they are listed, so a builder of the service (no vendor role, no firm) may as well.
+ */
 export async function offeringWrite<T>(
   req: Request,
   offeringId: string,
@@ -53,13 +63,25 @@ export async function offeringWrite<T>(
   what: string,
   tool: string,
   handle: (mynt: Client, body: T) => Promise<NextResponse>,
+  opts: { builders?: boolean } = {},
 ): Promise<NextResponse> {
   const w = await vendorWrite(req, schema);
   if (!w.ok) return w.res;
   if (!isUuid(offeringId)) return json(NOT_YOURS, 404);
-  return asVendor(what, async (mynt) => {
-    if (!(await hasVendorTools(mynt, tool, "list_my_offerings"))) return json({ error: "unsupported", message: "This comes with Mynt's next update." }, 501);
-    if (!(await ownOffering(mynt, offeringId))) return json(NOT_YOURS, 404);
-    return handle(mynt, w.body);
-  });
+  const allowed = (session: Session) => sessionIsVendor(session) || Boolean(opts.builders && sessionIsDeveloper(session));
+  return asDeveloper(
+    what,
+    async (mynt, session) => {
+      const vendor = sessionIsVendor(session) && (await hasVendorTools(mynt, tool, "list_my_offerings"));
+      const builder = Boolean(opts.builders) && (await hasVendorTools(mynt, tool, "list_my_services"));
+      if (vendor && (await ownOffering(mynt, offeringId))) return handle(mynt, w.body);
+      if (builder && (await serviceOffering(mynt, offeringId))) return handle(mynt, w.body);
+      // A builder on a Mynt that doesn't let builders test their services is told what this area is for.
+      if (!sessionIsVendor(session) && !builder) return json(NOT_VENDOR, 403);
+      if (!vendor && !builder) return json({ error: "unsupported", message: "This comes with Mynt's next update." }, 501);
+      return json(NOT_YOURS, 404);
+    },
+    allowed,
+    () => json(NOT_VENDOR, 403),
+  );
 }

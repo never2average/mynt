@@ -172,7 +172,9 @@ test("vendors: roles, service types per region, Mynt's conformance test, subscri
   assert.equal((await call(vera, "publish_product", { id: "everyday-rd" })).isError, true, "a vendor can't publish");
   const innovatorTools = await tools(innovator);
   for (const t of ["list_vendor_offerings", "subscribe_vendor_service", "list_my_vendor_subscriptions", "set_subscription_live", "unsubscribe_vendor_service", "list_service_types"]) assert.ok(innovatorTools.includes(t), t);
-  for (const t of ["create_vendor_offering", "run_conformance", "define_service_type"]) assert.ok(!innovatorTools.includes(t), `innovators don't get ${t}`);
+  for (const t of ["create_vendor_offering", "define_service_type"]) assert.ok(!innovatorTools.includes(t), `innovators don't get ${t}`);
+  // Builders run Mynt's tests on services they build (services work like apps until listed), never on a vendor's own.
+  assert.ok(innovatorTools.includes("run_conformance"));
   const adminTools = await tools(admin);
   for (const t of ["define_service_type", "load_service_types", "suspend_vendor_offering", "register_firm", "create_vendor_offering", "subscribe_vendor_service"]) assert.ok(adminTools.includes(t), `admins keep ${t}`);
 
@@ -225,6 +227,9 @@ test("vendors: roles, service types per region, Mynt's conformance test, subscri
 
   // ---- Mynt's conformance test (the vendor never grades itself) ----
   assert.match((await call(vera, "run_conformance", { offering_id: offeringId })).data.error, /test_credential/);
+  // A builder has Mynt test only services they build: a vendor's offering isn't theirs.
+  assert.match((await call(innovator, "run_conformance", { offering_id: offeringId })).data.error, /No offering of yours/);
+  assert.match((await call(innovator, "run_practice_conformance", { offering_id: offeringId })).data.error, /No offering of yours/);
   vendor.state.mode = "bad_output";
   const badRun = await ok(vera, "run_conformance", { offering_id: offeringId, test_credential: "test-cred" });
   assert.equal(badRun.passed, false);

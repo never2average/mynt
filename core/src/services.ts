@@ -6,17 +6,18 @@ import { isDirect } from "./freestyle.js";
 import type { HostingService } from "./hosting.js";
 import { isProduction } from "./promotion-schema.js";
 import { effectiveStages } from "./promotions.js";
+import { attachServiceFirm, listingFirmGaps } from "./service-firm.js";
 import { effectiveRoles, type App, type Store, type User } from "./store.js";
 import { open, seal, vaultAvailable } from "./vault.js";
 import { resolveVendorUrl, type VendorCallOptions } from "./vendor-call.js";
-import { appServicePath, vendorOnboarding, type OnboardingStep } from "./vendor-onboarding.js";
+import { appServicePath, serviceOnboarding, type OnboardingStep } from "./vendor-onboarding.js";
 import { sandboxOutput } from "./vendor-sandbox.js";
 import { conformanceExchange, getOffering, hostedCopy, IN_TESTING_WORDS, inTesting, listingBlockers, rampRefusal, runConformance, serviceType, usageOf, vendorDriftSweep, vendorLicenceGap, type HostedCopy, type Offering, type ServiceType } from "./vendors.js";
 import { appRole, createdWorkspaces, isUuid, memberApp, personalWorkspace, workspaceRole } from "./workspaces.js";
 
 // Services: the third kind of thing built on Mynt, beside apps and financial products.
 //
-// A service is a vendor service its firm builds, verifies and hosts with the same machinery as an app (the builder
+// A service is a vendor service built, verified and hosted with the same machinery as an app (the builder
 // chat, coding agents, builds, hosting, the Idea → Staging → Production stages), and lists in the Marketplace for
 // other builders to plug in. It is stored as an app record of kind 'service' (apps.kind, default 'app'), so builds,
 // hosting, promotions and workspaces reuse it by id, with exactly one vendor offering made with it (1:1:
@@ -34,9 +35,17 @@ import { appRole, createdWorkspaces, isUuid, memberApp, personalWorkspace, works
 //  - Every build that goes online is tested before it serves anyone, and subscribers never wait for that. A first
 //    build goes online and Mynt tests it the moment it answers. Every build after it goes online beside the one
 //    serving, is tested there, and takes over only if it passes; the serving build answers throughout.
-//  - In Staging, once it has passed, builders its firm gives the offering's id to can subscribe and call it in the
-//    sandbox only (vendors.ts, inTesting). Production lists it and makes it live-subscribable; they carry over.
-//  - Only an owner or admin of its workspace, at its firm, puts a build online or takes the service offline.
+//  - Services work like apps until they are listed. Anyone who builds apps creates one in a workspace they own or run,
+//    builds it, puts it online and has Mynt test it (practice and real conformance) in Idea and Staging, with no
+//    vendor role and no firm. Its draft offering has no firm until the workspace's owner belongs to one
+//    (service-firm.ts): Mynt attaches that firm when it next sees the service. Listing (Production) needs the firm,
+//    someone at it with the vendor role, and every check it had before. Standard terms, subscriptions, licences and
+//    agreements are a firm's, so none of them happen without one.
+//  - In Staging, once it has passed and a firm offers it, builders the firm gives the offering's id to can subscribe and
+//    call it in the sandbox only (vendors.ts, inTesting). Production lists it and makes it live-subscribable; they
+//    carry over.
+//  - Only an owner or admin of its workspace (at its firm, once one offers it) puts a build online or takes the
+//    service offline.
 //
 // Conformance stays Mynt's: it runs from Mynt, outside the service, against the deployed build.
 
@@ -158,6 +167,8 @@ export async function serviceSettings(store: Store, appId: string): Promise<Reco
  * admin's suspension stays.
  */
 export async function serviceDeployed(store: Store, hosting: HostingService | null, app: Pick<App, "id" | "name">, buildId: string, by: string, opts: VendorCallOptions = {}) {
+  // Putting it online is one of the moments Mynt attaches the firm the workspace's owner belongs to (service-firm.ts).
+  await attachServiceFirm(store.db, app.id);
   const o = await offeringOfService(store, app.id);
   if (!o || o.app_pause === "stopped") return null;
   const hosted = await hostedCopy(store.db, app.id);
@@ -204,8 +215,8 @@ export async function conformanceAfterDeploy(store: Store, app: Pick<App, "id">,
 /**
  * Why this person may not put a build of the service online or take it offline; null when they may. A build put
  * online is handed the signing secret and, once it passes, receives subscribers' requests, and taking the service
- * offline stops every subscriber's calls: so only an owner or admin of its workspace, at the firm that offers it
- * (the same people who archive it). Being a member of the workspace is not enough.
+ * offline stops every subscriber's calls: so only an owner or admin of its workspace, at the firm that offers it once
+ * one does (the same people who archive it). Being a member of the workspace is not enough.
  */
 export async function serviceOperatorRefusal(store: Store, user: User, app: App): Promise<string | null> {
   if (app.kind !== "service") return null;
@@ -214,7 +225,7 @@ export async function serviceOperatorRefusal(store: Store, user: User, app: App)
   if (!o) return null;
   const role = await appRole(store, me, app);
   if (role !== "owner" && role !== "admin") return "Only the workspace's owners and admins put a service online or take it offline: its builds receive subscribers' requests";
-  if (o.entity_id !== me.entity_id) return "That service is offered by another firm: only its own people put it online or take it offline";
+  if (o.entity_id && o.entity_id !== me.entity_id) return "That service is offered by another firm: only its own people put it online or take it offline";
   return null;
 }
 
@@ -347,16 +358,31 @@ export async function serviceOffline(store: Store, app: Pick<App, "id" | "name">
 const STATUS_WORDS: Record<Offering["status"], string> = { draft: "Needs conformance", conformance_passed: "Conformance passed", listed: "Listed in the Marketplace", suspended: "Suspended by Mynt" };
 const statusWords = (o: Pick<Offering, "status" | "app_pause">) => (o.app_pause === "offline" ? "Off: not online" : o.app_pause === "stopped" ? "Archived" : STATUS_WORDS[o.status]);
 
-const roleStep = (has: boolean, firm: string | null): OnboardingStep => ({
-  key: "vendor_role",
-  title: "Vendor role",
-  status: has && firm ? "done" : "blocked",
-  detail: has && firm ? `You hold the vendor role at ${firm}.` : has ? "You hold the vendor role, but not at this service's firm. Ask a Mynt admin to add you to it." : "Ask a Mynt admin for the vendor role.",
-  tool: "invite_user",
-  by: "admin",
-  informational: false,
-  facts: { vendor_role: has, firm },
-});
+// The two steps listing needs besides an app's: a firm that offers the service, and someone there with the vendor role
+// who owns or runs the workspace. Both are Production steps: nothing before listing needs either. Mynt admins fix them
+// (firms and their people are added by hand).
+const firmSteps = (g: Awaited<ReturnType<typeof listingFirmGaps>>): OnboardingStep[] => [
+  {
+    key: "offered_by_firm",
+    title: "Offered by a firm",
+    status: g.firm_gap ? "blocked" : "done",
+    detail: g.firm_gap ? `Needed to move to Production. ${g.firm_gap}.` : `${g.firm.name} offers it${g.firm.attached ? "" : " (the workspace's owner belongs to it)"}.`,
+    tool: "invite_user",
+    by: "admin",
+    informational: false,
+    facts: { stage: "production", firm: g.firm.entity_id ? { id: g.firm.entity_id, name: g.firm.name } : null, attached: g.firm.attached },
+  },
+  {
+    key: "vendor_role",
+    title: "Vendor role",
+    status: g.vendor_gap ? "blocked" : "done",
+    detail: g.vendor_gap ? `Needed to move to Production. ${g.vendor_gap}.` : `${g.vendors.map((v) => v.name ?? "Someone").join(", ")} ${g.vendors.length === 1 ? "holds" : "hold"} the vendor role at ${g.firm.name}.`,
+    tool: "invite_user",
+    by: "admin",
+    informational: false,
+    facts: { stage: "production", vendors: g.vendors.length, firm: g.firm.name },
+  },
+];
 
 type Field = { field: string; type: string; required: boolean; description: string };
 // A JSON Schema object's properties as rows: Field, Type, Required, Description. Required fields first, in the order
@@ -499,17 +525,29 @@ async function activityOf(store: Store, appId: string, offeringId: string) {
 export async function serviceView(store: Store, hosting: HostingService | null, user: User, app: App, opts: { days?: number } = {}) {
   const me = (await store.getUser(user.id)) ?? user;
   const vendor = effectiveRoles(me.roles).includes("vendor");
+  // Reading it is one of the moments Mynt attaches the firm the workspace's owner belongs to (service-firm.ts).
+  await attachServiceFirm(store.db, app.id);
   const o = await offeringOfService(store, app.id);
   if (!o) return null;
   const t = await serviceType(store.db, o.region, o.service_type);
-  const firm = (await store.getEntity(o.entity_id)) ?? null;
+  const firm = o.entity_id ? ((await store.getEntity(o.entity_id)) ?? null) : null;
   const stage = (await effectiveStages(store.db, [app])).get(app.id) ?? "idea";
   const hosted = await hostedCopy(store.db, app.id);
   const address = serviceEndpoint(hosting, hosted, app.id, o.service_type);
-  const onboarding = await vendorOnboarding(store, o.entity_id, { offering_id: o.id, history: true });
-  const steps = [roleStep(vendor, me.entity_id === o.entity_id ? (firm?.name ?? null) : null), ...(onboarding.offerings[0]?.steps ?? []).filter((s) => s.key !== "service_created" && s.key !== "first_subscriber")];
+  const onboarding = await serviceOnboarding(store, o);
+  // The build's steps, then the firm's two before terms and listing. With no firm, terms wait for one: they are a firm's.
+  const own_steps = onboarding.onboarding.steps
+    .filter((s) => s.key !== "service_created" && s.key !== "first_subscriber")
+    .map((s): OnboardingStep =>
+      !o.entity_id && (s.key === "terms" || s.key === "licence") && s.status !== "done"
+        ? { ...s, status: "blocked", detail: `Waits for a firm to offer it: ${s.key === "terms" ? "standard terms are the firm's" : "the licence is the firm's"}. ${s.detail}` }
+        : s,
+    );
+  const at = own_steps.findIndex((s) => s.key === "terms" || s.key === "listed");
+  const firmed = firmSteps(await listingFirmGaps(store.db, app.id));
+  const steps = at < 0 ? [...own_steps, ...firmed] : [...own_steps.slice(0, at), ...firmed, ...own_steps.slice(at)];
   const counted = steps.filter((s) => !s.informational);
-  const history = (onboarding.history?.[0] ?? {}) as { conformance_runs?: Record<string, unknown>[]; practice_runs?: Record<string, unknown>[]; terms_versions?: Record<string, unknown>[] };
+  const history = onboarding.history as unknown as { conformance_runs?: Record<string, unknown>[]; practice_runs?: Record<string, unknown>[]; terms_versions?: Record<string, unknown>[] };
   // Each run's cases and its transcript: what Mynt sent and what came back, kept redacted (the checklist keeps only a
   // run's failures). A run from before transcripts were kept has none, and says so rather than showing an empty one.
   type Detail = { cases: unknown; passed_cases: number; total_cases: number; transcript: unknown; transcript_note?: string; build_id?: string | null };
@@ -547,7 +585,8 @@ export async function serviceView(store: Store, hosting: HostingService | null, 
   const beside = o.candidate_id && hosting ? await hosting.candidate(o.candidate_id) : undefined;
   // Who subscribes, and the firm's own onboarding steps, are the offering firm's (and Mynt's admins'): a member of the
   // workspace from another firm reads the service, not the firm's customers.
-  const own = me.entity_id === o.entity_id || effectiveRoles(me.roles).includes("admin");
+  // A service no firm offers yet has no firm's customers: its workspace's members read all of it.
+  const own = !o.entity_id || me.entity_id === o.entity_id || effectiveRoles(me.roles).includes("admin");
   const subscribers = (
     await store.db.query(
       `SELECT s.id::text AS subscription_id, e.name AS firm, s.live, s.status, s.created_at, a.id::text AS agreement_id, a.status AS agreement_status, a.terms_version, p.name AS app_name
@@ -830,14 +869,14 @@ export function registerServiceTypeRequestAdminTools(server: McpServer, store: S
   );
 }
 
-/** create_service and archive_service: for the vendor role. */
+/** create_service and archive_service: for anyone who builds apps (and the vendor role). Listing it needs a firm and the vendor role. */
 export function registerServiceVendorTools(server: McpServer, store: Store, user: User, hosting: HostingService | null = null, opts: VendorCallOptions = {}) {
   server.registerTool(
     "create_service",
     {
       title: "Create a service",
       description:
-        "Vendor who builds on Mynt: create a service, the third kind of thing built on Mynt beside apps and financial products. It is one admin-defined standard service type in one region (list_service_types; request_service_type if none fits), built, verified and hosted like an app (start_build, deploy_app with its id) and listed in the Marketplace for other builders to plug in. You need the vendor role at your firm (ask a Mynt admin) and, to name a workspace, to be its owner or admin. Its vendor offering is made with it, as a draft. Mynt derives the endpoint (the service's hosted address plus /mynt/services/<service_type>; never typed), and the service authenticates Mynt by Mynt-Signature alone, with a signing secret Mynt hands it as the hosted setting MYNT_VENDOR_SIGNING_SECRET on deploy and shows to nobody. Stages: idea (draft), staging (online, conformance), production (listed): get_promotion_checks, promote_app and demote_app take its id.",
+        "Builder or vendor: create a service, the third kind of thing built on Mynt beside apps and financial products. It is one admin-defined standard service type in one region (list_service_types; request_service_type if none fits), built, verified and hosted like an app (start_build, deploy_app with its id), tested by Mynt (run_practice_conformance, run_conformance) and listed in the Marketplace for other builders to plug in. Services work like apps until they are listed: anyone who builds apps creates one in a workspace they own or run (to name a workspace, be its owner or admin), with no firm and no vendor role. Its vendor offering is made with it, as a draft, offered by the firm the workspace's owner belongs to, or by no firm yet. Listing it (Production) needs a firm that offers it (a Mynt admin adds the workspace's owner to theirs; Mynt then attaches the service to it) and someone there with the vendor role; standard terms, licences and sandbox subscriptions wait for the firm too. Mynt derives the endpoint (the service's hosted address plus /mynt/services/<service_type>; never typed), and the service authenticates Mynt by Mynt-Signature alone, with a signing secret Mynt hands it as the hosted setting MYNT_VENDOR_SIGNING_SECRET on deploy and shows to nobody. Stages: idea (draft), staging (online, conformance), production (listed): get_promotion_checks, promote_app and demote_app take its id.",
       inputSchema: {
         workspace_id: z.string().optional().describe("The workspace it belongs to (list_workspaces). Omitted: the workspace you created, or a new one of your own if you created none"),
         name: z.string().trim().min(1).max(200),
@@ -849,7 +888,7 @@ export function registerServiceVendorTools(server: McpServer, store: Store, user
           .default({ amount: 0, currency: "USD" })
           .describe("Per call, for builders to see; change it later with update_vendor_offering. Billing is between you and them, never through Mynt"),
         sla_notes: z.string().max(2000).default(""),
-        licence_ids: z.array(z.string().uuid()).max(10).default([]).describe("Your firm's licences it relies on (get_my_entity)"),
+        licence_ids: z.array(z.string().uuid()).max(10).default([]).describe("Your firm's licences it relies on (get_my_entity); none without a firm"),
       },
     },
     async ({ workspace_id, name, description, service_type, region, price, sla_notes, licence_ids }) => {
@@ -857,7 +896,6 @@ export function registerServiceVendorTools(server: McpServer, store: Store, user
       // Said now rather than at Put online: a service nobody can host is not worth creating.
       const unhostable = serviceHostingRefusal(hosting);
       if (unhostable) return fail(unhostable);
-      if (!me.entity_id) return fail("You don't belong to a firm yet. Ask a Mynt admin to add you to yours, with the vendor role");
       let workspace = workspace_id;
       if (workspace) {
         const role = await workspaceRole(store.db, workspace, me.id);
@@ -871,9 +909,12 @@ export function registerServiceVendorTools(server: McpServer, store: Store, user
       const t = await serviceType(store.db, region, service_type);
       if (!t) return fail(`No service type '${service_type}' in ${region}; see list_service_types, or ask Mynt for a new one with request_service_type`);
       if (t.category === "ramp") return fail("The Mynt Ramp's services aren't built as a service on Mynt: its operator serves them at its own endpoints");
-      const ramp = await rampRefusal(store, t, me.entity_id);
+      // The creator's firm offers it when they belong to one; otherwise the workspace owner's, attached once known.
+      const firm = me.entity_id ?? null;
+      const ramp = await rampRefusal(store, t, firm);
       if (ramp) return fail(ramp);
-      const held = await store.licensesOf(me.entity_id);
+      if (licence_ids.length && !firm) return fail("You don't belong to a firm, so there are no licences to name: a service's licences are its firm's. Create it without licence_ids; they are named once a firm offers it");
+      const held = firm ? await store.licensesOf(firm) : [];
       const bad = licence_ids.filter((id) => !held.some((l) => l.id === id && l.region === region));
       if (bad.length) return fail(`Your firm holds no licence ${bad.join(", ")} in ${region}; see get_my_entity`);
       if (!vaultAvailable(false)) return fail("This server's vault key (MYNT_VAULT_KEY) isn't configured, so it can't keep signing secrets");
@@ -891,11 +932,13 @@ export function registerServiceVendorTools(server: McpServer, store: Store, user
         await tx.query(
           `INSERT INTO ${T}.vendor_offerings (id, entity_id, region, service_type, name, test_base_url, live_base_url, price, sla_notes, licence_ids, requires_credential, conformance_secret, created_by, app_id)
            VALUES ($1, $2, $3, $4, $5, NULL, NULL, $6, $7, $8, false, $9, $10, $11)`,
-          [offeringId, me.entity_id, region, service_type, name, JSON.stringify({ ...price, per: "call" }), sla_notes, licence_ids, seal(newSecret(), false), me.id, id],
+          [offeringId, firm, region, service_type, name, JSON.stringify({ ...price, per: "call" }), sla_notes, licence_ids, seal(newSecret(), false), me.id, id],
         );
         return id;
       });
-      await store.audit(me.id, "create_service", appId, { workspace_id: workspace, offering_id: offeringId, region, service_type });
+      // No firm of the creator's: the workspace owner's, when there is one (service-firm.ts).
+      const offered = firm ? null : await attachServiceFirm(store.db, appId);
+      await store.audit(me.id, "create_service", appId, { workspace_id: workspace, offering_id: offeringId, region, service_type, entity_id: firm ?? offered?.entity_id ?? null });
       const created = (await store.getApp(appId))!;
       const offering = (await getOffering(store.db, offeringId))!;
       const gap = await vendorLicenceGap(store, offering, t);
@@ -912,7 +955,9 @@ export function registerServiceVendorTools(server: McpServer, store: Store, user
       return json({
         ...(await serviceView(store, hosting, me, created))!,
         signing_secret: `Never shown. Mynt hands it to the service as the hosted setting ${SERVICE_SECRET_ENV} each time it is put online.`,
-        next: `Build it (start_build with app_id ${created.id}: the coding agents add Mynt's endpoint for ${t.name}), put the verified build online (deploy_app), and Mynt tests it. Then set standard terms and move it to Production to list it`,
+        next: `Build it (start_build with app_id ${created.id}: the coding agents add Mynt's endpoint for ${t.name}), put the verified build online (deploy_app), and Mynt tests it. Then set standard terms and move it to Production to list it${
+          firm ?? offered?.entity_id ? "" : ". Listing it needs a firm that offers it and someone there with the vendor role: a Mynt admin adds the workspace's owner to their firm"
+        }`,
         ...(gap ? { licence_gap: gap } : {}),
         ...(addressRefused ? { address_problem: `Mynt can't call this deployment's hosted addresses under its outbound rules (${addressRefused}); conformance will be refused until they resolve publicly over HTTPS` } : {}),
       });
@@ -924,7 +969,7 @@ export function registerServiceVendorTools(server: McpServer, store: Store, user
     {
       title: "Archive or restore a service",
       description:
-        "Vendor (an owner or admin of the service's workspace): archive a service you built on Mynt (archived: true). Its offering comes off the Marketplace and Mynt stops calling it at once; products that hand off through it drift (new sales pause) and their builders are told. Its history (builds, conformance runs, terms, agreements) stays. archived: false restores it as a draft: put it online again and Mynt tests it; a service still in Production is listed again on a pass.",
+        "Builder or vendor (an owner or admin of the service's workspace, at its firm once one offers it): archive a service you built on Mynt (archived: true). Its offering comes off the Marketplace and Mynt stops calling it at once; products that hand off through it drift (new sales pause) and their builders are told. Its history (builds, conformance runs, terms, agreements) stays. archived: false restores it as a draft: put it online again and Mynt tests it; a service still in Production is listed again on a pass.",
       inputSchema: { service_id: z.string(), archived: z.boolean().default(true), reason: z.string().max(500).optional() },
       annotations: { destructiveHint: true },
     },
@@ -935,7 +980,7 @@ export function registerServiceVendorTools(server: McpServer, store: Store, user
       if (!app || !o) return fail(`No service of yours with id '${service_id}'`);
       const role = await appRole(store, me, app);
       if (role !== "owner" && role !== "admin") return fail("Only the workspace's owners and admins archive or restore a service");
-      if (o.entity_id !== me.entity_id) return fail("That service is offered by another firm");
+      if (o.entity_id && o.entity_id !== me.entity_id) return fail("That service is offered by another firm");
       if (archived) {
         if (o.app_pause === "stopped") return fail("That service is already archived");
         if (o.status === "suspended" && !o.app_pause) return fail("A Mynt admin suspended this service's offering; it is already off");

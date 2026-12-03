@@ -51,6 +51,7 @@ import {
   SERVICE_TABS,
   serviceHref,
   serviceStepAction,
+  stepForProduction,
   stepWaitsOnAdmin,
   type ServiceField,
   type ServiceRun,
@@ -253,6 +254,11 @@ function ChecklistRow({ step, service, onAction }: { step: Step; service: Servic
         <p className="text-sm font-medium">
           {step.title}
           {step.informational && <span className="ml-2 text-xs font-normal text-muted-foreground">(for information)</span>}
+          {stepForProduction(step) && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground" data-step-production>
+              (for Production)
+            </span>
+          )}
         </p>
         <p className="text-sm text-muted-foreground" data-step-detail>
           {step.detail}
@@ -308,7 +314,7 @@ export function ServiceOverview({ service, onAction }: { service: ServiceView; o
         fields={[
           ["Service type", service.serviceType.name],
           ["Region", service.serviceType.region],
-          ["Firm", service.firm ?? "Not known"],
+          ["Firm", service.firm ?? "No firm yet: needed only to list it"],
           ["Stage", STAGE_LABELS[service.stage]],
           ["Status", service.archived ? "Archived" : service.offering.statusWords || "Not known"],
           ["Online", service.hosted ? (service.hosted.online ? "Online" : `Not online (${service.hosted.status})`) : "Not online yet"],

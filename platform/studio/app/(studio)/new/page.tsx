@@ -43,13 +43,13 @@ export default function NewAppPage() {
     url.searchParams.set("type", next);
     window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}`);
   }, []);
-  // Service: Mynt's service types, whether this account may create one (Mynt's vendor role), and its requests. Read
+  // Service: Mynt's service types, whether this account may create one (anyone who builds apps, on a Mynt with services), and its requests. Read
   // when Service is first picked, and again after a request.
-  const [serviceData, setServiceData] = useState<{ serviceTypes: ServiceTypeChoice[]; requests: ServiceTypeRequest[] | null; vendor: boolean } | null>(null);
+  const [serviceData, setServiceData] = useState<{ serviceTypes: ServiceTypeChoice[]; requests: ServiceTypeRequest[] | null; canCreate: boolean } | null>(null);
   const loadServiceData = useCallback(async () => {
     const res = await fetch("/api/services/types", { cache: "no-store" }).catch(() => null);
-    const data = res?.ok ? ((await res.json().catch(() => null)) as { serviceTypes?: ServiceTypeChoice[]; requests?: ServiceTypeRequest[] | null; vendor?: boolean } | null) : null;
-    setServiceData({ serviceTypes: Array.isArray(data?.serviceTypes) ? data.serviceTypes : [], requests: Array.isArray(data?.requests) ? data.requests : null, vendor: data?.vendor === true });
+    const data = res?.ok ? ((await res.json().catch(() => null)) as { serviceTypes?: ServiceTypeChoice[]; requests?: ServiceTypeRequest[] | null; canCreate?: boolean } | null) : null;
+    setServiceData({ serviceTypes: Array.isArray(data?.serviceTypes) ? data.serviceTypes : [], requests: Array.isArray(data?.requests) ? data.requests : null, canCreate: data?.canCreate === true });
   }, []);
   useEffect(() => {
     if (type === "service" && !serviceData) void loadServiceData();
@@ -133,7 +133,7 @@ export default function NewAppPage() {
         onType={onType}
         serviceTypes={serviceData?.serviceTypes ?? null}
         typeRequests={serviceData ? serviceData.requests : null}
-        vendor={serviceData ? serviceData.vendor : null}
+        canCreateService={serviceData ? serviceData.canCreate : null}
         onBuildService={(request) => submitNewService(request, { fetch, navigate: (path) => router.push(path) })}
         onTypeRequested={() => void loadServiceData()}
       />
