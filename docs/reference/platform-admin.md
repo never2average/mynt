@@ -755,6 +755,9 @@ The settings that aren't secrets (`core/src/platform-settings.ts`), one row each
 | `STAGING_REVIEW_CAP_USD` | 15 | A number from 1 to 200 |
 | `STAGING_REVIEW_MIN_COVERAGE` | 0.9 | A number from 0.5 to 1 |
 | `STAGING_REVIEW_WORKSPACE_MONTHLY` | 20 | A whole number from 1 to 1000 |
+| `WORKFLOW_RUN_CAP_USD` | 40 | A number from 1 to 500 |
+| `WORKFLOW_MAX_ROUNDS` | 3 | A whole number from 1 to 10 |
+| `WORKFLOW_WORKSPACE_MONTHLY_USD` | 200 | A number from 1 to 50000 |
 | `IMAGE_STORE_ENDPOINT` | Not set | An https address without a path |
 | `IMAGE_STORE_BUCKET` | Not set | A bucket name: 3 to 63 lower-case letters, digits, dots and dashes |
 | `IMAGE_STORE_REGION` | `us-east-1` | A region name: lower-case letters, digits and dashes |
