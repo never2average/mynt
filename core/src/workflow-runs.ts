@@ -13,6 +13,7 @@ import { REVIEW_ACTIVE } from "./production-review-records.js";
 import { effectiveStages, requestSignoff, stageChecks, type PromotionChecks } from "./promotions.js";
 import type { StagingReport } from "./staging-review.js";
 import type { App, ProductRecord, Store, User } from "./store.js";
+import { defaultGraceMs, failureMessage, GraceTracker } from "./transient.js";
 import { serialLoop } from "./worker.js";
 import { WORKFLOWS, type WorkflowDef } from "./workflow-defs.js";
 import { appRole, frozenReason, isUuid, memberApp, type AppStage } from "./workspaces.js";
@@ -252,7 +253,7 @@ export interface RunRow {
   max_rounds: number;
   rounds: number;
   spent_usd: number;
-  next_action: (NextAction & { fingerprint?: string }) | null;
+  next_action: (NextAction & { fingerprint?: string; since?: string }) | null;
   output: Record<string, unknown> | null;
   updated_at: string;
   created_at: string;
@@ -368,6 +369,8 @@ export function kindView(def: WorkflowDef, limits: WorkflowLimits) {
 // ---- the service ----
 
 export class WorkflowRunService {
+  static TRANSIENT_GRACE_MS = defaultGraceMs();
+  private transient = new GraceTracker(() => WorkflowRunService.TRANSIENT_GRACE_MS);
   private timer: NodeJS.Timeout | null = null;
   limits: () => WorkflowLimits = () => workflowLimits();
 
@@ -545,8 +548,11 @@ export class WorkflowRunService {
     for (const r of await this.all(`SELECT * FROM ${T}.workflow_runs WHERE status = ANY($1) ORDER BY created_at`, [WORKFLOW_OPEN])) {
       try {
         await this.advance(r, now);
+        this.transient.clear(r.id as string);
       } catch (e) {
-        const message = clip(redact((e as Error).message ?? String(e)), 600);
+        // A passing problem (the database or a service briefly away) is ridden out for a while; anything else ends it.
+        if (this.transient.rideOut(r.id as string, e)) continue;
+        const message = clip(redact(failureMessage(e)), 600);
         await this.finish(r.id as string, "failed", { code: "error", reason: `The run couldn't go on: ${message}` });
       }
     }
@@ -671,7 +677,9 @@ export class WorkflowRunService {
 
     if (run.status === "waiting_for_person") {
       if (now - Date.parse(run.updated_at) < WAIT_POLL_MS) return;
-      if (now - Date.parse(run.updated_at) > WAIT_EXPIRES_MS && now - Date.parse(run.created_at) > WAIT_EXPIRES_MS)
+      // How long it has waited for this step: from when it stopped for it (each look moves updated_at on).
+      const since = Date.parse(run.next_action?.since ?? run.updated_at);
+      if (now - since > WAIT_EXPIRES_MS)
         return void (await this.finish(id, "stopped", { code: "expired", reason: `Nobody took the next step (${run.next_action?.label ?? "the person's action"}) for 14 days, so the run ended. Start it again when you're ready` }));
       // Has the person acted? The workflow looks at Mynt's records again; the same wait as before is no change.
       const ctx = new RunContext(run, await this.steps(id), app, user, this.deps);
@@ -781,7 +789,7 @@ export class WorkflowRunService {
       case "wait":
         await this.db.query(`UPDATE ${T}.workflow_runs SET status = 'waiting_for_person', next_action = $2, reason = $3, end_reason = $4, output = COALESCE($5, output), current_step = $6, updated_at = now() WHERE id = $1 AND status = 'running'`, [
           id,
-          JSON.stringify({ ...d.next, fingerprint: d.fingerprint }),
+          JSON.stringify({ ...d.next, fingerprint: d.fingerprint, since: new Date().toISOString() }),
           clip(d.reason, 2000),
           d.code,
           d.output ? JSON.stringify(d.output) : null,

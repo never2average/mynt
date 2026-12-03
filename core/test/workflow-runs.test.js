@@ -757,3 +757,22 @@ test("incident: for an online app only; reads status and logs, the agent propose
   assert.equal(r.output.diagnosis.by, "the coding agent (advice, not Mynt's judgement)");
   assert.equal(w.s.hosted.build_id, online.id, "what is online is unchanged");
 });
+
+test("a run waiting for a person ends 14 days after it began waiting, however often it looked again", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  w.build({ app_id: app.id });
+  w.s.stage = "idea";
+  w.s.checks = (from, to) => promo(from, to, [ck("build_verified"), ck("app_runs")]);
+  const run = await startRun(w, w.ana, app, "go-live");
+  await w.tick();
+  assert.equal((await w.read(run.id)).status, "waiting_for_person");
+  // It looks again every minute and nothing changes: still waiting.
+  for (let d = 1; d <= 13; d++) await w.tick(Date.now() + d * 24 * 3600_000);
+  assert.equal((await w.read(run.id)).status, "waiting_for_person");
+  await w.tick(Date.now() + 15 * 24 * 3600_000);
+  const r = await w.read(run.id);
+  assert.equal(r.status, "stopped");
+  assert.equal(r.end_reason, "expired");
+  assert.match(r.reason, /Nobody took the next step \(Move to staging\) for 14 days/);
+});
