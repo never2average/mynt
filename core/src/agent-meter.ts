@@ -95,6 +95,8 @@ const TABLE = `
   ALTER TABLE financial_products.agent_spend ADD COLUMN IF NOT EXISTS unmeasured_calls integer NOT NULL DEFAULT 0;
   ALTER TABLE financial_products.agent_spend ADD COLUMN IF NOT EXISTS unmeasured_input_tokens bigint NOT NULL DEFAULT 0;
   ALTER TABLE financial_products.agent_spend ADD COLUMN IF NOT EXISTS unmeasured_output_tokens bigint NOT NULL DEFAULT 0;
+  -- Why the last of them couldn't be measured (which event of the answer never came, or came without usage).
+  ALTER TABLE financial_products.agent_spend ADD COLUMN IF NOT EXISTS unmeasured_last text;
   -- A model provider's refusals of a run's requests (its safeguards declined them), with the provider's request id.
   CREATE TABLE IF NOT EXISTS financial_products.agent_refusals (
     id bigserial PRIMARY KEY,
@@ -128,14 +130,20 @@ export class AgentMeter {
     );
   }
 
-  /** A call that was answered and whose spend couldn't be priced: counted, with its tokens where it gave them. */
-  async addUnmeasured(runKey: string, tokens: { input: number; output: number } | null) {
+  /** A call that was answered and whose spend couldn't be priced: counted, with its tokens where it gave them, and why. */
+  async addUnmeasured(runKey: string, tokens: { input: number; output: number } | null, why: string | null = null) {
     await this.db.query(
-      `INSERT INTO financial_products.agent_spend (run_key, unmeasured_calls, unmeasured_input_tokens, unmeasured_output_tokens) VALUES ($1, 1, $2, $3)
+      `INSERT INTO financial_products.agent_spend (run_key, unmeasured_calls, unmeasured_input_tokens, unmeasured_output_tokens, unmeasured_last) VALUES ($1, 1, $2, $3, $4)
        ON CONFLICT (run_key) DO UPDATE SET unmeasured_calls = agent_spend.unmeasured_calls + 1, unmeasured_input_tokens = agent_spend.unmeasured_input_tokens + EXCLUDED.unmeasured_input_tokens,
-         unmeasured_output_tokens = agent_spend.unmeasured_output_tokens + EXCLUDED.unmeasured_output_tokens, updated_at = now()`,
-      [runKey, Math.max(0, Math.round(tokens?.input ?? 0)), Math.max(0, Math.round(tokens?.output ?? 0))],
+         unmeasured_output_tokens = agent_spend.unmeasured_output_tokens + EXCLUDED.unmeasured_output_tokens, unmeasured_last = COALESCE(EXCLUDED.unmeasured_last, agent_spend.unmeasured_last), updated_at = now()`,
+      [runKey, Math.max(0, Math.round(tokens?.input ?? 0)), Math.max(0, Math.round(tokens?.output ?? 0)), why?.slice(0, 400) ?? null],
     );
+  }
+
+  /** Why the run's last unmeasured call couldn't be measured, where that was said; null otherwise. */
+  async lastUnmeasured(runKey: string): Promise<string | null> {
+    const r = (await this.db.query("SELECT unmeasured_last FROM financial_products.agent_spend WHERE run_key = $1", [runKey])).rows[0] as { unmeasured_last?: unknown } | undefined;
+    return typeof r?.unmeasured_last === "string" ? r.unmeasured_last : null;
   }
 
   /** The run's calls whose spend wasn't measured; null when every call was (or it made none). */
