@@ -142,7 +142,7 @@ describe("Build app and Create product", () => {
   // The two-way toggle became the Type dropdown (a service is the third thing to build): the same switch, picked from its menu.
   it("are choices of the composer's labelled Type dropdown; switching carries what's typed", async () => {
     await loaded();
-    expect(typeTrigger().textContent).toBe("Type: App");
+    expect(typeTrigger().textContent).toBe("App");
     expect(typeTrigger().getAttribute("aria-label")).toBe("Type: App");
     expect(modeOf()).toBe("build");
 
@@ -154,7 +154,7 @@ describe("Build app and Create product", () => {
     await pickType("product");
     await settle();
     expect(modeOf()).toBe("product");
-    expect(typeTrigger().textContent).toBe("Type: Financial product");
+    expect(typeTrigger().textContent).toBe("Financial product");
     expect(screen.getByRole("heading", { name: "What product do you want to create?" })).toBeTruthy();
     expect(input().value).toBe("A high-yield savings account");
     // No products to pick for a product.
