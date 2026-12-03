@@ -190,8 +190,8 @@ async function setup(limits = {}) {
   };
   const audits = async (action) => (await pg.query("SELECT actor_id, target, details FROM financial_products.audit_log WHERE action = $1 ORDER BY created_at", [action])).rows;
   // Ticks until the run is waiting on something the test must finish (a build or a review), or has ended.
-  const tick = async () => {
-    await runs.tick();
+  const tick = async (now) => {
+    await runs.tick(now);
   };
   const read = async (id, who = ana) => {
     const r = await who.call("get_workflow_run", { id });
@@ -551,4 +551,209 @@ test("limits come from the operational settings, with safe defaults", () => {
   assert.deepEqual(workflowLimits({}), { cap_usd: 40, max_rounds: 3, workspace_monthly_usd: 200 });
   assert.deepEqual(workflowLimits({ WORKFLOW_RUN_CAP_USD: "25", WORKFLOW_MAX_ROUNDS: "5", WORKFLOW_WORKSPACE_MONTHLY_USD: "500" }), { cap_usd: 25, max_rounds: 5, workspace_monthly_usd: 500 });
   assert.deepEqual(workflowLimits({ WORKFLOW_RUN_CAP_USD: "nonsense", WORKFLOW_MAX_ROUNDS: "-1" }), { cap_usd: 40, max_rounds: 3, workspace_monthly_usd: 200 });
+});
+
+// ---- the release workflows ----
+
+const later = (n = 1) => Date.now() + n * 61_000;
+const promo = (from, to, checks, extra = {}) => ({ app_id: "a", from_stage: from, to_stage: to, checks, can_promote: checks.every((c) => c.status === "pass" || c.status === "warn"), needs_admin_signoff: false, ...extra });
+const ck = (id, status = "pass", detail = "") => ({ id, label: id.replace(/_/g, " "), status, detail });
+const product = (name, terms = {}) => ({ product: { id: name.toLowerCase(), name, product_line: "deposits", category: "fixed_deposit", risk_level: "low", region: "US" }, build_terms: terms });
+
+test("compliance-signoff: Mynt's disclosures check decides the code; the pack is assembled (screenshots: not available); a Mynt admin is asked to sign, and the run waits for 'Put online' first when the build isn't running", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  w.s.products = [product("Saver Deposit", { required_disclosures: ["Deposits are insured up to $250,000"], permitted_actions: ["display"] })];
+  w.s.checks = (from, to) => promo(from, to, [ck("build_verified"), ck("licences", "fail", "us-ny: no licence covers deposits"), ck("admin_signoff", "fail", "needs sign-off")], { needs_admin_signoff: true });
+  const v = w.build({ app_id: app.id, readiness: [{ name: "disclosures", status: "fail", detail: "missing: Deposits are insured up to $250,000" }] });
+  assert.match((await w.mem.call("start_workflow_run", { app_id: app.id, kind: "compliance-signoff" })).data.error, /Only the workspace's owners and admins start \/compliance-signoff/);
+  const run = await startRun(w, w.ana, app, "compliance-signoff");
+  await w.tick();
+  const fix = lastStarted(w);
+  assert.equal(fix.continue_from, v.id);
+  assert.match(fix.goal, /disclosures: fail \(missing: Deposits are insured up to \$250,000\)/);
+  assert.match(fix.goal, /permitted actions display; required disclosures "Deposits are insured up to \$250,000"/);
+  w.s.signoffError = "Sign-off is for the build that runs: deploy build abcd1234 on Mynt's hosting first";
+  w.finishBuild(fix.id, { readiness: [{ name: "disclosures", status: "pass", detail: "1 required disclosure(s) present" }] });
+  await w.tick();
+  let r = await w.read(run.id);
+  assert.equal(r.status, "waiting_for_person");
+  assert.deepEqual(r.next_action, { label: "Put online", action: "deploy_app", to_stage: null, tab: null, who: "owner_or_admin", why: r.next_action.why });
+  const pack = r.steps.find((s) => s.kind === "pack");
+  assert.deepEqual(pack.data.screenshots, { available: false, why: "Mynt has no screenshot facility for previews yet: whoever signs opens the build's preview to see it" });
+  assert.equal(pack.data.build.id, fix.id);
+  assert.ok(pack.data.person.some((p) => /no licence covers deposits/.test(p)), "licences need a person");
+  // Nothing changed yet: still waiting, nothing asked again.
+  await w.tick(later());
+  assert.equal((await w.read(run.id)).status, "waiting_for_person");
+  // The person put it online: the run asks for the sign-off by itself.
+  w.s.hosted = { build_id: fix.id, status: "running", error: null };
+  w.s.signoffError = null;
+  await w.tick(later(2));
+  r = await w.read(run.id);
+  assert.equal(r.status, "succeeded");
+  assert.equal(r.end_reason, "signoff_requested");
+  assert.equal(r.next_action.who, "mynt_admin");
+  assert.equal(w.s.signoffs.length, 1, "asked once; never decided");
+  assert.ok(r.steps.some((s) => s.kind === "person"));
+  assert.ok(!w.s.calls.includes("deploy"));
+});
+
+test("disclosure-check: a report by default, one fix round with fix", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  w.s.products = [product("Saver Deposit", { required_disclosures: ["Not FDIC insured"] })];
+  w.build({ app_id: app.id, readiness: [{ name: "disclosures", status: "fail", detail: "missing: Not FDIC insured" }] });
+  const report = await startRun(w, w.mem, app, "disclosure-check");
+  assert.equal(report.max_rounds, 0);
+  await w.tick();
+  let r = await w.read(report.id);
+  assert.equal(r.status, "failed");
+  assert.equal(r.end_reason, "not_passed");
+  assert.match(r.reason, /disclosures: fail \(missing: Not FDIC insured\)\. Nothing was changed/);
+  assert.equal(w.s.started.length, 0);
+
+  const fixing = await startRun(w, w.mem, app, "disclosure-check", { fix: true });
+  assert.equal(fixing.max_rounds, 1);
+  await w.tick();
+  assert.match(lastStarted(w).goal, /"Not FDIC insured"/);
+  w.finishBuild(lastStarted(w).id, { readiness: [{ name: "disclosures", status: "pass", detail: "1 required disclosure(s) present" }] });
+  await w.tick();
+  r = await w.read(fixing.id);
+  assert.equal(r.status, "succeeded");
+  assert.match(r.reason, /disclosures: pass/);
+});
+
+test("risk-assess: the agent drafts, Mynt keeps only drafts the register would take, and none is added until a person accepts it", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  w.build({ app_id: app.id });
+  w.s.products = [product("Saver Deposit")];
+  w.s.risks = [{ title: "Session hijack" }];
+  w.s.riskModels = [{ name: "Deposit run-off", purpose: "Outflows under stress", risk_area: "financial" }];
+  const run = await startRun(w, w.mem, app, "risk-assess");
+  assert.equal(run.max_rounds, 1);
+  assert.ok(run.never.includes("add a risk to the register"));
+  await w.tick();
+  const b = lastStarted(w);
+  assert.match(b.goal, /Saver Deposit \(deposits, fixed_deposit, risk low, US\)/);
+  assert.match(b.goal, /Deposit run-off \(financial\)/);
+  assert.match(b.goal, /- Session hijack/);
+  w.finishBuild(b.id, {
+    agent_report: {
+      risk_drafts: [
+        { title: "Rate shown without APY basis", category: "conduct", likelihood: 3, impact: 4, description: "web/Offer.tsx", mitigation: "Show the basis" },
+        { title: "Bad category", category: "weather", likelihood: 3, impact: 3 },
+        { title: "session hijack", category: "security", likelihood: 2, impact: 5 },
+      ],
+    },
+  });
+  await w.tick();
+  const r = await w.read(run.id, w.mem);
+  assert.equal(r.status, "succeeded");
+  assert.equal(r.end_reason, "needs_person");
+  assert.deepEqual(r.output.risk_drafts.map((d) => d.title), ["Rate shown without APY basis"]);
+  assert.deepEqual(r.output.dropped.map((d) => d.why), ["its category isn't one of security, fraud, vendor, conduct, operational, compliance, credit, liquidity, other", "a risk with this title is already on the register, or drafted twice"]);
+  assert.deepEqual(r.next_action, { label: "Review drafted risks", action: "add_risk", to_stage: null, tab: "security", who: "owner_or_admin", why: "Each draft is added to the register only when an owner or admin accepts it" });
+  assert.equal((await w.pg.query("SELECT count(*)::int AS n FROM financial_products.risk_register")).rows[0].n, 0);
+});
+
+test("production-ready: fixes the checks a build can, lists what needs a person in order, with the labelled action", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  const v = w.build({ app_id: app.id, status: "blocked", readiness: [{ name: "lint_typecheck", status: "fail", detail: "3 errors" }] });
+  let fixed = false;
+  w.s.checks = (from, to) =>
+    promo(from, to, [ck("build_verified", fixed ? "pass" : "fail", "the latest build was blocked"), ck("admin_signoff", "fail", "needs sign-off"), ck("hosting_healthy", "fail", "not online"), ck("production_code_review", "fail", "none yet")]);
+  const run = await startRun(w, w.mem, app, "production-ready");
+  await w.tick();
+  const b = lastStarted(w);
+  assert.equal(b.continue_from, v.id);
+  assert.match(b.goal, /build verified \(build_verified\): fail: the latest build was blocked/);
+  assert.match(b.goal, /lint_typecheck: fail \(3 errors\)/);
+  assert.match(b.goal, /These need a person, not code[\s\S]*Put online/);
+  fixed = true;
+  w.finishBuild(b.id);
+  await w.tick();
+  const r = await w.read(run.id, w.mem);
+  assert.equal(r.status, "succeeded");
+  assert.equal(r.end_reason, "needs_person");
+  assert.deepEqual(r.output.person.map((p) => p.action.label), ["Put online", "Request production review", "Request sign-off"]);
+  assert.equal(r.next_action.label, "Put online");
+});
+
+test("go-live: checks and fixes at each stage, then stops at the person's labelled action; resumes when Mynt sees it done; never promotes or deploys", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  w.build({ app_id: app.id });
+  w.s.stage = "idea";
+  let runs = false;
+  let online = false;
+  let reviewed = false;
+  w.s.checks = (from, to) =>
+    to === "staging"
+      ? promo(from, to, [ck("build_verified"), ck("app_runs", runs ? "pass" : "fail", "the app didn't start")])
+      : promo(from, to, [ck("build_verified"), ck("hosting_healthy", online ? "pass" : "fail", "not online"), ck("production_code_review", reviewed ? "pass" : "fail", "none yet")]);
+  assert.match((await w.mem.call("start_workflow_run", { app_id: app.id, kind: "go-live" })).data.error, /Only the workspace's owners and admins start \/go-live/);
+  const run = await startRun(w, w.ana, app, "go-live");
+  await w.tick();
+  assert.match(lastStarted(w).goal, /moving to staging/);
+  runs = true;
+  w.finishBuild(lastStarted(w).id);
+  await w.tick();
+  let r = await w.read(run.id);
+  assert.equal(r.status, "waiting_for_person");
+  assert.equal(r.next_action.label, "Move to staging");
+  assert.equal(r.next_action.action, "promote_app");
+  assert.equal(r.next_action.to_stage, "staging");
+  // The person moved it: the run sees Staging, judges the Production checks and stops at the next action.
+  w.s.stage = "staging";
+  await w.tick(later());
+  r = await w.read(run.id);
+  assert.equal(r.status, "waiting_for_person");
+  assert.equal(r.next_action.label, "Put online");
+  online = true;
+  await w.tick(later(2));
+  assert.equal((await w.read(run.id)).next_action.label, "Request production review");
+  reviewed = true;
+  await w.tick(later(3));
+  assert.equal((await w.read(run.id)).next_action.label, "Move to production");
+  w.s.stage = "production";
+  await w.tick(later(4));
+  r = await w.read(run.id);
+  assert.equal(r.status, "succeeded");
+  assert.match(r.reason, /in Production, and every Production check passes/);
+  assert.equal(w.s.started.length, 1, "one fix build, for Staging");
+  assert.equal(w.s.signoffs.length, 0);
+  assert.ok(!w.s.calls.some((c) => /deploy|promote/i.test(c)));
+});
+
+test("incident: for an online app only; reads status and logs, the agent proposes a fix build, nothing is deployed", async () => {
+  const w = await setup();
+  const app = await w.newApp();
+  const online = w.build({ app_id: app.id });
+  assert.match((await w.mem.call("start_workflow_run", { app_id: app.id, kind: "incident" })).data.error, /isn't online on Mynt's hosting/);
+  w.s.hosted = { build_id: online.id, status: "running", error: null };
+  const run = await startRun(w, w.mem, app, "incident");
+  await w.tick();
+  const [status] = [...w.s.commands.values()];
+  assert.equal(status.kind, "status");
+  Object.assign(status, { status: "done", exit_code: 0, output: "api: restarting (12 restarts)" });
+  await w.tick();
+  const logs = [...w.s.commands.values()][1];
+  assert.equal(logs.kind, "logs");
+  Object.assign(logs, { status: "done", exit_code: 0, output: "Error: connect ECONNREFUSED db:5432\npassword=hunter2hunter2" });
+  await w.tick();
+  const b = lastStarted(w);
+  assert.equal(b.continue_from, online.id);
+  assert.match(b.goal, /api: restarting \(12 restarts\)/);
+  assert.match(b.goal, /ECONNREFUSED db:5432/);
+  w.finishBuild(b.id, { agent_report: { notes: "The database host name was wrong in compose.yaml" } });
+  await w.tick();
+  const r = await w.read(run.id, w.mem);
+  assert.equal(r.status, "succeeded");
+  assert.match(r.reason, /Nothing was deployed/);
+  assert.equal(r.next_action.label, "Put online");
+  assert.equal(r.output.diagnosis.by, "the coding agent (advice, not Mynt's judgement)");
+  assert.equal(w.s.hosted.build_id, online.id, "what is online is unchanged");
 });

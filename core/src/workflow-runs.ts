@@ -194,7 +194,7 @@ export interface WorkflowDeps {
 
 // ---- a run's steps and what a workflow decides ----
 
-export type StepKind = "build" | "review" | "hosting" | "judge" | "signoff" | "pack";
+export type StepKind = "build" | "review" | "hosting" | "judge" | "signoff" | "pack" | "person";
 export type StepStatus = "running" | "passed" | "failed" | "done" | "stopped";
 export interface Measure {
   metric: string; // what is counted (serious_findings, failing_checks, …): a round is compared with the last of the same
@@ -681,7 +681,9 @@ export class WorkflowRunService {
         return;
       }
       if (await this.one(`SELECT 1 FROM ${T}.workflow_runs WHERE app_id = $1 AND status = ANY($2) AND id <> $3`, [app.id, WORKFLOW_ACTIVE, id])) return;
-      await this.db.query(`UPDATE ${T}.workflow_runs SET status = 'running', next_action = NULL, current_step = 'Resumed: the next step was taken', updated_at = now() WHERE id = $1`, [id]);
+      await this.db.query(`UPDATE ${T}.workflow_runs SET status = 'running', next_action = NULL, updated_at = now() WHERE id = $1`, [id]);
+      // On the timeline: what it waited for, and that Mynt's records have moved since. The workflow judges again.
+      await this.addStep(id, { kind: "person", title: `Resumed after: ${run.next_action?.label ?? "the person's step"}`, status: "done", output: "Mynt's records changed since the run stopped for this; it checks again", data: { waited_for: run.next_action?.label ?? null } });
       run = { ...run, status: "running", next_action: null };
     }
     if (run.status === "queued") {
