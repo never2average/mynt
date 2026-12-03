@@ -1,3 +1,4 @@
+import { workflowsFrom } from "./workflows";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   appProductsFrom,
@@ -153,9 +154,9 @@ export async function loadPanelTab(mynt: Client, app: PanelApp, tab: InfoTab): P
       return { available: true, products };
     }
     case "activity": {
-      const [builds, audit] = await Promise.all([read("list_builds", { app_id: app.id }), auditFor(false)]);
+      const [builds, audit, runs] = await Promise.all([read("list_builds", { app_id: app.id }), auditFor(false), tool("list_workflow_runs") ? read("list_workflow_runs", { app_id: app.id }) : Promise.resolve(null)]);
       if (builds === null && audit.events === null) return NOT_YET("The app's activity isn't available yet.");
-      return { available: true, builds: builds === null ? null : buildsFrom(builds, app.id), events: audit.events, eventsReason: audit.reason };
+      return { available: true, builds: builds === null ? null : buildsFrom(builds, app.id), events: audit.events, eventsReason: audit.reason, workflows: runs === null ? null : workflowsFrom(runs).runs.slice(0, 25) };
     }
   }
 }

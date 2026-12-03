@@ -10,7 +10,7 @@ import type { ChatTransport, UIMessage, UIMessageChunk } from "ai";
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { NewAppWorkspace, productModeCommands, type NewAppProduct } from "@/components/new-app-workspace";
+import { NewAppWorkspace, typeSwitchCommands, type NewAppProduct } from "@/components/new-app-workspace";
 import { openTypeMenu, pickType, typeOption, typeTrigger } from "./build-type-helper";
 import { DRAFT_PRODUCT, validateProductDraft } from "@/lib/product-chat";
 import { productIdeaMessage, productIdeasFrom, type ProductIdea } from "@/lib/product-ideas";
@@ -169,21 +169,21 @@ describe("Build app and Create product", () => {
     expect(builds).toEqual([]);
   });
 
-  it("/create-product switches to Create product; /build-app switches back", async () => {
+  it("/product switches to Create product; /app switches back", async () => {
     await loaded();
-    type("/create-pro");
+    type("/prod");
     await settle();
-    const item = document.querySelector('[data-slash-menu] [data-slash-command="create-product"]') as HTMLElement;
-    expect(item.textContent).toContain("Create a product: describe it in the chat");
+    const item = document.querySelector('[data-slash-menu] [data-slash-command="product"]') as HTMLElement;
+    expect(item.textContent).toContain("Create a financial product instead: describe it in the chat");
     await act(async () => void fireEvent.click(item));
     await settle();
     expect(modeOf()).toBe("product");
     expect(input().value).toBe("");
     const buildApp = vi.fn();
-    expect(productModeCommands({ tab: vi.fn(), buildApp }).map((c) => c.name)).toEqual(["build-app", "templates", "products"]);
-    type("/build");
+    expect(typeSwitchCommands({ buildApp }).map((c) => c.name)).toEqual(["app"]);
+    type("/app");
     await settle();
-    await act(async () => void fireEvent.click(document.querySelector('[data-slash-menu] [data-slash-command="build-app"]') as HTMLElement));
+    await act(async () => void fireEvent.click(document.querySelector('[data-slash-menu] [data-slash-command="app"]') as HTMLElement));
     await settle();
     expect(modeOf()).toBe("build");
   });

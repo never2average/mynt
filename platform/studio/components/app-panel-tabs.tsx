@@ -56,6 +56,7 @@ import { SIGNAL_COLUMNS } from "@/lib/risk-register"
 import { CHECK_LABELS, CHECK_TONE } from "@/lib/promotions"
 import { cn } from "@/lib/utils"
 import type { Stage } from "@/lib/workspaces"
+import { STATUS_LABELS, usd as workflowUsd } from "@/lib/workflows"
 
 const USD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
 export const money = (c: number | null | undefined) => (c === null || c === undefined ? "Not measured" : USD.format(c / 100))
@@ -801,6 +802,44 @@ export function ActivityView({ data }: { data: AppActivity }) {
           <Quiet>No builds yet.</Quiet>
         )}
         <ViewAll href="/builds" />
+      </Section>
+      <Section id="app-workflow-runs" title="Workflow runs">
+        {data.workflows === undefined || data.workflows === null ? (
+          <Quiet>Not available yet.</Quiet>
+        ) : data.workflows.length ? (
+          <TableBox>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>When</TableHead>
+                  <TableHead>Workflow</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Rounds</TableHead>
+                  <TableHead>Spend</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.workflows.slice(0, PANEL_ROWS).map((r) => (
+                  <TableRow key={r.id} data-workflow-run={r.id}>
+                    <TableCell className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">{when(r.createdAt)}</TableCell>
+                    <TableCell className="max-w-56 truncate" title={r.reason ?? undefined}>
+                      <span className="font-mono text-xs">/{r.kind}</span>
+                    </TableCell>
+                    <TableCell>{r.status === "waiting_for_person" && r.next ? `Waiting for you: ${r.next.label}` : STATUS_LABELS[r.status]}</TableCell>
+                    <TableCell className="tabular-nums">
+                      {r.rounds} of {r.maxRounds}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {workflowUsd(r.spentUsd)} of {workflowUsd(r.capUsd)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableBox>
+        ) : (
+          <Quiet>No workflow runs yet. Type / in the chat to start one.</Quiet>
+        )}
       </Section>
       <Section id="app-recent-events" title="Recent events">
         <Events events={data.events} reason={data.eventsReason} empty="No events for this app yet." />

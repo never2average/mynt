@@ -321,6 +321,48 @@ const panel: Record<string, unknown> = {
   activity: { available: true, builds: [{ id: "b0", status: "failed", goal: "Fix the ledger sync", at: "2026-11-12T00:00:00Z" }, { id: "b1", status: "succeeded", goal: "Add a card screen", at: "2026-11-11T00:00:00Z" }], events: [ev(1)], eventsReason: null },
 };
 
+// The builder chat's workflow runs, as /api/apps/<id>/workflows answers: none, one running, or one waiting for a person.
+const RUN_STEPS = [
+  { seq: 1, kind: "review", title: "Staging code review of build 4f2a91c0", status: "passed", input: "The app's newest verified build", output: "Complete: 0 critical, 2 high, 1 medium, 0 low verified finding(s)", buildId: "4f2a91c0-0000-4000-8000-000000000000", reviewId: "9b1c22d4-0000-4000-8000-000000000000", costUsd: 6.4 },
+  { seq: 2, kind: "judge", title: "Mynt's judgement of the review", status: "done", input: null, output: "2 critical or high finding(s) Mynt verified: Session cookie without HttpOnly; Webhook signature not checked", buildId: "4f2a91c0-0000-4000-8000-000000000000", reviewId: "9b1c22d4-0000-4000-8000-000000000000", costUsd: null },
+  { seq: 3, kind: "build", title: "Round 1: fix 2 verified finding(s)", status: "running", input: "2 finding(s) from Mynt's staging code review", output: null, buildId: "7d3e5f10-0000-4000-8000-000000000000", reviewId: null, costUsd: 3.1 },
+];
+const visualRun = (waiting: boolean) => ({
+  id: "11111111-2222-4333-8444-555555555555",
+  appId: "a1",
+  kind: waiting ? "go-live" : "infosec-loop",
+  title: waiting ? "Go live" : "Infosec loop",
+  args: {},
+  status: waiting ? "waiting_for_person" : "running",
+  statusWords: waiting ? "Waiting for you" : "Running",
+  rounds: 1,
+  maxRounds: 3,
+  capUsd: 40,
+  spentUsd: waiting ? 7.85 : 9.5,
+  currentStep: waiting ? "Waiting for you: Move to staging" : "Round 1: fix 2 verified finding(s)",
+  endReason: waiting ? "waiting" : null,
+  reason: waiting ? "Every Staging check a build can fix passes. Next: Move to staging. The run goes on by itself once Mynt sees it done" : null,
+  next: waiting ? { label: "Move to staging", action: "promote_app", toStage: "staging", tab: null, who: "owner_or_admin", why: "Every Staging check passes" } : null,
+  judge: waiting ? "Mynt's promotion checks for the next stage, computed from its own records, at every step" : "Mynt's staging code review of the newest verified build: complete, with no critical or high finding whose quote Mynt found in the source",
+  never: [],
+  startedBy: "Ines Diaz",
+  createdAt: "2026-12-03T09:00:00Z",
+  finishedAt: null,
+  steps: waiting
+    ? [
+        { seq: 1, kind: "judge", title: "Mynt's Staging checks", status: "done", input: null, output: "1 check(s) a build can fix: App builds and runs", buildId: null, reviewId: null, costUsd: null },
+        { seq: 2, kind: "build", title: "Round 1: fix 1 check(s) for staging", status: "passed", input: "1 check(s) a build can fix", output: "Build 7d3e5f10 passed Mynt's verification", buildId: "7d3e5f10-0000-4000-8000-000000000000", reviewId: null, costUsd: 7.85 },
+        { seq: 3, kind: "judge", title: "Mynt's Staging checks", status: "passed", input: null, output: "Every Staging check a build can fix passes", buildId: null, reviewId: null, costUsd: null },
+      ]
+    : RUN_STEPS,
+  riskDrafts: [],
+  person: [],
+});
+function workflowsAnswer() {
+  const runs = screenId === "app-run" ? [visualRun(false)] : screenId === "app-run-waiting" ? [visualRun(true)] : [];
+  return { runs, limits: { capUsd: 40, maxRounds: 3, workspaceMonthlyUsd: 200 }, canStart: true, canStartManaged: true, available: true, usage: { usd: 49.5, limitUsd: 200, month: "December 2026" } };
+}
+
 // ---- the API, answered in the browser ----
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -350,6 +392,7 @@ function api(url: string): Response {
   const m = /^\/api\/apps\/([^/]+)\/panel$/.exec(path);
   if (m && tab) return json({ data: panel[tab] });
   if (/^\/api\/apps\/[^/]+\/promotion/.test(path)) return json({ supported: false });
+  if (/^\/api\/apps\/[^/]+\/workflows$/.test(path)) return json(workflowsAnswer());
   return json({});
 }
 window.fetch = (async (input: RequestInfo | URL) => api(typeof input === "string" ? input : input instanceof URL ? input.pathname + input.search : input.url)) as typeof fetch;
@@ -493,6 +536,9 @@ const SCREENS: Record<string, { path: string; render: () => React.ReactNode }> =
   connect: { path: "/connect", render: () => <ConnectGuide /> },
   new: { path: "/new", render: () => <NewAppPage /> },
   app: { path: "/a1", render: () => <AppBuilder /> },
+  // The builder chat with a workflow run: running (its timeline card above the composer), and waiting for a person.
+  "app-run": { path: "/a1", render: () => <AppBuilder /> },
+  "app-run-waiting": { path: "/a1", render: () => <AppBuilder /> },
   // My firm and My services: the studio's own pages on the platform admin's list (components/admin-kit.tsx AdminList).
   "my-firm": { path: "/firm", render: () => <FirmPage /> },
   "my-services": { path: "/vendor", render: () => <VendorPage /> },

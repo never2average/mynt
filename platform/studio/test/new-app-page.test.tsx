@@ -14,7 +14,7 @@ import { pickType } from "./build-type-helper";
 
 const { default: NewAppPage } = await import("@/app/(studio)/new/page");
 const { chipText } = await import("@/lib/new-app");
-const { newAppCommands, pickerLabel } = await import("@/components/new-app-workspace");
+const { typeSwitchCommands, pickerLabel } = await import("@/components/new-app-workspace");
 
 const PRODUCTS = [
   { id: "p1", name: "Dollar account", productLine: "custody_settlement", by: "Lead Trust", accessMode: "open" },
@@ -403,16 +403,18 @@ describe("New app on the live products: a chip picks its idea's products", () =>
 });
 
 describe("New app's commands and picker label", () => {
-  it("has /templates, /products and one command per template", () => {
-    const tab = vi.fn();
-    const applyKind = vi.fn();
-    const commands = newAppCommands({ tab, applyKind }, KINDS);
-    expect(commands.map((c) => c.name)).toEqual(["templates", "products", "money-transfers", "savings-goals"]);
-    commands[1].run!();
-    expect(tab).toHaveBeenCalledWith("products");
-    commands[3].run!();
-    expect(applyKind).toHaveBeenCalledWith(KINDS[1]);
-    expect(commands[3].description).toBe("Start from Savings goals");
+  // The tab and per-template commands are gone (the tabs and templates are a click away): only the type switches.
+  it("has only the type switches /app, /product and /service", () => {
+    const buildApp = vi.fn();
+    const createProduct = vi.fn();
+    const buildService = vi.fn();
+    const commands = typeSwitchCommands({ buildApp, createProduct, buildService });
+    expect(commands.map((c) => c.name)).toEqual(["app", "product", "service"]);
+    expect(commands.map((c) => c.name)).not.toContain("templates");
+    expect(commands.some((c) => KINDS.some((k) => k.id === c.name))).toBe(false);
+    commands[1].run!("A savings account");
+    expect(createProduct).toHaveBeenCalledWith("A savings account");
+    expect(commands[1].argHint).toBe("[description]");
   });
 
   it("names the one product picked, counts several, and asks when there are none", () => {

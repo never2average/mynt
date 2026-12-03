@@ -66,6 +66,14 @@ const SHOTS = [
   ["connect"],
   ["new"],
   ["app"],
+  // The builder chat's slash menu (empty, filtered, nothing matching), a workflow's confirmation sheet, and a run's
+  // timeline card, running and waiting for a person.
+  ["app-slash", "app", [async (p) => p.getByRole("textbox", { name: "Message input" }).fill("/")], "desktop"],
+  ["app-slash-filtered", "app", [async (p) => p.getByRole("textbox", { name: "Message input" }).fill("/infosec")], "desktop"],
+  ["app-slash-none", "app", [async (p) => p.getByRole("textbox", { name: "Message input" }).fill("/xyz")], "desktop"],
+  ["app-workflow-sheet", "app", [async (p) => p.getByRole("textbox", { name: "Message input" }).fill("/test-loop"), async (p) => p.getByRole("textbox", { name: "Message input" }).press("Enter")], "desktop"],
+  ["app-run", "app-run", [], "desktop"],
+  ["app-run-waiting", "app-run-waiting", [], "desktop"],
   ...["pnl", "licences", "security", "sdk", "activity"].map((t) => [`app-${t}`, "app", [click(`[data-panel-tab="${t}"]`)], "desktop"]),
   // The platform admin (test/visual/platform.tsx), desktop only, each with its sidebar open and collapsed.
   ...[

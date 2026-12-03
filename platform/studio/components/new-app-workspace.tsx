@@ -20,8 +20,8 @@
 // one); its tabs are Service types and Requested service types; sending creates the service and its first build and
 // opens /services/<id>. It needs Mynt's vendor role: without it the choice still shows, with "Ask a Mynt admin for the
 // vendor role", and nothing can be sent. The page keeps the type in the address (?type=) and remembers it per browser.
-// It switches between Build app and Create product (so does /create-product, and
-// "/create-product <description>" sent from Build app goes there with its description). In Create
+// It switches between Build app and Create product (so does /product, and
+// "/product <description>" sent from Build app goes there with its description). In Create
 // product the chat drafts a product with the assistant (components/product-chat.tsx, lib/product-chat.ts);
 // its draft card opens the same sheet, filled in. Its chips and Templates rows are product ideas
 // (lib/product-ideas.ts) instead of app ideas: a chip starts the chat with the idea as the first message, a
@@ -112,36 +112,14 @@ export function pickerLabel(picked: readonly string[], products: readonly NewApp
   return `Products · ${picked.length}`
 }
 
-// Build app's commands. /create-product switches to Create product (typed with a description after it
-// and sent, it sends that description there).
-export function newAppCommands(go: { tab: (t: NewAppTab) => void; applyKind: (k: AppKind) => void; createProduct?: () => void; buildService?: () => void }, kinds: readonly AppKind[]): SlashCommand[] {
+// The Build page's slash commands: only the type switches, /app, /product and /service (each mode lists the other
+// two). Its tabs are a click away, and app kinds are on the Templates tab.
+export type TypeSwitch = { buildApp?: () => void; createProduct?: (description?: string) => void; buildService?: () => void }
+export function typeSwitchCommands(go: TypeSwitch): SlashCommand[] {
   return [
-    { name: "templates", description: "Open Templates", run: () => go.tab("templates") },
-    { name: "products", description: "Open Products", run: () => go.tab("products") },
-    ...(go.createProduct ? [{ name: "create-product", description: "Create a product: describe it in the chat", run: go.createProduct }] : []),
-    ...(go.buildService ? [{ name: "build-service", description: "Build a service: switch Type to Service", run: go.buildService }] : []),
-    ...kinds.map((k) => ({ name: k.id, description: `Start from ${k.title}`, run: () => go.applyKind(k) })),
-  ]
-}
-
-// Create product's commands: back to Build app, and the tabs.
-export function productModeCommands(go: { tab: (t: NewAppTab) => void; buildApp: () => void; buildService?: () => void }): SlashCommand[] {
-  return [
-    { name: "build-app", description: "Build an app instead", run: go.buildApp },
-    ...(go.buildService ? [{ name: "build-service", description: "Build a service instead", run: go.buildService }] : []),
-    { name: "templates", description: "Open Templates", run: () => go.tab("templates") },
-    { name: "products", description: "Open Products", run: () => go.tab("products") },
-  ]
-}
-
-// Service's commands: back to an app or a financial product, its two tabs, and asking Mynt for a service type.
-export function serviceModeCommands(go: { tab: (t: NewAppTab) => void; buildApp: () => void; createProduct: () => void; requestType: () => void }): SlashCommand[] {
-  return [
-    { name: "build-app", description: "Build an app instead", run: go.buildApp },
-    { name: "create-product", description: "Create a financial product instead", run: go.createProduct },
-    { name: "service-types", description: "Open Service types", run: () => go.tab("templates") },
-    { name: "requested", description: "Open Requested service types", run: () => go.tab("products") },
-    { name: "request-service-type", description: "Ask Mynt for a service type that doesn't exist yet", run: go.requestType },
+    ...(go.buildApp ? [{ name: "app", description: "Build an app instead", run: go.buildApp }] : []),
+    ...(go.createProduct ? [{ name: "product", argHint: "[description]", description: "Create a financial product instead: describe it in the chat", run: go.createProduct }] : []),
+    ...(go.buildService ? [{ name: "service", description: "Build a service instead", run: go.buildService }] : []),
   ]
 }
 
@@ -1015,9 +993,9 @@ export function NewAppWorkspace({
     runtime.thread.composer.setText("")
     pickType("service")
   }
-  const commands = newAppCommands({ tab: open, applyKind, createProduct: () => switchMode("product", { text: "" }), buildService }, kinds ?? [])
-  const productCommands = productModeCommands({ tab: open, buildApp: () => switchMode("build", { text: "" }), buildService: () => pickType("service") })
-  const serviceCommands = serviceModeCommands({ tab: open, buildApp: () => switchMode("build", { text: "" }), createProduct: () => switchMode("product", { text: "" }), requestType: () => setRequesting(true) })
+  const commands = typeSwitchCommands({ createProduct: (d) => switchMode("product", d ? { send: d } : { text: "" }), buildService })
+  const productCommands = typeSwitchCommands({ buildApp: () => switchMode("build", { text: "" }), buildService: () => pickType("service") })
+  const serviceCommands = typeSwitchCommands({ buildApp: () => switchMode("build", { text: "" }), createProduct: () => switchMode("product", { text: "" }) })
   // Use on a service type's row, or its chip: the type picked, and a start for the description where nothing is typed.
   const applyServiceType = (t: ServiceTypeChoice) => {
     setServiceType(typeChoiceId(t))

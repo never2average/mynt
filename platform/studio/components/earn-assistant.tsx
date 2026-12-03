@@ -1134,17 +1134,15 @@ const searchEarnChats = async (query: string): Promise<ThreadMatch[] | null> => 
 
 // The chat's slash commands, and the roles they're shown to (the menu hides the others).
 export const earnRoles = (a: LiquidityAccess): string[] => [...(a.builder ? ["builder"] : []), ...(a.liquidityProvider ? ["liquidity-provider"] : [])]
-export function earnCommands(go: { tab: (t: EarnTab, view?: PoolsView) => void; history?: () => void; newChat: () => void }): SlashCommand[] {
+// Earn's real actions (draft a commitment, a withdrawal or a pool proposal, each for the user to finish), and its
+// conversation commands. No tab shortcuts: the tabs are a click away.
+export function earnCommands(go: { history?: () => void; newChat: () => void }): SlashCommand[] {
   return [
-    { name: "pools", description: "Open the Pools tab", run: () => go.tab("pools") },
-    { name: "invested", description: "Show the pools you're invested in", run: () => go.tab("pools", "invested"), roles: ["liquidity-provider"] },
-    { name: "my-pools", description: "Open My pools", run: () => go.tab("my-pools"), roles: ["builder"] },
-    { name: "strategies", description: "Open My strategies", run: () => go.tab("my-strategies") },
-    ...(go.history ? [{ name: "history", description: "Open Past conversations", run: go.history }] : []),
-    { name: "new", description: "Start a new conversation", run: go.newChat },
-    { name: "commit", description: "Draft a commitment to a pool", template: "Commit $ to ", roles: ["liquidity-provider"] },
-    { name: "withdraw", description: "Draft a withdrawal from a pool", template: "Withdraw $ from ", roles: ["liquidity-provider"] },
-    { name: "propose", description: "Draft a pool proposal", template: "Draft a pool proposal for ", roles: ["builder"] },
+    { name: "commit", argHint: "<amount> <pool>", description: "Draft a commitment to a pool", template: "Commit $ to ", roles: ["liquidity-provider"] },
+    { name: "withdraw", argHint: "<amount> <pool>", description: "Draft a withdrawal from a pool", template: "Withdraw $ from ", roles: ["liquidity-provider"] },
+    { name: "propose", argHint: "<pool>", description: "Draft a pool proposal", template: "Draft a pool proposal for ", roles: ["builder"] },
+    { name: "new", description: "Start a new conversation", group: "Conversation", run: go.newChat },
+    ...(go.history ? [{ name: "history", description: "Open Past conversations", group: "Conversation" as const, run: go.history }] : []),
   ]
 }
 
@@ -1284,14 +1282,6 @@ export function EarnWorkspace({
     if (typeof window !== "undefined") window.history.replaceState(window.history.state, "", `/earn?tab=${t}`)
   }
   const commands = earnCommands({
-    tab: (t, view) => {
-      if (view) {
-        setPoolsView(view)
-        setPoolsKey((k) => k + 1)
-      }
-      choose(t)
-      setOpened(true)
-    },
     history: status === "enabled" ? () => setHistoryOpen(true) : undefined,
     newChat: () => switchTo(newThreadId(), [], {}),
   })

@@ -18,7 +18,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: (p: string) => void nav.pushed.push(p), replace: (p: string) => void nav.replaced.push(p), prefetch: () => undefined, back: () => undefined }),
 }));
 
-const { ProductHeader, ProductWorkspace, productTabCommands } = await import("@/components/product-workspace");
+const { ProductHeader, ProductWorkspace } = await import("@/components/product-workspace");
 const { NewAppWorkspace } = await import("@/components/new-app-workspace");
 const { SidebarView } = await import("@/components/app-sidebar");
 const { SidebarProvider } = await import("@/components/ui/sidebar");
@@ -202,16 +202,13 @@ describe("the tabs", () => {
     expect(document.querySelector('[data-tab-section="fees"] table')).toBeNull();
   });
 
-  it("the chat's slash commands show each tab", async () => {
-    const shown: string[] = [];
-    expect(productTabCommands((t) => shown.push(t)).map((c) => `/${c.name}`)).toEqual(["/terms", "/customers", "/risk", "/compliance", "/integrations", "/apps", "/activity"]);
+  it("the chat has no tab-navigation slash commands: no menu, no / button", async () => {
     await open();
     fireEvent.change(input(), { target: { value: "/ris" } });
     await settle();
-    await act(async () => void fireEvent.click(document.querySelector('[data-slash-menu] [data-slash-command="risk"]') as HTMLElement));
-    await settle();
-    expect(tabButton("risk").getAttribute("aria-selected")).toBe("true");
-    expect(tabReads).toContain("risk");
+    expect(document.querySelector("[data-slash-menu]")).toBeNull();
+    expect(document.querySelector("[data-slash-button]")).toBeNull();
+    expect(tabButton("risk").getAttribute("aria-selected")).not.toBe("true");
   });
 });
 

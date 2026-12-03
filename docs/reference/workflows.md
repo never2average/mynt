@@ -123,3 +123,7 @@ Starting, stopping and the end of every run are in the audit trail (`start_workf
 ## The briefs
 
 Each workflow's brief is a plain Markdown file in `core/workspaces/coding-build/workflows/`. It says what to change and what not to touch. The runner fills its placeholders (`{{findings}}`, `{{checks}}`, …) with facts Mynt computed, scrubbed of anything key-shaped, and starts a build with the result as its goal. The briefs are task text, not skills: the coding agent's skills stay the vendored ones in its workspace.
+
+## In Mynt Studio
+
+The builder chat lists the workflows under **Workflows** when you type `/`, beside the conversation commands (`/plan`, `/ship`, `/stop`, `/clear`, `/resume`) and `/help`. A workflow command opens a confirmation sheet first, with the workflow's judge, cap, rounds and what it will never do. A run shows in the chat as a live timeline card, and in the app's Activity tab. See [Mynt Studio: the chat](studio.md#the-chat).

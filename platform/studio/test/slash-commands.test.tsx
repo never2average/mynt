@@ -18,12 +18,9 @@ vi.mock("next/navigation", () => ({
 
 const { EarnWorkspace } = await import("@/components/earn-assistant");
 const { Thread } = await import("@/components/assistant-ui/thread");
-const { builderCommands } = await import("@/app/(studio)/[projectId]/assistant");
-const { ProjectWorkspaceShell } = await import("@/app/(studio)/[projectId]/project-workspace-shell");
-const { TooltipProvider } = await import("@/components/ui/tooltip");
-const { SidebarProvider } = await import("@/components/ui/sidebar");
+const { builderCommands, MANAGER, PLAN_TEMPLATE } = await import("@/app/(studio)/[projectId]/assistant");
+const { WORKFLOW_KINDS } = await import("@/lib/workflows");
 const { matchCommands, slashQuery, visibleCommands } = await import("@/lib/slash-commands");
-const { PANEL_TAB_EVENT } = await import("@/lib/app-panel");
 const { fromPools, fromPositions } = await import("@/lib/liquidity");
 type LiquidityData = import("@/lib/liquidity").LiquidityData;
 type LiquidityActions = import("@/components/earn-view").LiquidityActions;
@@ -123,71 +120,55 @@ describe("the slash-command list", () => {
 });
 
 describe("slash commands in Earn's composer", () => {
-  it("typing / opens the menu: one row per command, '/command description', only the liquidity provider's", async () => {
+  // Earn's commands are its real actions and its conversation commands; its tab shortcuts are gone (the tabs are a
+  // click away). The rows now carry an argument hint, and Conversation is a group with its heading.
+  it("typing / opens the menu: Earn's actions, then Conversation; only the liquidity provider's", async () => {
     render(<Earn data={lpData} owner="u1" />);
     expect(menu()).toBeNull();
     await type("/");
     expect(menu()).toBeTruthy();
-    expect(names()).toEqual(["pools", "invested", "strategies", "history", "new", "commit", "withdraw"]);
-    // Builders-only commands are hidden from liquidity providers.
-    expect(names()).not.toContain("my-pools");
-    expect(names()).not.toContain("propose");
+    expect(names()).toEqual(["commit", "withdraw", "new", "history"]);
+    for (const gone of ["pools", "invested", "strategies", "my-pools", "propose"]) expect(names()).not.toContain(gone);
     for (const row of rows()) {
-      // One line: the command in mono, then its description, truncated; no icon, no second line.
-      expect(row.children).toHaveLength(2);
+      // One line: the command in mono, its argument hint when it takes one, then its description, truncated; no icon.
       expect(row.querySelector("[data-slash-name]")!.className).toContain("font-mono");
       expect(row.querySelector("[data-slash-description]")!.className).toContain("truncate");
       expect(row.querySelector("svg")).toBeNull();
       expect(row.textContent).toMatch(/^\/[a-z-]+ \S/);
     }
-    expect(rows()[0].textContent).toBe("/pools Open the Pools tab");
-    expect(document.querySelector("[data-slash-menu] [cmdk-group-heading]")).toBeNull();
+    expect(rows()[0].textContent).toBe("/commit <amount> <pool> Draft a commitment to a pool");
+    expect(rows()[2].textContent).toBe("/new Start a new conversation");
+    expect([...document.querySelectorAll("[data-slash-menu] [cmdk-group-heading]")].map((h) => h.textContent)).toEqual(["Conversation"]);
   });
 
-  it("filters by what's typed after the slash", async () => {
+  it("filters by what's typed after the slash; nothing matching says so", async () => {
     render(<Earn data={lpData} />);
-    await type("/str");
-    expect(names()).toEqual(["strategies"]);
     await type("/with");
     expect(names()).toEqual(["withdraw"]);
-    // Nothing matches: no menu.
     await type("/zzz");
-    expect(menu()).toBeNull();
+    expect(names()).toEqual([]);
+    expect(document.querySelector("[data-slash-empty]")!.textContent).toBe('No commands match "/zzz"');
     // A space ends the command: the menu closes.
-    await type("/pools now");
+    await type("/commit now");
     expect(menu()).toBeNull();
   });
 
-  it("Enter runs an action command: /strategies opens My strategies and clears the input, sending nothing", async () => {
-    const sent: string[] = [];
-    render(<Earn data={lpData} sent={sent} />);
-    expect(document.querySelector("[data-chat-workspace]")?.getAttribute("data-panel-open")).toBe("false");
-    await type("/strat");
-    await press("Enter");
-    await settle();
-    expect(selectedTab()).toBe("my-strategies");
-    expect(document.querySelector("[data-chat-workspace]")?.getAttribute("data-panel-open")).toBe("true");
-    expect(input().value).toBe("");
-    expect(menu()).toBeNull();
-    expect(sent).toEqual([]);
-  });
-
-  it("Up/Down move the selection and Tab chooses; /invested shows Pools on Invested", async () => {
+  it("Up/Down move the selection and Tab chooses", async () => {
     render(<Earn data={lpData} />);
     await type("/");
     const sel = () => document.querySelector('[data-slash-menu] [data-slash-command][aria-selected="true"]')?.getAttribute("data-slash-command");
-    expect(sel()).toBe("pools");
+    expect(sel()).toBe("commit");
     await press("ArrowDown");
-    expect(sel()).toBe("invested");
-    await press("ArrowUp");
-    await press("ArrowUp");
     expect(sel()).toBe("withdraw");
+    await press("ArrowUp");
+    await press("ArrowUp");
+    // Up from the first row wraps to the last.
+    expect(sel()).toBe("history");
     await press("ArrowDown");
     await press("ArrowDown");
     await press("Tab");
-    expect(selectedTab()).toBe("pools");
-    expect(document.querySelector('[data-view-switch] [aria-checked="true"]')!.textContent).toBe("Invested");
-    expect(input().value).toBe("");
+    await settle();
+    expect(input().value).toBe("Withdraw $ from ");
   });
 
   it("a template command fills the input for the user to finish, cursor at the end; a click chooses too", async () => {
@@ -208,23 +189,19 @@ describe("slash commands in Earn's composer", () => {
 
   it("Esc closes the menu and keeps what was typed; typing again opens it", async () => {
     render(<Earn data={lpData} />);
-    await type("/po");
+    await type("/co");
     expect(menu()).toBeTruthy();
     await press("Escape");
     expect(menu()).toBeNull();
-    expect(input().value).toBe("/po");
-    await type("/stra");
-    expect(names()).toEqual(["strategies"]);
+    expect(input().value).toBe("/co");
+    await type("/with");
+    expect(names()).toEqual(["withdraw"]);
   });
 
-  it("a builder sees My pools and Propose, not the liquidity provider's commands; /propose fills a proposal prompt", async () => {
+  it("a builder sees Propose, not the liquidity provider's commands; /propose fills a proposal prompt", async () => {
     render(<Earn data={builderData} />);
     await type("/");
-    // /history is there for everyone signed in (not only with the browser's hashed key).
-    expect(names()).toEqual(["pools", "my-pools", "strategies", "history", "new", "propose"]);
-    await type("/my");
-    await press("Enter");
-    expect(selectedTab()).toBe("my-pools");
+    expect(names()).toEqual(["propose", "new", "history"]);
     await type("/prop");
     await press("Enter");
     await settle();
@@ -259,13 +236,13 @@ describe("slash commands in Earn's composer", () => {
     expect(button.closest("[data-composer-toolbar]")).toBeTruthy();
     await act(async () => void fireEvent.click(button));
     // The menu lists every command at once; the "/" reaches the input through the composer's store.
-    expect(names()).toContain("strategies");
+    expect(names()).toContain("withdraw");
     await waitFor(() => expect(input().value).toBe("/"));
     // With a message already typed, the button lists every command without replacing it.
     await type("half a thought");
     expect(menu()).toBeNull();
     await act(async () => void fireEvent.click(button));
-    expect(names()).toHaveLength(7);
+    expect(names()).toHaveLength(4);
     expect(input().value).toBe("half a thought");
   });
 
@@ -283,8 +260,8 @@ describe("slash commands in Earn's composer", () => {
     // The "/" button sits in the composer too: pressing it keeps the suggestions up.
     await act(async () => void fireEvent.pointerDown(screen.getByRole("button", { name: "Commands" })));
     expect(menu()).not.toBeNull();
-    await type("/str");
-    expect(names()).toContain("strategies");
+    await type("/wit");
+    expect(names()).toContain("withdraw");
     // Outside the composer, it closes.
     await act(async () => void fireEvent.pointerDown(document.body));
     expect(menu()).toBeNull();
@@ -302,103 +279,60 @@ describe("slash commands in Earn's composer", () => {
 });
 
 describe("slash commands in the builder chat", () => {
-  beforeEach(() => {
-    vi.stubGlobal("fetch", async (url: string) =>
-      String(url).startsWith("/api/projects")
-        ? new Response(JSON.stringify({ projects: [{ id: "app-1", name: "Round-up savings", stage: "idea", previewUrl: null, conversations: [] }] }), { status: 200 })
-        : new Response(JSON.stringify({}), { status: 200 }),
-    );
-  });
-  afterEach(() => vi.unstubAllGlobals());
-
-  function BuilderChat({ sent }: { sent: string[] }) {
+  const go = () => ({ workflow: vi.fn(), ship: vi.fn(), stop: vi.fn(), clear: vi.fn(), resume: vi.fn(), help: vi.fn() });
+  function BuilderChat({ sent, roles = [MANAGER], actions = go(), kind = "app" as "app" | "service" }: { sent: string[]; roles?: string[]; actions?: ReturnType<typeof go>; kind?: "app" | "service" }) {
     const [transport] = useState(() => fakeTransport(sent));
     const [id] = useState(() => `b-${Math.random()}`);
     const chat = useChat<UIMessage>({ id, transport });
     const runtime = useAISDKRuntime(chat);
     return (
       <AssistantRuntimeProvider runtime={runtime}>
-        <Thread commands={builderCommands("app-1")} />
+        <Thread commands={builderCommands(actions, kind)} roles={roles} />
       </AssistantRuntimeProvider>
     );
   }
 
-  it("lists the panel tabs by their ids, /ship and the agent prompts; no /new", async () => {
+  it("lists the workflows, the conversation commands and help; no tab shortcuts, no /fix or /add", async () => {
     render(<BuilderChat sent={[]} />);
     await type("/");
-    expect(names()).toEqual(["preview", "products", "agreements", "customers", "security", "risk", "pnl", "sdk", "activity", "ship", "fix", "add"]);
-    await type("/fi");
-    await press("Enter");
-    await settle();
-    expect(input().value).toBe("Fix ");
-  });
-
-  it("/pnl asks the workspace shell for the P&L tab, which shows it", async () => {
-    const asked: unknown[] = [];
-    const listen = (e: Event) => asked.push((e as CustomEvent).detail);
-    window.addEventListener(PANEL_TAB_EVENT, listen);
-    const sent: string[] = [];
-    const { container } = render(
-      <TooltipProvider>
-        <SidebarProvider>
-          <ProjectWorkspaceShell projectId="app-1">
-            <BuilderChat sent={sent} />
-          </ProjectWorkspaceShell>
-        </SidebarProvider>
-      </TooltipProvider>,
-    );
-    await settle();
-    expect(container.querySelector('[data-panel-tab="preview"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(names()).toEqual([...WORKFLOW_KINDS, "plan", "ship", "stop", "clear", "resume", "help"]);
+    for (const gone of ["preview", "products", "agreements", "customers", "security", "risk", "pnl", "sdk", "activity", "fix", "add"]) expect(names()).not.toContain(gone);
     await type("/pnl");
-    await press("Enter");
-    await settle();
-    window.removeEventListener(PANEL_TAB_EVENT, listen);
-    expect(asked).toEqual([{ projectId: "app-1", tab: "pnl" }]);
-    expect(container.querySelector('[data-panel-tab="pnl"]')?.getAttribute("aria-selected")).toBe("true");
-    expect(input().value).toBe("");
-    expect(sent).toEqual([]);
-  });
-
-  it.each(["products", "agreements", "customers"])("/%s shows that tab; there's no /licences", async (tab) => {
-    const sent: string[] = [];
-    const { container } = render(
-      <TooltipProvider>
-        <SidebarProvider>
-          <ProjectWorkspaceShell projectId="app-1">
-            <BuilderChat sent={sent} />
-          </ProjectWorkspaceShell>
-        </SidebarProvider>
-      </TooltipProvider>,
-    );
-    await settle();
-    await type("/lic");
     expect(names()).toEqual([]);
-    await type(`/${tab}`);
-    await press("Enter");
-    await settle();
-    expect(container.querySelector(`[data-panel-tab="${tab}"]`)?.getAttribute("aria-selected")).toBe("true");
-    expect(sent).toEqual([]);
+    expect(document.querySelector("[data-slash-empty]")!.textContent).toBe('No commands match "/pnl"');
   });
 
-  it.each(["security", "risk"])("/%s shows Security & risk (an app's risk register lives there; it has no Risk tab)", async (command) => {
+  it("a member doesn't see the workflows only owners and admins start", async () => {
+    render(<BuilderChat sent={[]} roles={[]} />);
+    await type("/");
+    expect(names()).toEqual(["audit-fix", "test-loop", "disclosure-check", "risk-assess", "production-ready", "incident", "plan", "ship", "stop", "clear", "resume", "help"]);
+  });
+
+  it("a service's chat lists the workflows that apply to services", async () => {
+    render(<BuilderChat sent={[]} kind="service" />);
+    await type("/");
+    expect(names()).not.toContain("compliance-signoff");
+    expect(names()).not.toContain("disclosure-check");
+    expect(names()).toContain("infosec-loop");
+  });
+
+  it("/plan fills a message asking for a plan and a go-ahead; a workflow command opens its sheet, sending nothing", async () => {
     const sent: string[] = [];
-    const { container } = render(
-      <TooltipProvider>
-        <SidebarProvider>
-          <ProjectWorkspaceShell projectId="app-1">
-            <BuilderChat sent={sent} />
-          </ProjectWorkspaceShell>
-        </SidebarProvider>
-      </TooltipProvider>,
-    );
-    await settle();
-    await type(`/${command}`);
+    const actions = go();
+    render(<BuilderChat sent={sent} actions={actions} />);
+    await type("/pla");
     await press("Enter");
     await settle();
-    const tab = container.querySelector('[data-panel-tab="security"]');
-    expect(tab?.getAttribute("aria-selected")).toBe("true");
-    expect(tab?.textContent).toContain("Security & risk");
-    expect(container.querySelector('[data-panel-tab="risk"]')).toBeNull();
+    expect(input().value).toBe(PLAN_TEMPLATE);
+    await type("/infosec");
+    await press("Enter");
+    expect(actions.workflow).toHaveBeenCalledWith("infosec-loop", undefined);
+    // Typed in full with its argument and sent: the command runs with it; nothing goes to the agent.
+    await type("/test-loop sign-up flow");
+    await press("Enter");
+    await settle();
+    expect(actions.workflow).toHaveBeenLastCalledWith("test-loop", "sign-up flow");
+    expect(input().value).toBe("");
     expect(sent).toEqual([]);
   });
 });

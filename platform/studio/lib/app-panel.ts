@@ -5,6 +5,7 @@
 // states) is a labelled action elsewhere (the top bar's Promote button and its sheet). Pure: the
 // route reads Mynt's replies into these shapes, and the tabs and the tests share them.
 import type { BuildRelease, NoRelease } from "./build-release";
+import type { WorkflowRun } from "./workflows";
 import type { ProductionReviews, ReviewsUnavailable } from "./production-reviews";
 import type { AppSignals, RiskRegister, Unavailable } from "./risk-register";
 import { esignOf, esignStatusLine, SIGNED_IN_TEST_MODE, signedInTestMode, type EsignInfo } from "./agreement-esign";
@@ -463,7 +464,8 @@ export function fromProductSdk(productId: string, reply: unknown): ProductSdk {
 // ---- Activity ----
 
 export type BuildRow = { id: string; status: string; goal: string | null; at: string | null };
-export type AppActivity = { available: true; builds: BuildRow[] | null; events: PanelEvent[] | null; eventsReason: string | null };
+// workflows: the app's workflow runs (lib/workflows.ts), newest first; null when Mynt doesn't have them (said so, never empty).
+export type AppActivity = { available: true; builds: BuildRow[] | null; events: PanelEvent[] | null; eventsReason: string | null; workflows?: WorkflowRun[] | null };
 
 export function buildsFrom(reply: unknown, appId: string): BuildRow[] {
   return (isObj(reply) ? arr(reply.builds) : Array.isArray(reply) ? reply : [])
