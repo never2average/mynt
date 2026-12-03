@@ -122,6 +122,7 @@ export const AREA_OF_REGISTRAR: Record<string, ToolAreaId> = {
   registerOpsTools: "admin",
   registerPlatformAdminTools: "admin",
   registerProductionReviewTools: "builds",
+  registerWorkflowRunTools: "builds",
   registerProductionReviewAdminTools: "admin",
   registerPlatformKeyTools: "admin",
   registerPlatformSettingTools: "admin",
@@ -155,7 +156,7 @@ const READ_NAME = /^(list|get|search|whoami|describe|preview|explain|check|show|
 // tools a fully configured server has. Nothing is ever called (no request runs).
 function inertServices(): AdminContext {
   const inert = () => new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : () => null) });
-  const keys = ["clerkAdmin", "identity", "workspaceSync", "builds", "bd", "desk", "review", "explore", "hosting", "modules", "solana", "gate", "productionReviews", "productHealth", "covenants", "treasury", "esign", "platformKeys", "benchmarks", "operationalSettings"] as const;
+  const keys = ["clerkAdmin", "identity", "workspaceSync", "builds", "bd", "desk", "review", "explore", "hosting", "modules", "solana", "gate", "productionReviews", "workflows", "productHealth", "covenants", "treasury", "esign", "platformKeys", "benchmarks", "operationalSettings"] as const;
   return Object.fromEntries(keys.map((k) => [k, inert()])) as AdminContext;
 }
 

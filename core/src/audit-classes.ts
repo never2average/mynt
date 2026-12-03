@@ -319,6 +319,11 @@ const WORKSPACE = [
   "workspace_demotion_offboard",
   "workspace_offboard_superseded",
   "retry_offboard",
+  // workflow runs from the builder chat (workflow-runs.ts): started, stopped and ended; the builds and reviews they
+  // start are audited as their own actions (start_build, request_staging_review), naming the run
+  "start_workflow_run",
+  "stop_workflow_run",
+  "workflow_run_finished",
   // agent benchmark runs an admin started or stopped (benchmarks.ts): Mynt's own running, and its own spend
   "start_benchmark_run",
   "stop_benchmark_run",

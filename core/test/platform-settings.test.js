@@ -57,7 +57,7 @@ const by = (data) => Object.fromEntries(data.settings.map((s) => [s.key, s]));
 test("the list: the nine settings first, then the other agents' budgets; never a secret; each with how it's checked", async () => {
   const keys = PLATFORM_SETTINGS.map((s) => s.key);
   assert.deepEqual(keys.slice(0, 9), NINE);
-  assert.deepEqual(keys.slice(9), ["EXPLORE_MAX_ITERATIONS", "EXPLORE_MAX_MINUTES", "DESK_JOB_CAP_USD", "DESK_MONTHLY_CAP_USD", "REVIEW_CASE_CAP_USD", "REVIEW_MONTHLY_CAP_USD", "BENCHMARK_CAP_USD", "RED_TEAM_BACKEND", "RED_TEAM_MODEL", "RED_TEAM_INPUT_USD_PER_MTOK", "RED_TEAM_OUTPUT_USD_PER_MTOK", "RED_TEAM_CACHED_INPUT_USD_PER_MTOK", "RED_TEAM_ACCESS_PROGRAM", "RED_TEAM_API_REGION", "PRODUCTION_REVIEW_WORKFLOWS", "PRODUCTION_REVIEW_MODEL", "PRODUCTION_REVIEW_MINUTES", "PRODUCTION_REVIEW_CAP_USD", "PRODUCTION_REVIEW_WORKSPACE_MONTHLY", "PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD", "STAGING_REVIEW_MODEL", "STAGING_REVIEW_MINUTES", "STAGING_REVIEW_CAP_USD", "STAGING_REVIEW_MIN_COVERAGE", "STAGING_REVIEW_WORKSPACE_MONTHLY", "IMAGE_STORE_ENDPOINT", "IMAGE_STORE_BUCKET", "IMAGE_STORE_REGION", "IMAGE_MAX_MB", "IMAGE_KEEP_DAYS"]);
+  assert.deepEqual(keys.slice(9), ["EXPLORE_MAX_ITERATIONS", "EXPLORE_MAX_MINUTES", "DESK_JOB_CAP_USD", "DESK_MONTHLY_CAP_USD", "REVIEW_CASE_CAP_USD", "REVIEW_MONTHLY_CAP_USD", "BENCHMARK_CAP_USD", "RED_TEAM_BACKEND", "RED_TEAM_MODEL", "RED_TEAM_INPUT_USD_PER_MTOK", "RED_TEAM_OUTPUT_USD_PER_MTOK", "RED_TEAM_CACHED_INPUT_USD_PER_MTOK", "RED_TEAM_ACCESS_PROGRAM", "RED_TEAM_API_REGION", "PRODUCTION_REVIEW_WORKFLOWS", "PRODUCTION_REVIEW_MODEL", "PRODUCTION_REVIEW_MINUTES", "PRODUCTION_REVIEW_CAP_USD", "PRODUCTION_REVIEW_WORKSPACE_MONTHLY", "PRODUCTION_REVIEW_WORKSPACE_MONTHLY_USD", "STAGING_REVIEW_MODEL", "STAGING_REVIEW_MINUTES", "STAGING_REVIEW_CAP_USD", "STAGING_REVIEW_MIN_COVERAGE", "STAGING_REVIEW_WORKSPACE_MONTHLY", "WORKFLOW_RUN_CAP_USD", "WORKFLOW_MAX_ROUNDS", "WORKFLOW_WORKSPACE_MONTHLY_USD", "IMAGE_STORE_ENDPOINT", "IMAGE_STORE_BUCKET", "IMAGE_STORE_REGION", "IMAGE_MAX_MB", "IMAGE_KEEP_DAYS"]);
   // The production code review's own settings: safe defaults, each with its type and range.
   const spec = Object.fromEntries(PLATFORM_SETTINGS.map((x) => [x.key, x]));
   assert.deepEqual(
@@ -78,6 +78,14 @@ test("the list: the nine settings first, then the other agents' budgets; never a
   for (const [key, value] of [["STAGING_REVIEW_MINUTES", "45"], ["STAGING_REVIEW_CAP_USD", "12.5"], ["STAGING_REVIEW_MIN_COVERAGE", "0.85"], ["STAGING_REVIEW_MIN_COVERAGE", "1"], ["STAGING_REVIEW_WORKSPACE_MONTHLY", "40"]])
     assert.deepEqual(checkSetting(key, value), { ok: true, value }, `${key}=${value}`);
   assert.equal(checkSetting("STAGING_REVIEW_MIN_COVERAGE", "2").error, "STAGING_REVIEW_MIN_COVERAGE takes a number from 0.5 to 1");
+  // Workflow runs' limits: safe defaults, each checked against its range.
+  assert.deepEqual(
+    ["WORKFLOW_RUN_CAP_USD", "WORKFLOW_MAX_ROUNDS", "WORKFLOW_WORKSPACE_MONTHLY_USD"].map((k) => [spec[k].default, spec[k].kind, spec[k].used_by]),
+    [["40", "usd", "Workflow runs"], ["3", "count", "Workflow runs"], ["200", "usd", "Workflow runs"]],
+  );
+  for (const [key, value] of [["WORKFLOW_RUN_CAP_USD", "0"], ["WORKFLOW_RUN_CAP_USD", "501"], ["WORKFLOW_MAX_ROUNDS", "0"], ["WORKFLOW_MAX_ROUNDS", "11"], ["WORKFLOW_MAX_ROUNDS", "2.5"], ["WORKFLOW_WORKSPACE_MONTHLY_USD", "0"], ["WORKFLOW_WORKSPACE_MONTHLY_USD", "50001"]])
+    assert.equal(checkSetting(key, value).ok, false, `${key}=${value}`);
+  for (const [key, value] of [["WORKFLOW_RUN_CAP_USD", "25"], ["WORKFLOW_MAX_ROUNDS", "5"], ["WORKFLOW_WORKSPACE_MONTHLY_USD", "500"]]) assert.deepEqual(checkSetting(key, value), { ok: true, value }, `${key}=${value}`);
   assert.equal(checkSetting("PRODUCTION_REVIEW_KIND", "focused").error, "PRODUCTION_REVIEW_KIND isn't an operational setting");
   assert.ok(keys.every((k) => !/KEY|SECRET|TOKEN|PASSWORD|URL/.test(k)), "no secret is an operational setting");
   // Each default passes its own check. A setting Mynt has no default for (the red team's model, its token prices, its

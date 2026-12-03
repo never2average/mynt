@@ -90,6 +90,13 @@
           ]
         },
         {
+          "slug": "concepts/workflows",
+          "title": "Workflow commands",
+          "sources": [
+            { "file": "docs/reference/workflows.md", "heading": "Workflow commands" }
+          ]
+        },
+        {
           "slug": "concepts/hosting",
           "title": "Hosting",
           "sources": [

@@ -1,6 +1,6 @@
 # Mynt technical reference
 
-This is the index to Mynt's technical reference. The reference is 17 files in [`docs/reference/`](reference/), one per area: every tool, the runtime API, hosting, deployment and operations.
+This is the index to Mynt's technical reference. The reference is 18 files in [`docs/reference/`](reference/), one per area: every tool, the runtime API, hosting, deployment and operations.
 
 For what Mynt is, see the [README](../README.md). For how the parts fit together, see [architecture.md](architecture.md). For a map of the whole `docs/` folder, see [docs/README.md](README.md).
 
@@ -15,13 +15,14 @@ A builder composes financial products and builds apps on them. In code the role 
 1. [Roles and tools](reference/roles-and-tools.md)
 2. [Products](reference/products.md)
 3. [Apps and builds](reference/apps-and-builds.md)
-4. [Runtime API](reference/runtime-api.md)
-5. [Workspaces and sign-in](reference/workspaces-and-sign-in.md)
-6. [Agreements](reference/agreements.md)
-7. [Risk](reference/risk.md)
-8. [Vendors and the marketplace](reference/vendors-and-marketplace.md)
-9. [Mynt Studio](reference/studio.md)
-10. [Solana programs](reference/solana-programs.md), when the app has an on-chain program
+4. [Workflow commands](reference/workflows.md)
+5. [Runtime API](reference/runtime-api.md)
+6. [Workspaces and sign-in](reference/workspaces-and-sign-in.md)
+7. [Agreements](reference/agreements.md)
+8. [Risk](reference/risk.md)
+9. [Vendors and the marketplace](reference/vendors-and-marketplace.md)
+10. [Mynt Studio](reference/studio.md)
+11. [Solana programs](reference/solana-programs.md), when the app has an on-chain program
 
 ### Licence provider
 
@@ -108,6 +109,7 @@ A coding agent working in this repository reads [AGENTS.md](../AGENTS.md) first.
 | [liquidity-and-treasury.md](reference/liquidity-and-treasury.md) | Liquidity pools, positions, the withdrawal queue, on-chain treasuries on Solana |
 | [solana-programs.md](reference/solana-programs.md) | An app's Solana program from reserve to deploy, signers, the toolchain and lock pins, the mainnet program gate, Turnkey custody |
 | [confidential-computing.md](reference/confidential-computing.md) | What the confidential service protects, its hosts, keys and attestation, releases, settings and operator steps |
+| [workflows.md](reference/workflows.md) | Workflow commands: how a run works, who judges it, what it never does, the workflows, their limits and tools |
 | [benchmarks.md](reference/benchmarks.md) | Agent benchmarks: the task sets, how a run is scored and capped, starting a run, the regression gate |
 | [operations.md](reference/operations.md) | Install, users and tokens, running the server, sign-in set-up, deploying, backups, every setting by name |
 | [studio.md](reference/studio.md) | What people see and do in Mynt Studio, page by page |
