@@ -94,6 +94,17 @@ export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
     used_by: RED_TEAM,
     check: { type: "text", pattern: /^[a-z][a-z0-9_]{1,39}$/, words: "a programme's name as the provider writes it: lower-case letters, digits and underscores", max: 40 },
   },
+  // The provider's regional API hosts (data residency), by prefix: the values are API_REGIONS in
+  // model-backends/openai-api.ts, from the provider's data-residency guide. Never free text, so the proxy can only
+  // ever call one of the provider's own hosts.
+  {
+    key: "RED_TEAM_API_REGION",
+    default: "",
+    kind: "text",
+    description: "The regional API host the second backend's key is sent to, where the provider account keeps its data in one region (data residency): the host's prefix, such as in for in.api.openai.com. Not set: the provider's main host, api.openai.com",
+    used_by: RED_TEAM,
+    check: { type: "enum", values: ["us", "eu", "au", "ca", "jp", "in", "sg", "kr", "gb", "ae"] },
+  },
   // The production code review (production-reviews.ts): one full review of the build that goes to Production.
   {
     key: "PRODUCTION_REVIEW_WORKFLOWS",

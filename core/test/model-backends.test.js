@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { AgentMeter } from "../dist/agent-meter.js";
@@ -12,7 +13,7 @@ import { AGENT_DIR, launchAgent, workspaceCwd, workspaceFiles } from "../dist/ag
 import { BACKEND_KEY, BACKEND_PROXY_PATH, MODEL_ROLES, ROLE_BACKEND_VALUES, priceTokens, roleBackend, roleBackendMissing } from "../dist/model-backends/index.js";
 import { BACKEND_RUNNERS } from "../dist/model-backends/runners.js";
 import { CODEX_CLI_PACKAGE, CODEX_CLI_VERSION, CODEX_RUNNER, PROJECT_DOC_MAX_BYTES, codexConfigToml, codexExecArgs, projectInstructions } from "../dist/model-backends/codex-cli.js";
-import { ResponsesReader, UNMEASURED_CALL_LIMIT, refusalOf } from "../dist/model-backends/openai-api.js";
+import { API_REGIONS, ResponsesReader, UNMEASURED_CALL_LIMIT, refusalOf, regionAsked, upstreamFor } from "../dist/model-backends/openai-api.js";
 import { PLATFORM_KEY_TYPES } from "../dist/platform-keys.js";
 import { PLATFORM_SETTINGS, checkSetting } from "../dist/platform-settings.js";
 
@@ -75,7 +76,7 @@ test("the settings and the key type exist, take what an operator would set, and 
   assert.match(type.purpose, /Never sent to a sandbox/);
 });
 
-test("usage and refusals are read from the provider's answers, streamed or whole", () => {
+test("usage and refusals are read from the provider's answers, streamed or whole", async () => {
   const events = [
     'event: response.created\ndata: {"type":"response.created","response":{"id":"resp_1"}}\n\n',
     'event: response.output_item.done\ndata: {"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}}\n\n',
@@ -83,28 +84,28 @@ test("usage and refusals are read from the provider's answers, streamed or whole
   ].join("");
   const sse = new ResponsesReader(true);
   for (let i = 0; i < events.length; i += 41) sse.push(Buffer.from(events.slice(i, i + 41)));
-  assert.deepEqual(sse.result(), { usage: { input: 120, cachedInput: 20, output: 30 }, refusal: null });
+  assert.deepEqual(await sse.finish(), { usage: { input: 120, cachedInput: 20, output: 30 }, refusal: null, missing: null, region: null });
 
   const plain = new ResponsesReader(false);
   plain.push(Buffer.from('{"id":"resp_2","usage":{"input_tokens":7,'));
   plain.push(Buffer.from('"output_tokens":3}}'));
-  assert.deepEqual(plain.result(), { usage: { input: 7, cachedInput: 0, output: 3 }, refusal: null });
+  assert.deepEqual(await plain.finish(), { usage: { input: 7, cachedInput: 0, output: 3 }, refusal: null, missing: null, region: null });
 
   // A stream cut before its last event has no usage: said as that, never 0 tokens.
   const cut = new ResponsesReader(true);
   cut.push(Buffer.from(events.slice(0, 200)));
-  assert.equal(cut.result().usage, null);
+  assert.equal((await cut.finish()).usage, null);
 
   // Refusals: a failed response with a policy code, one cut by the content filter, a message that is only a refusal.
   const failed = new ResponsesReader(true);
   failed.push(Buffer.from('data: {"type":"response.failed","response":{"error":{"code":"standin_policy_violation","message":"declined"},"usage":{"input_tokens":50,"output_tokens":0}}}\n\n'));
-  assert.deepEqual(failed.result(), { usage: { input: 50, cachedInput: 0, output: 0 }, refusal: "standin_policy_violation" });
+  assert.deepEqual(await failed.finish(), { usage: { input: 50, cachedInput: 0, output: 0 }, refusal: "standin_policy_violation", missing: null, region: null });
   const filtered = new ResponsesReader(false);
   filtered.push(Buffer.from('{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"usage":{"input_tokens":5,"output_tokens":1}}'));
-  assert.equal(filtered.result().refusal, "content_filter");
+  assert.equal((await filtered.finish()).refusal, "content_filter");
   const refused = new ResponsesReader(false);
   refused.push(Buffer.from('{"output":[{"type":"message","content":[{"type":"refusal","refusal":"I can\'t help with that."}]}],"usage":{"input_tokens":5,"output_tokens":9}}'));
-  assert.equal(refused.result().refusal, "refusal");
+  assert.equal((await refused.finish()).refusal, "refusal");
 
   // What is not a refusal is never recorded as one.
   assert.equal(refusalOf({ error: { code: "rate_limit_exceeded", message: "Rate limit reached" } }), null);
@@ -147,7 +148,7 @@ async function proxyWorld(provider) {
     await new Promise((r) => server.close(r));
     await pg.close();
   };
-  return { meter, runs, seen, keys, post, close };
+  return { meter, runs, seen, keys, post, close, base, realFetch };
 }
 const answer = (usage, extra = {}) => new Response(JSON.stringify({ id: "resp_1", output: [], ...(usage ? { usage } : {}), ...extra }), { status: 200, headers: { "content-type": "application/json", "x-request-id": "req_standin_1" } });
 const settled = () => new Promise((r) => setTimeout(r, 40));
@@ -169,7 +170,7 @@ test("the proxy adds the key, pins the model, names only the admin's access prog
     const sent = w.seen[0];
     assert.equal(sent.url, "https://api.openai.com/v1/responses");
     assert.equal(sent.headers.authorization, `Bearer ${KEY}`, "Mynt's key, not the sandbox's token");
-    assert.deepEqual(Object.keys(sent.headers).sort(), ["accept", "authorization", "content-type"], "nothing of the sandbox's own headers is passed on");
+    assert.deepEqual(Object.keys(sent.headers).sort(), ["accept", "accept-encoding", "authorization", "content-type"], "nothing of the sandbox's own headers is passed on");
     assert.equal(sent.body.model, "standin-model-1", "the run's model, whatever was asked for");
     assert.equal(sent.body.service_tier, undefined);
     assert.deepEqual(sent.body.access_programs, { cyber: "standin_program" }, "the programme an admin set, never the sandbox's");
@@ -437,5 +438,237 @@ test("an agent launched on the second backend gets that backend's runner, AGENTS
   } finally {
     if (saved === undefined) delete process.env[BACKEND_KEY.responses];
     else process.env[BACKEND_KEY.responses] = saved;
+  }
+});
+
+// ---- Metering the Responses API's answers: streamed (as the agent CLI asks for them) and whole. ----
+// The fixtures follow the provider's streaming-events reference (made by fixtures/responses-api/make-fixtures.mjs).
+const fixture = (name) => readFileSync(new URL(`./fixtures/responses-api/${name}`, import.meta.url));
+const TOOL_SSE = fixture("stream-tool-call.sse");
+const TEXT_SSE = fixture("stream-message.sse");
+const WHOLE = fixture("response.json");
+const TOOL_USAGE = { input: 41_250, cachedInput: 38_912, output: 1_830 };
+const TEXT_USAGE = { input: 44_020, cachedInput: 40_960, output: 2_410 };
+const readAll = async (bytes, size, hint = true) => {
+  const r = new ResponsesReader(hint);
+  for (let i = 0; i < bytes.length; i += size) r.push(bytes.subarray(i, i + size));
+  return r.finish();
+};
+
+test("a streamed answer's usage is read from its response.completed event, however the stream is cut into chunks, compressed or not", async () => {
+  for (const [bytes, usage] of [
+    [TOOL_SSE, TOOL_USAGE],
+    [TEXT_SSE, TEXT_USAGE],
+  ]) {
+    // Every byte its own chunk (an event, a line, a field name and a character of more than one byte split apart),
+    // and sizes that land anywhere.
+    for (const size of [1, 2, 3, 7, 13, 64, 1000, bytes.length]) assert.deepEqual(await readAll(bytes, size), { usage, refusal: null, missing: null, region: null }, `chunks of ${size}`);
+    // Lines may end in CRLF or CR as well as LF (split between the CR and the LF, too).
+    assert.deepEqual((await readAll(Buffer.from(bytes.toString("utf8").replace(/\n/g, "\r\n")), 1)).usage, usage, "CRLF");
+    assert.deepEqual((await readAll(Buffer.from(bytes.toString("utf8").replace(/\n/g, "\r")), 5)).usage, usage, "CR");
+    // A stream whose last event isn't followed by a blank line is still read when it ends.
+    assert.deepEqual((await readAll(bytes.subarray(0, bytes.length - 2), 50)).usage, usage, "no trailing blank line");
+    // Labelled as anything (or nothing): the bytes say it's an event stream.
+    assert.deepEqual((await readAll(bytes, 9, false)).usage, usage);
+    assert.deepEqual((await readAll(bytes, 9, null)).usage, usage);
+    // Still gzip-compressed when it reaches the reader: the copy it reads is decompressed, in any chunks.
+    const gz = gzipSync(bytes);
+    for (const size of [1, 5, 100, gz.length]) assert.deepEqual(await readAll(gz, size), { usage, refusal: null, missing: null, region: null }, `gzip in chunks of ${size}`);
+  }
+  // A keep-alive comment, a multi-line data field and a [DONE] sentinel don't get in the way.
+  const odd = ': keep-alive\n\ndata: {"type":"response.completed",\ndata: "response":{"usage":{"input_tokens":9,"output_tokens":4}}}\n\ndata: [DONE]\n\n';
+  assert.deepEqual((await readAll(Buffer.from(odd), 3)).usage, { input: 9, cachedInput: 0, output: 4 });
+  // An answer not streamed: the response object, in whatever chunks, even if labelled an event stream.
+  for (const size of [1, 17, WHOLE.length]) assert.deepEqual(await readAll(WHOLE, size, false), { usage: TEXT_USAGE, refusal: null, missing: null, region: null });
+  assert.deepEqual((await readAll(WHOLE, 40, true)).usage, TEXT_USAGE);
+});
+
+test("an answer without usage says which event was missing, never 0 tokens", async () => {
+  const text = TEXT_SSE.toString("utf8");
+  const cut = await readAll(Buffer.from(text.slice(0, text.indexOf("event: response.completed"))), 100);
+  assert.equal(cut.usage, null);
+  assert.equal(cut.missing, "the stream stopped before response.completed, after 13 events (the last: response.output_item.done)");
+  const failed = await readAll(
+    Buffer.from('event: response.created\ndata: {"type":"response.created","response":{"id":"r","usage":null}}\n\nevent: response.failed\ndata: {"type":"response.failed","response":{"id":"r","status":"failed","error":{"code":"server_error","message":"The model failed to generate a response."},"usage":null}}\n\n'),
+    10,
+  );
+  assert.deepEqual(failed, { usage: null, refusal: null, missing: "the stream ended with response.failed (server_error: The model failed to generate a response.), which carried no usage", region: null });
+  const error = await readAll(Buffer.from('event: error\ndata: {"type":"error","code":"ERR_SOMETHING","message":"Something went wrong","param":null,"sequence_number":1}\n\n'), 10);
+  assert.equal(error.missing, "the stream ended with an error event (ERR_SOMETHING: Something went wrong) and no response.completed");
+  assert.equal((await readAll(Buffer.from('data: {"type":"response.completed","response":{"id":"r","usage":null}}\n\n'), 10)).missing, "response.completed carried no usage");
+  assert.equal((await readAll(Buffer.from(""), 1)).missing, "the answer was empty");
+  assert.equal((await readAll(Buffer.from('{"id":"r","output":[]}'), 4, false)).missing, "the answer's JSON had no usage");
+});
+
+// A stand-in provider on the loopback address, reached through fetch for real (so fetch's own decoding is what runs):
+// it answers each call with the next of `answers`, written in small chunks with pauses between them.
+async function standinProvider(answers) {
+  const got = [];
+  const server = createServer(async (req, res) => {
+    for await (const _ of req);
+    got.push({ acceptEncoding: req.headers["accept-encoding"] });
+    const a = answers[Math.min(got.length, answers.length) - 1];
+    const headers = { "content-type": a.json ? "application/json" : "text/event-stream; charset=utf-8", "x-request-id": `req_standin_${got.length}` };
+    let body = a.body;
+    // A provider that compresses whatever it was asked for.
+    if (a.gzip) {
+      body = gzipSync(body);
+      headers["content-encoding"] = "gzip";
+    }
+    res.writeHead(200, headers);
+    const step = a.chunk ?? 211;
+    const end = a.breakAt ?? body.length;
+    for (let i = 0; i < end && !res.destroyed; i += step) {
+      res.write(body.subarray(i, Math.min(i + step, end)));
+      await new Promise((r) => setTimeout(r, a.pause ?? 1));
+    }
+    if (a.breakAt !== undefined) return void res.socket?.destroy();
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}/v1/responses`;
+  return {
+    got,
+    provider: (sent) => fetch(url, { method: "POST", headers: { "accept-encoding": sent.headers["accept-encoding"] ?? "" }, body: "{}" }),
+    close: () => new Promise((r) => (server.close(r), server.closeAllConnections())),
+  };
+}
+
+test("a streamed answer passes through byte for byte while its tokens are metered at the admin's prices, cached input and reasoning included", async () => {
+  const p = await standinProvider([{ body: TOOL_SSE, chunk: 97 }, { body: TEXT_SSE, gzip: true, chunk: 13 }, { body: WHOLE, json: true }]);
+  const w = await proxyWorld(p.provider);
+  // $2 input, $0.50 cached input, $10 output per million tokens; reasoning tokens are counted in output_tokens.
+  const price = { inputUsdPerMtok: 2, outputUsdPerMtok: 10, cachedInputUsdPerMtok: 0.5 };
+  w.runs.tok_cached = { key: "program-red-team:r9", capUsd: 0.05, model: "standin-model-1", backend: { kind: "responses", price, accessProgram: null } };
+  const cost = (u) => ((u.input - u.cachedInput) * 2 + u.cachedInput * 0.5 + u.output * 10) / 1e6;
+  try {
+    assert.equal(priceTokens(price, TOOL_USAGE).toFixed(6), "0.042432");
+    const first = await w.post("tok_cached", { stream: true, input: [] });
+    assert.equal(first.headers.get("content-type"), "text/event-stream; charset=utf-8");
+    assert.ok(Buffer.from(await first.arrayBuffer()).equals(TOOL_SSE), "the agent gets the provider's bytes, unchanged");
+    await settled();
+    assert.equal((await w.meter.spent("program-red-team:r9")).toFixed(6), "0.042432");
+    // Compressed by the provider anyway: the agent gets it plain (with no content-encoding to say otherwise).
+    const second = await w.post("tok_cached", { stream: true, input: [] });
+    assert.equal(second.headers.get("content-encoding"), null);
+    assert.ok(Buffer.from(await second.arrayBuffer()).equals(TEXT_SSE));
+    await settled();
+    // The second call took the run over its US$0.05 cap (measured once it ended): the third is refused before it's sent.
+    assert.equal((await w.meter.spent("program-red-team:r9")).toFixed(6), (cost(TOOL_USAGE) + cost(TEXT_USAGE)).toFixed(6));
+    const over = await w.post("tok_cached", { stream: true, input: [] });
+    assert.equal(over.status, 402);
+    assert.equal((await over.json()).error.message, "This run's model budget (US$0.05) is spent");
+    assert.equal(p.got.length, 2, "the provider saw two calls");
+    assert.deepEqual(p.got.map((g) => g.acceptEncoding), ["identity", "identity"], "Mynt asks the provider for no compression");
+    assert.equal(await w.meter.unmeasured("program-red-team:r9"), null);
+    // Not streamed: the response object's usage.
+    w.runs.tok_cached.capUsd = 1;
+    const whole = await w.post("tok_cached", { input: [] });
+    assert.ok(Buffer.from(await whole.arrayBuffer()).equals(WHOLE));
+    await settled();
+    assert.equal((await w.meter.spent("program-red-team:r9")).toFixed(6), (cost(TOOL_USAGE) + 2 * cost(TEXT_USAGE)).toFixed(6));
+  } finally {
+    await w.close();
+    await p.close();
+  }
+});
+
+test("a stream that breaks, an agent that hangs up and a failed response are each counted as not measured, with why, and the 402 says the last", async () => {
+  const text = TEXT_SSE.toString("utf8");
+  const failed = Buffer.from(
+    text.slice(0, text.indexOf("event: response.completed")) +
+      'event: response.failed\ndata: {"type":"response.failed","response":{"id":"resp_standin_text","status":"failed","error":{"code":"server_error","message":"The model failed to generate a response."},"usage":null}}\n\n',
+  );
+  const p = await standinProvider([{ body: TEXT_SSE, breakAt: 4000, chunk: 500 }, { body: TEXT_SSE, chunk: 300, pause: 30 }, { body: failed }]);
+  const w = await proxyWorld(p.provider);
+  try {
+    // The provider's connection drops mid-stream.
+    const broken = await w.post("tok_quiet", { stream: true, input: [] });
+    await broken.arrayBuffer().catch(() => null);
+    await settled();
+    assert.deepEqual(await w.meter.unmeasured("program-red-team:r3"), { calls: 1, input_tokens: 0, output_tokens: 0 });
+    assert.match(await w.meter.lastUnmeasured("program-red-team:r3"), /^the provider's stream broke: the stream stopped before response\.completed, after \d+ events \(the last: response\.[a-z_.]+\) \(request req_standin_1\)$/);
+    // The agent hangs up part way.
+    const hangUp = new AbortController();
+    const partial = await w.realFetch(`${w.base}${BACKEND_PROXY_PATH.responses}/responses`, { method: "POST", headers: { authorization: "Bearer tok_quiet", "content-type": "application/json" }, body: JSON.stringify({ stream: true, input: [] }), signal: hangUp.signal });
+    await partial.body.getReader().read();
+    hangUp.abort();
+    await settled();
+    assert.equal((await w.meter.unmeasured("program-red-team:r3")).calls, 2);
+    assert.match(await w.meter.lastUnmeasured("program-red-team:r3"), /^the agent hung up before the answer ended: the stream stopped before response\.completed/);
+    // The provider ends each stream with response.failed and no usage, until the run gets no more calls.
+    for (let i = 0; i < UNMEASURED_CALL_LIMIT - 2; i++) {
+      await (await w.post("tok_quiet", { stream: true, input: [] })).arrayBuffer();
+      await settled();
+    }
+    assert.equal((await w.meter.unmeasured("program-red-team:r3")).calls, UNMEASURED_CALL_LIMIT);
+    assert.equal(await w.meter.spent("program-red-team:r3"), 0, "no dollars were invented for them");
+    const stopped = await w.post("tok_quiet", { stream: true, input: [] });
+    assert.equal(stopped.status, 402);
+    assert.equal(
+      (await stopped.json()).error.message,
+      `This run's model budget (US$1) is spent as far as Mynt can tell: ${UNMEASURED_CALL_LIMIT} of its calls couldn't be measured (the last: the stream ended with response.failed (server_error: The model failed to generate a response.), which carried no usage (request req_standin_5))`,
+    );
+    assert.equal(p.got.length, UNMEASURED_CALL_LIMIT);
+  } finally {
+    await w.close();
+    await p.close();
+  }
+});
+
+test("a data-residency account's key goes to the provider's regional host an admin picked, never to any other host", async () => {
+  // The setting takes only the provider's regional prefixes, and is not set by default (the main host).
+  const spec = PLATFORM_SETTINGS.find((s) => s.key === MODEL_ROLES["program-red-team"].apiRegion);
+  assert.equal(spec.key, "RED_TEAM_API_REGION");
+  assert.equal(spec.default, "");
+  assert.deepEqual(spec.check.values, [...API_REGIONS], "the setting's values are the hosts the proxy knows");
+  assert.deepEqual(checkSetting("RED_TEAM_API_REGION", " in "), { ok: true, value: "in" });
+  for (const bad of ["", "IN", "xx", "in.api.openai.com", "evil.example", "in.evil", "eu-west-1"]) assert.equal(checkSetting("RED_TEAM_API_REGION", bad).ok, false, bad);
+  assert.equal(checkSetting("RED_TEAM_API_REGION", "xx").error, "RED_TEAM_API_REGION takes one of: us, eu, au, ca, jp, in, sg, kr, gb, ae");
+
+  // The host each value sends to.
+  assert.equal(upstreamFor(null), "https://api.openai.com/v1/responses", "not set: the main host, unchanged");
+  assert.equal(upstreamFor("in"), "https://in.api.openai.com/v1/responses");
+  assert.equal(upstreamFor("evil.example/x?"), null);
+  assert.equal(roleBackend("program-red-team", SET).apiRegion, null);
+  assert.equal(roleBackend("program-red-team", { ...SET, RED_TEAM_API_REGION: "in" }).apiRegion, "in");
+  // A value the server's environment sets isn't checked on the way in: it is checked where it is read, and no run starts.
+  const env = { ...SET, RED_TEAM_API_REGION: "attacker.example" };
+  assert.equal(roleBackend("program-red-team", env).apiRegion, null);
+  assert.match(roleBackendMissing("program-red-team", env), /RED_TEAM_API_REGION isn't one of the provider's regional hosts \(RED_TEAM_API_REGION takes one of: us, eu/);
+
+  // The host the provider names, only where it is one of the list.
+  const wrongHost = { code: "incorrect_hostname", message: "Attempted to access resource with incorrect regional hostname. Please make your request to in.api.openai.com" };
+  assert.equal(regionAsked(wrongHost), "in");
+  assert.equal(regionAsked({ ...wrongHost, message: "Please make your request to zz.api.openai.com" }), null);
+  assert.equal(regionAsked({ ...wrongHost, message: "Please make your request to in.api.openai.com.attacker.example" }), "in", "only the prefix is taken, never the host as written");
+  assert.equal(regionAsked({ code: "server_error", message: "in.api.openai.com is down" }), null);
+
+  // Through the proxy: the regional host, and a failed stream's reason (and so the 402) says what to set.
+  const failedSse = `event: response.failed\ndata: ${JSON.stringify({ type: "response.failed", response: { id: "r", status: "failed", error: wrongHost, usage: null } })}\n\n`;
+  const w = await proxyWorld(() => new Response(failedSse, { status: 200, headers: { "content-type": "text/event-stream", "x-request-id": "req_standin_region" } }));
+  try {
+    const price = { inputUsdPerMtok: 2, outputUsdPerMtok: 10, cachedInputUsdPerMtok: null };
+    const run = (id, apiRegion) => ({ key: `program-red-team:${id}`, capUsd: 1, model: "standin-model-1", backend: { kind: "responses", price, accessProgram: null, apiRegion } });
+    Object.assign(w.runs, { tok_in: run("rin", "in"), tok_main: run("rmain", null), tok_bad: run("rbad", "attacker.example") });
+    await (await w.post("tok_in", { stream: true, input: [] })).arrayBuffer();
+    assert.equal(w.seen[0].url, "https://in.api.openai.com/v1/responses");
+    assert.equal(w.seen[0].headers.authorization, `Bearer ${KEY}`);
+    assert.equal((await w.post("tok_bad", { stream: true, input: [] })).status, 503);
+    assert.equal(w.seen.length, 1, "a prefix that isn't one of the provider's hosts sends nothing");
+    for (let i = 0; i < UNMEASURED_CALL_LIMIT; i++) {
+      await (await w.post("tok_main", { stream: true, input: [] })).arrayBuffer();
+      await settled();
+    }
+    assert.equal(w.seen[1].url, "https://api.openai.com/v1/responses");
+    assert.match(
+      await w.meter.lastUnmeasured("program-red-team:rmain"),
+      /^set RED_TEAM_API_REGION to in in Platform settings \(the provider wants this account's key on in\.api\.openai\.com\)\. the stream ended with response\.failed \(incorrect_hostname: /,
+    );
+    const stopped = await w.post("tok_main", { stream: true, input: [] });
+    assert.equal(stopped.status, 402);
+    assert.match((await stopped.json()).error.message, /\(the last: set RED_TEAM_API_REGION to in in Platform settings/);
+  } finally {
+    await w.close();
   }
 });

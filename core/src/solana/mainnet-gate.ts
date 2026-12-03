@@ -960,11 +960,11 @@ export class MainnetGateService implements MainnetGateCheck {
     if (!r) return null;
     const run = { key: `program-red-team:${r.id}`, capUsd: Number(r.red_cap_usd) };
     if (!r.red_backend || r.red_backend === "default") return { ...run, model: this.config.gateModel };
-    // On a second backend: the model it started on, at the prices and under the access programme set now. If the
-    // role has since been moved off that backend, no price is given and the proxy sends nothing.
+    // On a second backend: the model it started on, at the prices, under the access programme and to the regional host
+    // set now. If the role has since been moved off that backend, no price is given and the proxy sends nothing.
     const now = roleBackend(RED_ROLE);
     const same = now?.kind === r.red_backend ? now : null;
-    return { ...run, model: (r.red_model as string | null) ?? undefined, backend: { kind: r.red_backend as SecondBackendKind, price: same?.price ?? null, accessProgram: same?.accessProgram ?? null } };
+    return { ...run, model: (r.red_model as string | null) ?? undefined, backend: { kind: r.red_backend as SecondBackendKind, price: same?.price ?? null, accessProgram: same?.accessProgram ?? null, apiRegion: same?.apiRegion ?? null } };
   }
 
   // ---- the worker ----
