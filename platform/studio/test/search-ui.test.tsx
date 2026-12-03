@@ -19,7 +19,7 @@ const { useMatches } = await import("kbar");
 const { default: KBar, KBarFooter } = await import("@/components/kbar");
 const { default: SearchInput } = await import("@/components/search-input");
 const { default: ResultItem } = await import("@/components/kbar/result-item");
-const { AskAiDialog, AskAiProvider, applyEvent, askAction, historyOf, PANEL_SIZE, stepsLine, useAskAi } = await import("@/components/kbar/ask-ai");
+const { AskAiDialog, AskAiProvider, applyEvent, askAction, COMPOSER_MAX_HEIGHT, historyKey, historyOf, MAX_SAVED_CHATS, PANEL_SIZE, readHistory, savedFrom, stepsLine, useAskAi } = await import("@/components/kbar/ask-ai");
 const { CITE, CITE_TIP } = await import("@/components/kbar/markdown");
 const { searchActions, BROWSE_IDS } = await import("@/components/kbar/actions");
 const { WorkspaceProvider } = await import("@/components/workspace-context");
@@ -98,13 +98,16 @@ const PINNED: Record<string, string[]> = {
   ],
   "components/kbar/ask-ai.tsx": [
     "icon: <IconSparkles className='text-primary size-4' />",
-    "export const PANEL_SIZE = 'h-[60vh] w-[33vw] max-w-none min-w-[22rem] sm:max-w-none max-sm:h-dvh max-sm:w-screen max-sm:min-w-0 max-sm:rounded-none';",
+    "export const PANEL_SIZE = 'h-[80vh] w-[45vw] min-w-[min(32rem,calc(100vw_-_2rem))] max-w-[56rem] sm:max-w-[56rem] max-sm:h-dvh max-sm:w-screen max-sm:min-w-0 max-sm:rounded-none';",
     "<DialogContent className={cn('flex flex-col gap-0 overflow-hidden p-0', PANEL_SIZE)}",
-    "<DialogHeader className='border-b p-4 pr-12'>",
-    "<DialogTitle className='flex items-center gap-2'><IconSparkles className='text-primary size-4' /> Ask AI</DialogTitle>",
+    "<DialogHeader className='h-13 shrink-0 flex-row items-center gap-2 border-b px-4' data-ask-header>",
+    "<DialogTitle className='flex min-w-0 items-center gap-2'><IconSparkles className='text-primary size-4' /> Ask AI</DialogTitle>",
+    "<Button variant='ghost' className='size-8 p-0' data-ask-close><IconX /><span className='sr-only'>Close Ask AI</span></Button>",
     "<div className='relative min-h-0 flex-1'>",
     "className='flex h-full flex-col gap-6 overflow-y-auto p-4' data-ask-messages>",
-    "<form className='flex flex-col gap-1.5 border-t p-3' data-composer",
+    "<form className='flex flex-col gap-1.5 px-4 pt-2 pb-4' data-composer",
+    "<div className='border-border bg-background focus-within:border-ring focus-within:ring-ring/50 dark:bg-input/30 flex items-end gap-2 rounded-3xl border p-1.5 pl-4 shadow-xs transition-[color,box-shadow] focus-within:ring-3' data-composer-box>",
+    "className='disabled:border-muted disabled:bg-muted disabled:text-muted-foreground size-9 shrink-0 rounded-full p-0 disabled:opacity-100'",
     "aria-label='Your question' placeholder={about}",
     "<p className='text-destructive text-sm' role='alert'>{error}</p>",
     "<div className='flex flex-col gap-2' aria-live='polite' aria-busy={streaming} data-answer>",
@@ -570,10 +573,12 @@ describe("the Ask AI panel", () => {
   };
   beforeEach(() => {
     asked = [];
+    // Past conversations are kept in this browser: each test starts with none.
+    window.localStorage.clear();
   });
 
-  it("its size is fixed: 60% of the screen's height and a third of its width, never under 22rem; the whole screen below sm", async () => {
-    expect(PANEL_SIZE).toBe("h-[60vh] w-[33vw] max-w-none min-w-[22rem] sm:max-w-none max-sm:h-dvh max-sm:w-screen max-sm:min-w-0 max-sm:rounded-none");
+  it("its size: 80% of the screen's height and 45% of its width, between 32rem (never past the screen) and 56rem; the whole screen below sm", async () => {
+    expect(PANEL_SIZE).toBe("h-[80vh] w-[45vw] min-w-[min(32rem,calc(100vw_-_2rem))] max-w-[56rem] sm:max-w-[56rem] max-sm:h-dvh max-sm:w-screen max-sm:min-w-0 max-sm:rounded-none");
     stub(() => sse(ANSWER));
     await open();
     const classes = classOf(panel())!.split(" ");
@@ -587,9 +592,9 @@ describe("the Ask AI panel", () => {
     stub(() => sse(ANSWER));
     await open();
     const [header, middle, composer] = [...panel().children];
-    expect(classOf(header)).toBe("flex flex-col gap-2 border-b p-4 pr-12");
+    expect(classOf(header)).toBe("flex h-13 shrink-0 flex-row items-center gap-2 border-b px-4");
     const title = header.querySelector("[data-slot=dialog-title]")!;
-    expect(classOf(title)).toBe("text-base leading-none font-medium flex items-center gap-2");
+    expect(classOf(title)).toBe("text-base leading-none font-medium flex min-w-0 items-center gap-2");
     expect(title.textContent).toBe(" Ask AI");
     expect(classOf(title.querySelector("svg"))).toBe("tabler-icon tabler-icon-sparkles text-primary size-4");
     expect(button("New chat")).toBeTruthy();
@@ -599,20 +604,244 @@ describe("the Ask AI panel", () => {
     // The question field is the panel's last row, outside what scrolls.
     expect(composer.tagName).toBe("FORM");
     expect(composer.hasAttribute("data-composer")).toBe(true);
-    expect(classOf(composer)).toBe("flex flex-col gap-1.5 border-t p-3");
+    expect(classOf(composer)).toBe("flex flex-col gap-1.5 px-4 pt-2 pb-4");
     expect(middle.contains(field())).toBe(false);
     expect(composer.contains(field())).toBe(true);
     expect(field().getAttribute("aria-label")).toBe("Your question");
     expect(field().rows).toBe(1);
     expect(field().maxLength).toBe(400);
     expect(field().placeholder).toBe("Ask about your Mynt data");
-    for (const c of ["max-h-[7.5rem]", "min-h-8", "flex-1", "resize-none", "rounded-lg", "border", "border-border", "bg-transparent"]) expect(classOf(field())!.split(" "), c).toContain(c);
+    // One rounded box holds the field and the round send button; the box shows the focus ring, the field has no border.
+    const box = composer.querySelector("[data-composer-box]")!;
+    for (const c of ["rounded-3xl", "border", "border-border", "focus-within:ring-3", "focus-within:border-ring", "focus-within:ring-ring/50", "dark:bg-input/30", "items-end"]) expect(classOf(box)!.split(" "), c).toContain(c);
+    expect(box.contains(field())).toBe(true);
+    expect(box.lastElementChild).toBe(button("Send question"));
+    for (const c of ["max-h-[9.75rem]", "min-h-9", "flex-1", "resize-none", "border-0", "bg-transparent", "outline-none", "leading-6"]) expect(classOf(field())!.split(" "), c).toContain(c);
     // Every control has its name in words; the close X is named for a screen reader.
-    expect(button("Send")).toBeTruthy();
+    expect(button("Send question")).toBeTruthy();
     const close = panel().querySelector("[data-slot=dialog-close]")!;
-    expect(close.textContent).toBe("Close");
+    expect(close.textContent).toBe("Close Ask AI");
     expect(classOf(close.querySelector("span"))).toBe("sr-only");
     for (const b of panel().querySelectorAll("button")) expect(b.textContent!.trim(), b.outerHTML.slice(0, 80)).not.toBe("");
+  });
+
+  it("the send button is round, an arrow, named 'Send question' with a tooltip of the same words, and muted until there's a question", async () => {
+    stub(() => sse(ANSWER));
+    await open();
+    const send = button("Send question")!;
+    for (const c of ["rounded-full", "size-9", "bg-primary", "text-primary-foreground", "disabled:bg-muted", "disabled:text-muted-foreground"]) expect(classOf(send)!.split(" "), c).toContain(c);
+    expect(send.querySelector("svg")!.getAttribute("class")).toContain("lucide-arrow-up");
+    expect(send.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
+    expect(classOf(send.querySelector("span"))).toBe("sr-only");
+    expect(send.type).toBe("submit");
+    // Empty, or too short to be a question: off.
+    expect(send.disabled).toBe(true);
+    await typeIn("hi");
+    expect(button("Send question")!.disabled).toBe(true);
+    await typeIn("Which builds failed?");
+    expect(button("Send question")!.disabled).toBe(false);
+    // Its tooltip says the same, on keyboard focus as on hover.
+    await act(async () => {
+      fireEvent.focus(button("Send question")!);
+    });
+    await waitFor(() => expect(document.querySelector("[data-slot=tooltip-content]")?.textContent).toContain("Send question"));
+  });
+
+  it("while an answer is coming the same round button is 'Stop answering', with a square, and it's never off", async () => {
+    const s = live();
+    stub(() => s.res);
+    await open();
+    expect(button("Send question")).toBeUndefined();
+    const stop = button("Stop answering")!;
+    expect(stop.disabled).toBe(false);
+    expect(stop.type).toBe("button");
+    expect(classOf(stop)!.split(" ")).toContain("rounded-full");
+    expect(stop.querySelector("svg")!.getAttribute("class")).toContain("lucide-square");
+    await act(async () => {
+      fireEvent.focus(stop);
+    });
+    await waitFor(() => expect(document.querySelector("[data-slot=tooltip-content]")?.textContent).toContain("Stop answering"));
+    await act(async () => {
+      fireEvent.click(stop);
+    });
+    await act(async () => undefined);
+    expect(button("Send question")).toBeTruthy();
+  });
+
+  it("Enter sends and keeps focus in the field; Shift+Enter is left to make a new line", async () => {
+    stub(() => sse(ANSWER));
+    await open();
+    await typeIn("Which builds failed?");
+    // Shift+Enter: not taken (the browser adds the line), nothing asked.
+    let shift = true;
+    await act(async () => {
+      shift = fireEvent.keyDown(field(), { key: "Enter", shiftKey: true });
+    });
+    expect(shift).toBe(true);
+    expect(asked).toHaveLength(1);
+    await typeIn("Which builds failed?\nAnd why?");
+    // Enter: taken, and the question is asked with its new line.
+    let plain = true;
+    await act(async () => {
+      plain = fireEvent.keyDown(field(), { key: "Enter" });
+    });
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(plain).toBe(false);
+    expect(asked).toHaveLength(2);
+    // questionFrom (lib/ask-answer.ts) folds the new line into a space before it is asked.
+    expect(asked[1].body.question).toBe("Which builds failed? And why?");
+    expect(field().value).toBe("");
+    expect(document.activeElement).toBe(field());
+    // Sent with the button: focus comes back to the field too.
+    await typeIn("Which members are admins?");
+    await act(async () => {
+      fireEvent.click(button("Send question")!);
+    });
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(asked).toHaveLength(3);
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("the field grows with what's typed, from one line to six, then scrolls inside", async () => {
+    stub(() => sse(ANSWER));
+    await open();
+    // jsdom lays nothing out: the field's content height is given.
+    let content = 36;
+    Object.defineProperty(field(), "scrollHeight", { configurable: true, get: () => content });
+    await typeIn("Which builds failed?");
+    expect(field().style.height).toBe("36px");
+    expect(field().style.overflowY).toBe("hidden");
+    content = 108; // four lines
+    await typeIn("Which builds failed?\nAnd why?\nAnd when?\nAnd who?");
+    expect(field().style.height).toBe("108px");
+    expect(field().style.overflowY).toBe("hidden");
+    content = 300; // past six lines
+    await typeIn("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten");
+    expect(COMPOSER_MAX_HEIGHT).toBe(156);
+    expect(field().style.height).toBe("156px");
+    expect(field().style.overflowY).toBe("auto");
+    // Sent: back to one line.
+    content = 36;
+    await press({ key: "Enter" });
+    expect(field().style.height).toBe("36px");
+  });
+
+  it("its header is one row: the title on the left; History, New chat and the X on the right, in that order, all 32px high", async () => {
+    stub(() => sse(ANSWER));
+    await open();
+    const header = panel().querySelector("[data-ask-header]")!;
+    expect(header).toBe(panel().firstElementChild);
+    const controls = [...header.querySelectorAll("button")];
+    expect(controls.map((b) => b.textContent!.trim())).toEqual(["History", "New chat", "Close Ask AI"]);
+    // All three in one group after the title, each 32px high (h-8 or size-8), ghost, with a 16px icon.
+    expect(new Set(controls.map((b) => b.parentElement))).toEqual(new Set([controls[0].parentElement]));
+    for (const b of controls) {
+      const c = classOf(b)!.split(" ");
+      expect(c.includes("h-8") || c.includes("size-8"), b.textContent!).toBe(true);
+      expect(c, b.textContent!).toContain("hover:bg-muted");
+      expect(b.querySelector("svg"), b.textContent!).not.toBeNull();
+    }
+    // History and New chat say what they do; the X is named for a screen reader and sits in the row, not in a corner.
+    expect(classOf(controls[2].querySelector("span"))).toBe("sr-only");
+    expect(controls[2].getAttribute("data-slot")).toBe("dialog-close");
+    expect(classOf(controls[2])).not.toContain("absolute");
+    expect(panel().querySelectorAll("[data-slot=dialog-close]")).toHaveLength(1);
+    expect(controls[0].getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("Escape closes the panel and focus goes back to the header's search", async () => {
+    stub(() => sse(ANSWER));
+    const trigger = document.createElement("button");
+    trigger.setAttribute("data-search-trigger", "");
+    // jsdom lays nothing out: this one is the search box on screen.
+    trigger.getClientRects = () => [{}] as unknown as DOMRectList;
+    document.body.appendChild(trigger);
+    try {
+      await open();
+      expect(document.activeElement).toBe(field());
+      await act(async () => {
+        fireEvent.keyDown(field(), { key: "Escape" });
+      });
+      await waitFor(() => expect(document.querySelector("[data-slot=dialog-content]")).toBeNull());
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      trigger.remove();
+    }
+  });
+
+  it("History: an answered conversation is kept in this browser, listed by its first question, reopened to carry on, and cleared", async () => {
+    stub(() => sse(ANSWER));
+    await open();
+    const kept = JSON.parse(window.localStorage.getItem(historyKey("studio"))!);
+    expect(kept).toHaveLength(1);
+    expect(kept[0].title).toBe("Which apps do I have?");
+    expect(kept[0].turns).toHaveLength(1);
+    expect(kept[0].turns[0]).toMatchObject({ question: "Which apps do I have?", answer: TEXT, model: "claude-opus-5-5", covered: true });
+    expect(kept[0].turns[0].sources).toHaveLength(3);
+    // Steps (the model's thinking, the reads' results) are not kept.
+    expect(JSON.stringify(kept)).not.toContain("The user wants their apps.");
+    // A new chat: the first stays in the history.
+    await act(async () => {
+      fireEvent.click(button("New chat")!);
+    });
+    expect(panel().querySelectorAll("[data-turn]")).toHaveLength(0);
+    await act(async () => {
+      fireEvent.click(button("History")!);
+    });
+    expect(button("History")!.getAttribute("aria-expanded")).toBe("true");
+    const list = panel().querySelector("[data-ask-history]")!;
+    expect(panel().querySelector("[data-ask-messages]")).toBeNull();
+    const items = [...list.querySelectorAll("[data-saved-chat]")];
+    expect(items).toHaveLength(1);
+    expect(items[0].textContent).toContain("Which apps do I have?");
+    // Reopened: the answer and its sources are back, and a follow-up carries the conversation.
+    await act(async () => {
+      fireEvent.click(items[0]);
+    });
+    expect(panel().querySelector("[data-ask-history]")).toBeNull();
+    const turn = panel().querySelector("[data-turn]")!;
+    expect(turn.querySelector("[data-question]")!.textContent).toBe("Which apps do I have?");
+    expect(turn.querySelector("[data-answer]")!.textContent).toContain("You have one app, Round-up savings");
+    expect(turn.querySelectorAll("[data-sources] li")).toHaveLength(3);
+    await typeIn("What stage is it in?");
+    await press({ key: "Enter" });
+    expect(asked[1].body).toEqual({ question: "What stage is it in?", history: [{ role: "user", text: "Which apps do I have?" }, { role: "assistant", text: TEXT }] });
+    // Still one conversation, now of two answers.
+    const after = JSON.parse(window.localStorage.getItem(historyKey("studio"))!);
+    expect(after).toHaveLength(1);
+    expect(after[0].turns).toHaveLength(2);
+    // Clear history: none kept, none listed.
+    await act(async () => {
+      fireEvent.click(button("History")!);
+    });
+    await act(async () => {
+      fireEvent.click(button("Clear history")!);
+    });
+    expect(window.localStorage.getItem(historyKey("studio"))).toBeNull();
+    expect(panel().querySelector("[data-ask-history]")!.textContent).toContain("No past conversations yet");
+    expect(button("Clear history")).toBeUndefined();
+  });
+
+  it("what is kept is scrubbed, answered turns only, capped at 20 conversations; a broken store reads as none", async () => {
+    const done = (answer: string) => ({ answer, covered: true, sources: [], model: "m", reason: null });
+    const turn = (id: number, question: string, extra: object) => ({ id, question, text: "", steps: [], sources: [], done: null, error: null, stopped: false, streaming: false, ...extra });
+    const saved = savedFrom("c1", [
+      turn(1, "My key is Bearer abcdefghijklmnopqrstuvwx, why?", { done: done("It is Bearer abcdefghijklmnopqrstuvwx.") }),
+      turn(2, "Stopped one", { stopped: true, done: done("partial") }),
+      turn(3, "Failed one", { error: "No answer" }),
+    ] as never)!;
+    expect(saved.turns).toHaveLength(1);
+    expect(JSON.stringify(saved)).not.toContain("abcdefghijklmnop");
+    expect(saved.title).toContain("[hidden]");
+    expect(savedFrom("c2", [turn(1, "Failed", { error: "x" })] as never)).toBeNull();
+    // Capped: the store never holds more than 20.
+    window.localStorage.setItem(historyKey("studio"), JSON.stringify(Array.from({ length: 25 }, (_, i) => ({ id: `c${i}`, title: `Q${i}`, at: new Date().toISOString(), turns: [] }))));
+    expect(readHistory("studio")).toHaveLength(MAX_SAVED_CHATS);
+    expect(MAX_SAVED_CHATS).toBe(20);
+    window.localStorage.setItem(historyKey("studio"), "{not json");
+    expect(readHistory("studio")).toEqual([]);
   });
 
   it("opens with the question already asked, and shows the answer under its steps on one line", async () => {
@@ -722,11 +951,11 @@ describe("the Ask AI panel", () => {
     expect(document.activeElement).toBe(field());
     // Too short to be a question: Send is off, and Enter asks nothing.
     await typeIn("hi");
-    expect(button("Send")!.disabled).toBe(true);
+    expect(button("Send question")!.disabled).toBe(true);
     await press({ key: "Enter" });
     expect(asked).toHaveLength(1);
     await typeIn("What stage is it in?");
-    expect(button("Send")!.disabled).toBe(false);
+    expect(button("Send question")!.disabled).toBe(false);
     await press({ key: "Enter", shiftKey: true });
     expect(asked).toHaveLength(1);
     expect(field().value).toBe("What stage is it in?");
@@ -755,7 +984,7 @@ describe("the Ask AI panel", () => {
     expect(panel().querySelector("[data-composer]")!.textContent).not.toContain("/400");
     await typeIn(`why ${"x".repeat(360)}`);
     expect(panel().querySelector("[data-composer]")!.textContent).toContain("364/400");
-    expect(button("Send")!.type).toBe("submit");
+    expect(button("Send question")!.type).toBe("submit");
     await act(async () => {
       fireEvent.submit(panel().querySelector("[data-composer]")!);
     });
@@ -769,8 +998,8 @@ describe("the Ask AI panel", () => {
     await open();
     const line = () => panel().querySelector("[data-steps] button")!.textContent!.trim();
     expect(line()).toBe("Working…");
-    expect(button("Stop")).toBeTruthy();
-    expect(button("Send")).toBeUndefined();
+    expect(button("Stop answering")).toBeTruthy();
+    expect(button("Send question")).toBeUndefined();
     await s.write({ type: "reasoning", id: "r1", text: "Looking." });
     expect(line()).toBe("Thinking…");
     await s.write({ type: "tool_start", id: "s1", tool: "list_my_apps", label: "Read apps and their stages", args: "" });
@@ -787,11 +1016,11 @@ describe("the Ask AI panel", () => {
     await press({ key: "Enter" });
     expect(asked).toHaveLength(1);
     await act(async () => {
-      fireEvent.click(button("Stop")!);
+      fireEvent.click(button("Stop answering")!);
     });
     await act(async () => undefined);
-    expect(button("Stop")).toBeUndefined();
-    expect(button("Send")).toBeTruthy();
+    expect(button("Stop answering")).toBeUndefined();
+    expect(button("Send question")).toBeTruthy();
     expect(panel().querySelector("[data-answer]")!.textContent).toBe("You haveStopped.");
     expect(line()).toBe("Used 1 read");
     // A stopped answer isn't part of what a follow-up carries.

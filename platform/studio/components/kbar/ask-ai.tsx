@@ -1,23 +1,26 @@
 'use client';
 // "Ask AI" from the Cmd+K bar: with a question of a few words typed, the first result asks Mynt's own data (POST
-// /api/ask in Studio, /api/admin/ask in the platform admin; lib/ask-server.ts). It opens a conversation panel of a
-// fixed size: a header (New chat, close), the messages, which scroll, and the question field pinned at its foot.
-// Each answer streams in as the model writes it (server-sent events), under the steps that led to it (the model's
-// thinking and each read, on one line that opens into the list), with numbered citation chips that open the cited
-// record, its sources, and Copy answer / Ask again. Follow-ups are answered with the conversation so far. The
-// conversation is kept in memory for the visit only.
+// /api/ask in Studio, /api/admin/ask in the platform admin; lib/ask-server.ts). It opens a conversation panel sized
+// to the screen (PANEL_SIZE): a header row (History, New chat, close), the messages, which scroll, and the question field
+// pinned at its foot. Each answer streams in as the model writes it (server-sent events), under the steps that led to it
+// (the model's thinking and each read, on one line that opens into the list), with numbered citation chips that open the
+// cited record, its sources, and Copy answer / Ask again. Follow-ups are answered with the conversation so far. Answered
+// conversations are kept in this browser (localStorage, the last 20, scrubbed, without their steps) for History.
 import { useKBar, useRegisterActions } from 'kbar';
 import Link from 'next/link';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { IconArrowDown, IconArrowUp, IconChevronRight, IconCopy, IconPlayerStop, IconPlus, IconRefresh, IconSparkles } from '@tabler/icons-react';
+import { IconArrowDown, IconChevronRight, IconCopy, IconHistory, IconPlus, IconRefresh, IconSparkles, IconTrash, IconX } from '@tabler/icons-react';
+import { ArrowUp, Square } from 'lucide-react';
 import { Markdown, readTime } from './markdown';
-import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Spinner } from './ui';
+import { Button, Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle, Spinner } from './ui';
 import { useAskStatus } from './sources';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { askErrorText } from '@/lib/ask-client';
 import {
   ASK_URL, askable, linked, MAX_ASK_QUESTION, questionFrom, seconds, UNAVAILABLE, UNCITED,
   type AskAnswer, type AskArea, type AskSource, type AskStreamEvent, type AskTurn
 } from '@/lib/ask-answer';
+import { scrubText } from '@/lib/scrub';
 import { cn } from '@/lib/utils';
 
 // ---------- the conversation ----------
@@ -62,12 +65,77 @@ export const historyOf = (turns: Turn[]): AskTurn[] =>
 
 let nextTurn = 1;
 
+// ---------- past conversations, kept in this browser ----------
+
+/** An answered turn as it is kept: what the panel showed of it (its question, answer and sources), scrubbed again. */
+export interface SavedTurn { question: string; answer: string; sources: AskSource[]; model: string | null; covered: boolean | null; uncited?: boolean }
+/** A past conversation: titled by its first question, with when it was last answered. */
+export interface SavedChat { id: string; title: string; at: string; turns: SavedTurn[] }
+
+/** Where this browser keeps the panel's past conversations (one list per area), and how many it keeps. */
+export const historyKey = (area: AskArea) => `mynt:ask-ai:history:${area}`;
+export const MAX_SAVED_CHATS = 20;
+const TITLE_LENGTH = 80;
+
+/** The past conversations kept in this browser, newest first; none when storage is off or what's there isn't a list. */
+export function readHistory(area: AskArea): SavedChat[] {
+  try {
+    const list = JSON.parse(window.localStorage.getItem(historyKey(area)) ?? '[]') as unknown;
+    if (!Array.isArray(list)) return [];
+    return list.filter((c): c is SavedChat => Boolean(c) && typeof c.id === 'string' && typeof c.title === 'string' && typeof c.at === 'string' && Array.isArray(c.turns)).slice(0, MAX_SAVED_CHATS);
+  } catch {
+    return [];
+  }
+}
+function writeHistory(area: AskArea, list: SavedChat[]) {
+  try {
+    if (list.length) window.localStorage.setItem(historyKey(area), JSON.stringify(list.slice(0, MAX_SAVED_CHATS)));
+    else window.localStorage.removeItem(historyKey(area));
+  } catch {
+    // Storage off or full: the conversation just isn't kept.
+  }
+}
+
+/** A conversation as it is kept: its answered turns only (no steps, nothing stopped or failed), each scrubbed. Null with none. */
+export function savedFrom(id: string, turns: Turn[], at = new Date()): SavedChat | null {
+  const kept = turns.flatMap((t): SavedTurn[] => (t.done?.answer && !t.stopped && !t.error
+    ? [{ question: scrubText(t.question), answer: scrubText(t.done.answer), sources: t.done.sources.map((s) => ({ ...s, title: scrubText(s.title) })), model: t.done.model, covered: t.done.covered, uncited: t.done.uncited }]
+    : []));
+  if (!kept.length) return null;
+  const title = kept[0].question.replace(/\s+/g, ' ').trim();
+  return { id, title: title.length > TITLE_LENGTH ? `${title.slice(0, TITLE_LENGTH - 1)}…` : title, at: at.toISOString(), turns: kept };
+}
+
+/** A kept conversation's turns, as the panel shows them again. */
+const turnsFrom = (chat: SavedChat): Turn[] =>
+  chat.turns.map((s) => ({
+    id: nextTurn++, question: s.question, text: s.answer, steps: [], sources: s.sources, error: null, stopped: false, streaming: false,
+    done: { answer: s.answer, covered: s.covered, sources: s.sources, model: s.model, reason: null, uncited: s.uncited }
+  }));
+
+const newChatId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
 /** The conversation: its turns, asking (a follow-up carries the turns before it), stopping, asking a turn again and starting over. */
 export function useConversation(area: AskArea) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const live = useRef<Turn[]>([]);
   const ctl = useRef<AbortController | null>(null);
   const set = useCallback((next: Turn[]) => { live.current = next; setTurns(next); }, []);
+  // Past conversations: read once the page is in the browser; this one is kept each time an answer ends.
+  const chatId = useRef(newChatId());
+  const [history, setHistory] = useState<SavedChat[]>([]);
+  useEffect(() => { setHistory(readHistory(area)); }, [area]);
+  useEffect(() => {
+    if (turns.some((t) => t.streaming)) return;
+    const chat = savedFrom(chatId.current, turns);
+    if (!chat) return;
+    const before = readHistory(area);
+    const same = before.find((c) => c.id === chat.id);
+    if (same && JSON.stringify(same.turns) === JSON.stringify(chat.turns)) return;
+    const next = [chat, ...before.filter((c) => c.id !== chat.id)].slice(0, MAX_SAVED_CHATS);
+    writeHistory(area, next);
+    setHistory(next);
+  }, [area, turns]);
   const patch = useCallback((id: number, f: (t: Turn) => Turn) => set(live.current.map((t) => (t.id === id ? f(t) : t))), [set]);
 
   const run = useCallback((question: string, before: Turn[]) => {
@@ -115,13 +183,24 @@ export function useConversation(area: AskArea) {
     ctl.current?.abort();
     set(live.current.map((t) => (t.streaming ? { ...t, streaming: false, stopped: true } : t)));
   }, [set]);
-  const clear = useCallback(() => { ctl.current?.abort(); set([]); }, [set]);
+  /** A new chat: the one shown stays in the history (when it was answered), and the next answer starts another. */
+  const clear = useCallback(() => { ctl.current?.abort(); chatId.current = newChatId(); set([]); }, [set]);
   /** Asks a turn's question again, in place of that turn and what followed it. */
   const again = useCallback((id: number) => {
     const i = live.current.findIndex((t) => t.id === id);
     if (i >= 0) run(live.current[i].question, live.current.slice(0, i));
   }, [run]);
-  return { turns, ask, stop, clear, again, streaming: turns.some((t) => t.streaming) };
+  /** Shows a past conversation again; a follow-up carries on from it. */
+  const reopen = useCallback((id: string) => {
+    const chat = readHistory(area).find((c) => c.id === id);
+    if (!chat) return;
+    ctl.current?.abort();
+    chatId.current = chat.id;
+    set(turnsFrom(chat));
+  }, [area, set]);
+  /** Forgets every past conversation in this browser (the one shown stays on screen, and is kept again if followed up). */
+  const clearHistory = useCallback(() => { writeHistory(area, []); setHistory([]); chatId.current = newChatId(); }, [area]);
+  return { turns, ask, stop, clear, again, history, reopen, clearHistory, streaming: turns.some((t) => t.streaming) };
 }
 export type Conversation = ReturnType<typeof useConversation>;
 
@@ -182,8 +261,20 @@ const WHAT: Record<AskArea, { about: string; empty: string; from: string }> = {
   admin: { about: 'Ask about Mynt', empty: 'Ask about workspaces, regulated firms, vendors, risks or the audit trail.', from: "AI summary from Mynt's data" }
 };
 
-/** The panel's size: fixed at 60% of the screen's height and a third of its width (never under 22rem); the whole screen below the sm breakpoint. */
-export const PANEL_SIZE = 'h-[60vh] w-[33vw] max-w-none min-w-[22rem] sm:max-w-none max-sm:h-dvh max-sm:w-screen max-sm:min-w-0 max-sm:rounded-none';
+const HISTORY_ID = 'ask-ai-history';
+/** When a past conversation was last answered: the time today, else the day and time. */
+export const savedWhen = (iso: string, now = new Date()) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+};
+
+/**
+ * The panel's size: 80% of the screen's height and 45% of its width, never under 32rem (nor wider than the screen less
+ * 2rem) and never over 56rem; the whole screen below the sm breakpoint.
+ */
+export const PANEL_SIZE = 'h-[80vh] w-[45vw] min-w-[min(32rem,calc(100vw_-_2rem))] max-w-[56rem] sm:max-w-[56rem] max-sm:h-dvh max-sm:w-screen max-sm:min-w-0 max-sm:rounded-none';
 
 /** A turn's steps on one line: what it's doing now, then what it took. Null when there's nothing to say. */
 export function stepsLine(t: Turn): string | null {
@@ -312,16 +403,23 @@ function Answer({ turn, what, last, onAgain }: { turn: Turn; what: typeof WHAT[A
   );
 }
 
-/** The question field, pinned at the panel's foot: Enter sends, Shift+Enter starts a new line; Stop while an answer is coming. */
+/** The composer's tallest, in px: six lines of 1.5rem and its padding (max-h-[9.75rem]); past it, the field scrolls inside. */
+export const COMPOSER_MAX_HEIGHT = 156;
+
+/**
+ * The question field, pinned at the panel's foot: one rounded box holding a field that grows from one line to six and a
+ * round send button at its bottom right (a round Stop while an answer is coming). Enter sends, Shift+Enter starts a new line.
+ */
 function Composer({ about, streaming, onSend, onStop, focusKey }: { about: string; streaming: boolean; onSend: (q: string) => void; onStop: () => void; focusKey: unknown }) {
   const [value, setValue] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
-  // It grows with what's typed, to five lines.
+  // It grows with what's typed, to six lines; past them it scrolls inside.
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT)}px`;
+    el.style.overflowY = el.scrollHeight > COMPOSER_MAX_HEIGHT ? 'auto' : 'hidden';
   }, [value]);
   // The field takes focus when the panel opens, and again when an answer ends.
   useEffect(() => { if (!streaming) ref.current?.focus(); }, [streaming, focusKey]);
@@ -330,29 +428,50 @@ function Composer({ about, streaming, onSend, onStop, focusKey }: { about: strin
     if (!ready) return;
     onSend(value);
     setValue('');
+    ref.current?.focus();
   };
+  // One button, so focus isn't lost when Send turns into Stop. Its name is in words for a screen reader and its tooltip.
+  const name = streaming ? 'Stop answering' : 'Send question';
   return (
-    <form className='flex flex-col gap-1.5 border-t p-3' data-composer onSubmit={(e) => { e.preventDefault(); send(); }}>
-      <div className='flex items-end gap-2'>
+    <form className='flex flex-col gap-1.5 px-4 pt-2 pb-4' data-composer onSubmit={(e) => { e.preventDefault(); send(); }}>
+      <div className='border-border bg-background focus-within:border-ring focus-within:ring-ring/50 dark:bg-input/30 flex items-end gap-2 rounded-3xl border p-1.5 pl-4 shadow-xs transition-[color,box-shadow] focus-within:ring-3' data-composer-box>
         <textarea
           ref={ref} name='question' rows={1} value={value} maxLength={MAX_ASK_QUESTION} aria-label='Your question' placeholder={about}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
-          className='border-border placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 max-h-[7.5rem] min-h-8 w-full min-w-0 flex-1 resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-base leading-5 transition-colors outline-none focus-visible:ring-3 md:text-sm'
+          className='placeholder:text-muted-foreground max-h-[9.75rem] min-h-9 w-full min-w-0 flex-1 resize-none border-0 bg-transparent py-1.5 text-base leading-6 outline-none md:text-sm md:leading-6'
         />
-        {streaming
-          ? <Button type='button' variant='outline' onClick={onStop}><IconPlayerStop /> Stop</Button>
-          : <Button type='submit' disabled={!ready}><IconArrowUp /> Send</Button>}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type={streaming ? 'button' : 'submit'} disabled={!streaming && !ready} onClick={streaming ? onStop : undefined} data-send={streaming ? 'stop' : 'send'}
+              className='disabled:border-muted disabled:bg-muted disabled:text-muted-foreground size-9 shrink-0 rounded-full p-0 disabled:opacity-100'
+            >
+              {streaming ? <Square className='size-3.5 fill-current' aria-hidden /> : <ArrowUp className='size-[1.125rem]' aria-hidden />}
+              <span className='sr-only'>{name}</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side='top'>{name}</TooltipContent>
+        </Tooltip>
       </div>
-      {value.length >= MAX_ASK_QUESTION - 50 && <span className='text-muted-foreground self-end text-xs tabular-nums' aria-live='polite'>{value.length}/{MAX_ASK_QUESTION}</span>}
+      {value.length >= MAX_ASK_QUESTION - 50 && <span className='text-muted-foreground self-end px-3 text-xs tabular-nums' aria-live='polite'>{value.length}/{MAX_ASK_QUESTION}</span>}
     </form>
   );
 }
 
 export function AskAiDialog({ area, open, onOpenChange, conversation }: { area: AskArea; open: boolean; onOpenChange: (open: boolean) => void; conversation: Conversation }) {
-  const { turns, ask, stop, clear, again, streaming } = conversation;
+  const { turns, ask, stop, clear, again, history, reopen, clearHistory, streaming } = conversation;
   const what = WHAT[area];
   const close = () => onOpenChange(false);
+  // History takes the messages' place until a past conversation is picked, or it's closed again.
+  const [showHistory, setShowHistory] = useState(false);
+  // Closed (Escape, the X, or a click outside): focus goes back to the header's search, which is what opened the bar.
+  const onCloseAutoFocus = (e: Event) => {
+    const trigger = [...document.querySelectorAll<HTMLElement>('[data-search-trigger]')].find((el) => el.getClientRects().length > 0);
+    if (!trigger) return;
+    e.preventDefault();
+    trigger.focus();
+  };
   // A link in an answer or its sources opens the page: the panel goes away (the conversation stays).
   const onLinkClick = (e: React.MouseEvent) => { if ((e.target as HTMLElement).closest('a')) close(); };
 
@@ -375,25 +494,55 @@ export function AskAiDialog({ area, open, onOpenChange, conversation }: { area: 
   useEffect(() => {
     const el = scroller.current;
     if (el && stuck.current) el.scrollTop = el.scrollHeight;
-  }, [turns, open]);
+  }, [turns, open, showHistory]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn('flex flex-col gap-0 overflow-hidden p-0', PANEL_SIZE)} aria-describedby={undefined} data-ask-panel={area}>
-        <DialogHeader className='border-b p-4 pr-12'>
-          <div className='flex items-center gap-2'>
-            <DialogTitle className='flex items-center gap-2'><IconSparkles className='text-primary size-4' /> Ask AI</DialogTitle>
-            <Button variant='ghost' size='sm' className='ml-auto' disabled={!turns.length} onClick={() => { clear(); toLatest(); }}><IconPlus /> New chat</Button>
+      <DialogContent className={cn('flex flex-col gap-0 overflow-hidden p-0', PANEL_SIZE)} showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus} aria-describedby={undefined} data-ask-panel={area}>
+        <DialogHeader className='h-13 shrink-0 flex-row items-center gap-2 border-b px-4' data-ask-header>
+          <DialogTitle className='flex min-w-0 items-center gap-2'><IconSparkles className='text-primary size-4' /> Ask AI</DialogTitle>
+          <div className='ml-auto flex items-center gap-2'>
+            <Button variant='ghost' aria-expanded={showHistory} aria-controls={HISTORY_ID} onClick={() => setShowHistory((v) => !v)} data-ask-history-toggle><IconHistory /> History</Button>
+            <Button variant='ghost' disabled={!turns.length} onClick={() => { clear(); setShowHistory(false); toLatest(); }}><IconPlus /> New chat</Button>
+            <DialogClose asChild>
+              <Button variant='ghost' className='size-8 p-0' data-ask-close><IconX /><span className='sr-only'>Close Ask AI</span></Button>
+            </DialogClose>
           </div>
         </DialogHeader>
 
         <div className='relative min-h-0 flex-1'>
-          <div ref={scroller} onScroll={onScroll} onClick={onLinkClick} className='flex h-full flex-col gap-6 overflow-y-auto p-4' data-ask-messages>
-            {turns.length === 0
-              ? <p className='text-muted-foreground m-auto max-w-xs text-center text-sm'>{what.empty}</p>
-              : turns.map((t, i) => <Answer key={t.id} turn={t} what={what} last={i === turns.length - 1} onAgain={() => { again(t.id); toLatest(); }} />)}
-          </div>
-          {away && (
+          {showHistory ? (
+            <div id={HISTORY_ID} className='flex h-full flex-col gap-3 overflow-y-auto p-4' data-ask-history>
+              <span className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>Past conversations in this browser</span>
+              {history.length === 0 ? (
+                <p className='text-muted-foreground m-auto max-w-xs text-center text-sm'>No past conversations yet. Answered ones are kept here, in this browser.</p>
+              ) : (
+                <>
+                  <ul className='flex flex-col gap-1'>
+                    {history.map((c) => (
+                      <li key={c.id}>
+                        <button
+                          type='button' onClick={() => { reopen(c.id); setShowHistory(false); toLatest(); }} data-saved-chat={c.id}
+                          className='hover:bg-muted focus-visible:ring-ring/50 flex w-full items-baseline gap-3 rounded-lg px-3 py-2 text-left text-sm outline-none focus-visible:ring-3'
+                        >
+                          <span className='min-w-0 flex-1 truncate'>{c.title}</span>
+                          <span className='text-muted-foreground shrink-0 text-xs tabular-nums'>{savedWhen(c.at)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <Button variant='ghost' size='sm' className='self-start' onClick={clearHistory}><IconTrash /> Clear history</Button>
+                </>
+              )}
+            </div>
+          ) : (
+            <div ref={scroller} onScroll={onScroll} onClick={onLinkClick} className='flex h-full flex-col gap-6 overflow-y-auto p-4' data-ask-messages>
+              {turns.length === 0
+                ? <p className='text-muted-foreground m-auto max-w-xs text-center text-sm'>{what.empty}</p>
+                : turns.map((t, i) => <Answer key={t.id} turn={t} what={what} last={i === turns.length - 1} onAgain={() => { again(t.id); toLatest(); }} />)}
+            </div>
+          )}
+          {away && !showHistory && (
             <Button variant='outline' size='sm' className='absolute bottom-2 left-1/2 -translate-x-1/2 shadow-sm' onClick={toLatest}><IconArrowDown /> Jump to latest</Button>
           )}
         </div>
