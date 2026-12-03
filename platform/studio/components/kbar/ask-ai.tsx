@@ -355,7 +355,7 @@ function Answer({ turn, what, last, onAgain }: { turn: Turn; what: typeof WHAT[A
   };
   return (
     <div className='flex flex-col gap-3' data-turn={turn.id}>
-      <p className='bg-muted text-foreground max-w-[85%] self-end rounded-lg px-3 py-2 text-sm break-words whitespace-pre-wrap' data-question>{turn.question}</p>
+      <p className='border border-primary/20 bg-primary/10 text-foreground max-w-[85%] self-end rounded-2xl rounded-br-md px-3.5 py-2 text-sm break-words whitespace-pre-wrap' data-question>{turn.question}</p>
       <Steps turn={turn} />
       {error ? (
         <p className='text-destructive text-sm' role='alert'>{error}</p>
