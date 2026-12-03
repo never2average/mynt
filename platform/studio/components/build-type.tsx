@@ -35,7 +35,7 @@ export const BUILD_TYPE_ICONS: Record<BuildType, LucideIcon> = { app: AppWindow,
 
 // ---- the composer's Type dropdown ----
 
-/** "Type: App ▾": a labelled button opening the three choices as a radio group, each with what it is. */
+/** "App ▾" (read out as "Type: App"): a labelled button opening the three choices as a radio group, each with what it is. */
 export function TypeMenu({ type, onType }: { type: BuildType; onType: (t: BuildType) => void }) {
   const Current = BUILD_TYPE_ICONS[type]
   return (
@@ -44,26 +44,41 @@ export function TypeMenu({ type, onType }: { type: BuildType; onType: (t: BuildT
         <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 gap-1.5" aria-label={`Type: ${BUILD_TYPE_LABELS[type]}`} data-type-trigger data-type={type}>
           <Current aria-hidden />
           <span className="text-xs" data-type-label>
-            Type: {BUILD_TYPE_LABELS[type]}
+            {BUILD_TYPE_LABELS[type]}
           </span>
           <ChevronDown className="size-3.5 opacity-60" aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-80" data-type-menu>
-        <DropdownMenuRadioGroup value={type} onValueChange={(v) => isBuildType(v) && v !== type && onType(v)} aria-label="What to build">
+      <DropdownMenuContent align="start" sideOffset={6} className="w-[22rem] p-1.5" data-type-menu>
+        <p className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">What are you building?</p>
+        <DropdownMenuRadioGroup value={type} onValueChange={(v) => isBuildType(v) && v !== type && onType(v)} aria-label="What to build" className="flex flex-col gap-0.5">
           {BUILD_TYPES.map((t) => {
             const Icon = BUILD_TYPE_ICONS[t]
+            const picked = t === type
             return (
-              <DropdownMenuRadioItem key={t} value={t} className="items-start" data-type-option={t}>
-                <Icon className="mt-0.5 size-4 text-muted-foreground" aria-hidden />
-                <span className="flex min-w-0 flex-col">
-                  <span className="font-medium" data-type-option-label>
+              // One tile per choice: its icon, its name and what it is, and a tick on the one picked. The radio dot the
+              // menu draws by default is hidden; the item keeps its radio role and checked state for screen readers.
+              <DropdownMenuRadioItem
+                key={t}
+                value={t}
+                className="items-center gap-3 rounded-md px-2 py-2 pl-2 data-[state=checked]:bg-accent/60 [&>span:first-child]:hidden"
+                data-type-option={t}
+              >
+                <span
+                  className={`flex size-9 shrink-0 items-center justify-center rounded-md border ${picked ? "border-primary/40 bg-primary/10 text-primary" : "bg-muted/50 text-muted-foreground"}`}
+                  aria-hidden
+                >
+                  <Icon className="size-4" />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="text-sm leading-tight font-medium" data-type-option-label>
                     {BUILD_TYPE_LABELS[t]}
                   </span>
-                  <span className="text-xs whitespace-normal text-muted-foreground" data-type-option-description>
+                  <span className="text-xs leading-snug whitespace-normal text-muted-foreground" data-type-option-description>
                     {BUILD_TYPE_DESCRIPTIONS[t]}
                   </span>
                 </span>
+                {picked ? <Check className="size-4 shrink-0 text-primary" aria-hidden /> : <span className="size-4 shrink-0" aria-hidden />}
               </DropdownMenuRadioItem>
             )
           })}
