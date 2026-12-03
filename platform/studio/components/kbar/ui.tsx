@@ -162,4 +162,9 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
   );
 }
 
-export { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, Kbd, Spinner };
+/** Closes the dialog: for a dialog that draws its own close button in place of the corner X (showCloseButton={false}). */
+function DialogClose({ ...props }: React.ComponentProps<typeof DialogPrimitive.Close>) {
+  return <DialogPrimitive.Close data-slot='dialog-close' {...props} />;
+}
+
+export { Button, Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle, Input, Kbd, Spinner };
