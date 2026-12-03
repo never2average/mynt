@@ -743,6 +743,7 @@ The settings that aren't secrets (`core/src/platform-settings.ts`), one row each
 | `RED_TEAM_OUTPUT_USD_PER_MTOK` | Not set | A number from 0.0001 to 10000 |
 | `RED_TEAM_CACHED_INPUT_USD_PER_MTOK` | Not set | A number from 0.0001 to 10000 |
 | `RED_TEAM_ACCESS_PROGRAM` | Not set | A programme's name: lower-case letters, digits and underscores |
+| `RED_TEAM_API_REGION` | Not set | One of: `us`, `eu`, `au`, `ca`, `jp`, `in`, `sg`, `kr`, `gb`, `ae` (the provider's regional hosts) |
 | `PRODUCTION_REVIEW_WORKFLOWS` | `execute-scr` | Workflow names separated by commas |
 | `PRODUCTION_REVIEW_MODEL` | `claude-sonnet-5-5` | A model id |
 | `PRODUCTION_REVIEW_MINUTES` | 180 | A whole number from 10 to 720 |

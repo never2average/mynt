@@ -13,7 +13,7 @@
 // provider's own: where its API is, how it reports usage and refusals (openai-api.ts), and how its coding-agent CLI
 // is run headless in a sandbox (codex-cli.ts).
 import { platformSecret } from "../platform-keys.js";
-import { operationalSetting } from "../platform-settings.js";
+import { checkSetting, operationalSetting } from "../platform-settings.js";
 
 /** The backends a role can be moved to. "responses": a provider that serves the Responses API. */
 export const SECOND_BACKENDS = ["responses"] as const;
@@ -55,6 +55,7 @@ export const MODEL_ROLES = {
     outputPrice: "RED_TEAM_OUTPUT_USD_PER_MTOK",
     cachedInputPrice: "RED_TEAM_CACHED_INPUT_USD_PER_MTOK",
     accessProgram: "RED_TEAM_ACCESS_PROGRAM",
+    apiRegion: "RED_TEAM_API_REGION",
   },
 } as const;
 export type ModelRole = keyof typeof MODEL_ROLES;
@@ -65,6 +66,8 @@ export interface RoleBackend {
   model: string | null;
   price: TokenPrice | null;
   accessProgram: string | null;
+  // The provider's regional host the key is sent to (data residency), by its prefix; null: its main host.
+  apiRegion: string | null;
   keyName: string;
   keySet: boolean;
   // What an admin still has to set, each in words that name the setting or the key. Empty: a run can start.
@@ -88,12 +91,16 @@ export function roleBackend(role: ModelRole, env: NodeJS.ProcessEnv = process.en
   const price = input !== null && output !== null ? { inputUsdPerMtok: input, outputUsdPerMtok: output, cachedInputUsdPerMtok: positive(operationalSetting(s.cachedInputPrice, env)) } : null;
   const keyName = BACKEND_KEY[k];
   const keySet = !!platformSecret(keyName, env);
+  // Checked here too, not only when an admin sets it: a value the server's environment sets isn't checked on the way in.
+  const region = (operationalSetting(s.apiRegion, env) ?? "").trim();
+  const regionOk = !region || checkSetting(s.apiRegion, region).ok;
   const missing = [
     ...(keySet ? [] : [`the backend's API key isn't set (${keyName}, in Platform settings → Key vault)`]),
     ...(model ? [] : [`${s.model} isn't set (the model ${s.label} runs on; Operational settings)`]),
     ...(price ? [] : [`${[...(input === null ? [s.inputPrice] : []), ...(output === null ? [s.outputPrice] : [])].join(" and ")} ${input === null && output === null ? "aren't" : "isn't"} set (what a million tokens cost on that model: without both, the run's spend couldn't be measured)`]),
+    ...(regionOk ? [] : [`${s.apiRegion} isn't one of the provider's regional hosts (${(checkSetting(s.apiRegion, region) as { error: string }).error}; Operational settings)`]),
   ];
-  return { kind: k, model, price, accessProgram: (operationalSetting(s.accessProgram, env) ?? "").trim() || null, keyName, keySet, missing };
+  return { kind: k, model, price, accessProgram: (operationalSetting(s.accessProgram, env) ?? "").trim() || null, apiRegion: regionOk && region ? region : null, keyName, keySet, missing };
 }
 
 /** Why `role` can't run on the backend it is set to, in one line; null when it can (or runs on the default). */
@@ -113,6 +120,8 @@ export interface RunBackend {
   // Null when no price is set: the proxy then forwards nothing, since it couldn't measure what the call spent.
   price: TokenPrice | null;
   accessProgram: string | null;
+  // The provider's regional host prefix (data residency); null: its main host.
+  apiRegion: string | null;
 }
 
 /** A provider's refusal of a request (its safeguards declined it), as Mynt records it: never retried. */
