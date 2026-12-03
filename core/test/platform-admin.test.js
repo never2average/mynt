@@ -136,5 +136,5 @@ test("operational settings: the admin's read still lists the nine settings first
   const admin = await connect("Ada", ["admin"]);
   const got = (await call(admin.client, "get_platform_settings")).data;
   assert.deepEqual(got.settings.slice(0, 9).map((s) => s.key), ["BUILD_CAP_USD", "BUILD_MONTHLY_CAP_USD", "BUILD_AUDIT", "BUILD_AUDIT_MODEL", "BUILD_AUDIT_CAP_USD", "BUILD_AUDIT_MINUTES", "BUILD_AUDIT_WORKFLOWS", "EXPLORE_CAP_USD", "FREESTYLE_USD_PER_HOUR"]);
-  assert.equal(got.settings.length, 38); // the sixteen, the six that choose the red team's model backend, the production code review's six, the staging code review's five, and the image store's five
+  assert.equal(got.settings.length, 41); // the sixteen, the six that choose the red team's model backend, the production code review's six, the staging code review's five, workflow runs' three, and the image store's five
 });
