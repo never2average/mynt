@@ -79,7 +79,7 @@ describe("the Type dropdown", () => {
   it("is one labelled button with three choices, each saying what it is", async () => {
     await loaded();
     // Labelled, never an icon alone.
-    expect(typeTrigger().textContent).toBe("Type: App");
+    expect(typeTrigger().textContent).toBe("App");
     expect(typeTrigger().getAttribute("aria-label")).toBe("Type: App");
     // The two-way switch is gone.
     expect(document.querySelector("[data-mode-toggle]")).toBeNull();
@@ -101,7 +101,7 @@ describe("the Type dropdown", () => {
     await pickType("service");
     await settle();
     expect(typeOf()).toBe("service");
-    expect(typeTrigger().textContent).toBe("Type: Service");
+    expect(typeTrigger().textContent).toBe("Service");
     expect(screen.getByRole("heading", { name: "What service do you want to build?" })).toBeTruthy();
     expect(input().placeholder).toBe("Describe the service: what it takes in and what it gives back…");
     expect(document.querySelector("[data-product-picker]")).toBeNull();
