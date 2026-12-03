@@ -22,7 +22,7 @@
       "id": "builds",
       "title": "Builds",
       "summary": "Coding-agent builds that Mynt verifies outside the agent's sandbox, and the repositories they push to.",
-      "tools": 29
+      "tools": 33
     },
     {
       "id": "hosting",
@@ -122,7 +122,7 @@
     {
       "role": "developer",
       "summary": "the builder role, under its other name: builds apps (keys, webhooks, SDKs, journeys, GTM campaigns) with coding agents Mynt verifies and hosts, and composes and publishes products too. The same tools as innovator. Also a consumer.",
-      "tools": 273,
+      "tools": 277,
       "get_started": [
         {
           "tool": "list_buildable_products",
@@ -149,7 +149,7 @@
     {
       "role": "innovator",
       "summary": "the builder role: composes, tests, publishes and versions financial products from regulated primitives, decides who may build on them, and builds apps on them. Needn't be licensed: a licence provider can sponsor a product under its licences. The same tools as developer. Also a consumer.",
-      "tools": 273,
+      "tools": 277,
       "get_started": [
         {
           "tool": "create_entity",
@@ -257,7 +257,7 @@
     {
       "role": "admin",
       "summary": "runs Mynt itself: regions, the regulatory model, product categories, service types, take rates, invites and oversight. Also holds the builder, vendor and licence-provider roles (except the licence-provider tools that act as a member of the firm itself), but not the liquidity-provider role.",
-      "tools": 453,
+      "tools": 457,
       "get_started": [
         {
           "tool": "define_region",
@@ -9616,6 +9616,31 @@
       }
     },
     {
+      "name": "get_workflow_run",
+      "title": "A workflow run",
+      "description": "Developer (any member of the app's workspace; Mynt admins for any): one workflow run with its step timeline: each step's kind (build, review, hosting, judge, signoff, pack), status, what went in and came out, the build or staging code review it made, Mynt's measure of the problems left after each judgement, and what each build and review cost (null until measured, never 0). Also the run's status (queued, running, waiting_for_person, succeeded, stopped, failed, capped), rounds against its maximum, spend against its cap, why it ended, what it produced (findings left, a sign-off pack, risk drafts a person accepts, what needs a person), and next_action: the labelled action a person takes next. Mynt judges; the agent never does.",
+      "area": "builds",
+      "roles": [
+        "developer",
+        "innovator",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "get_workspace_attention",
       "title": "What needs attention in a workspace",
       "description": "Developer (any member): what needs attention in one workspace, for your role in it, most severe first. Everyone: the workspace frozen or being archived, failed and blocked builds, production apps whose checks now fail (a program agreement that ended or expired among them: the app stays in production, flagged), what the other firm did lately with the apps' agreements (accepted, declined, signed or ended them), oversight audits under its apps' agreements past their due date and not closed, licences behind its products expiring within 30 days, and your own repository connections waiting for an admin. Owners and admins also: join requests (people not on Mynt who joined its organization), offboarding that didn't finish, webhooks turned off or whose receivers need a new secret, and production sign-offs asked, decided or no longer counting (a Mynt admin outside the workspace decides them). Each item has a studio link (href).",
@@ -12751,6 +12776,45 @@
               "no_balance",
               "parked"
             ]
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_workflow_runs",
+      "title": "Workflow runs",
+      "description": "Developer (any member of the app's workspace; Mynt admins see every workspace's): workflow runs, newest first, for one app (app_id) or every app you can see, optionally by status, each with its steps. Also every workflow there is (what it does, Mynt's judge, what it never does, its argument, whether only owners and admins start it), the limits a run started now would have (cap, rounds, the workspace's monthly total), whether runs can run on this Mynt, and for one app whether you may start runs and what its workspace has used this month.",
+      "area": "builds",
+      "roles": [
+        "developer",
+        "innovator",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "waiting_for_person",
+              "succeeded",
+              "stopped",
+              "failed",
+              "capped"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
           }
         },
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -17434,6 +17498,9 @@
               "STAGING_REVIEW_CAP_USD",
               "STAGING_REVIEW_MIN_COVERAGE",
               "STAGING_REVIEW_WORKSPACE_MONTHLY",
+              "WORKFLOW_RUN_CAP_USD",
+              "WORKFLOW_MAX_ROUNDS",
+              "WORKFLOW_WORKSPACE_MONTHLY_USD",
               "IMAGE_STORE_ENDPOINT",
               "IMAGE_STORE_BUCKET",
               "IMAGE_STORE_REGION",
@@ -18796,6 +18863,57 @@
       }
     },
     {
+      "name": "start_workflow_run",
+      "title": "Start a workflow run",
+      "description": "Developer (a member of the app's workspace; the workflows that ask for staging code reviews, a sign-off or walk an app to Production: its owners and admins): start a multi-step workflow on an app or service. Mynt's coding agent does the work in builds that continue from the app's latest build; MYNT judges each round itself (its verification of the build, its staging code review, its promotion checks), and the run ends when Mynt's judge passes, never when the agent says it's done. Every run has a USD cap (WORKFLOW_RUN_CAP_USD, default 40, counting what its builds and reviews cost as Mynt measured them) and a number of fix rounds (WORKFLOW_MAX_ROUNDS, default 3), kept from when it starts; it stops early when a round makes no progress, and a workspace's runs share a monthly total (WORKFLOW_WORKSPACE_MONTHLY_USD, default 200, open runs counted at their cap). A run never deploys, promotes, signs, unpublishes or accepts anything: when it reaches one of those it stops at waiting_for_person with the exact labelled action a person takes. One run per app at a time, and none while a build of the app is going. The workflows: infosec-loop (Staging code review, then the coding agent fixes the verified findings, until no critical or high finding is left); audit-fix (Fix what the latest build's audit, image scan and readiness checks found that the app can fix; list what only Mynt or a person can); test-loop <area> (The coding agent writes or extends tests for an area; Mynt runs them in its clean sandbox until its tests check passes); secrets-sweep (Remove key-shaped values and any way the app could hold or forward Mynt's app key; Mynt's secrets scans and staging code review confirm). Returns the run, queued; follow it with get_workflow_run.",
+      "area": "builds",
+      "roles": [
+        "developer",
+        "innovator",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "infosec-loop",
+              "audit-fix",
+              "test-loop",
+              "secrets-sweep"
+            ]
+          },
+          "args": {
+            "type": "object",
+            "properties": {
+              "area": {
+                "description": "test-loop: the part of the app to write tests for",
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 200
+              },
+              "fix": {
+                "description": "disclosure-check: also run one fix round when a disclosure is missing",
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "app_id",
+          "kind"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "steer_build",
       "title": "Steer a running build",
       "description": "Developer: send the coding agent an instruction mid-build (e.g. 'use the existing design system'). It interrupts the agent's current turn and becomes the next one. In a session it's your next request; once the session is finishing it's refused, and one sent at the very moment it starts finishing is held back: the build's timeline then says it wasn't delivered (steered: true means Mynt queued it, not that the agent read it).",
@@ -18979,6 +19097,31 @@
         },
         "required": [
           "case_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "stop_workflow_run",
+      "title": "Stop a workflow run",
+      "description": "Developer (whoever started it, or the workspace's owners and admins; Mynt admins for any): stop a workflow run that hasn't ended, including one waiting for a person. The build or staging code review it has under way is stopped too; what it found and spent so far is kept. Audited.",
+      "area": "builds",
+      "roles": [
+        "developer",
+        "innovator",
+        "admin"
+      ],
+      "access": "destructive",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }

@@ -23,7 +23,7 @@ The [reference index](reference.md) has a longer reading order for each role and
 
 | File | What it is |
 |---|---|
-| [reference.md](reference.md) | The index to the technical reference: reading order by role, the 16 reference files, and the words the docs use |
+| [reference.md](reference.md) | The index to the technical reference: reading order by role, the 18 reference files, and the words the docs use |
 | [reference/](reference/) | The technical reference, one file per area |
 | [architecture.md](architecture.md) | How the parts fit together: the front door, roles, the domain core, agents, hosting, money, the chain, data and background work |
 | [partners.md](partners.md) | The licence provider's engineering guide: the ledger feed, the daily file, conformance and going live |
@@ -52,6 +52,7 @@ The [reference index](reference.md) has a longer reading order for each role and
 | [liquidity-and-treasury.md](reference/liquidity-and-treasury.md) | Pools, the withdrawal queue and on-chain treasuries |
 | [solana-programs.md](reference/solana-programs.md) | On-chain programs, the mainnet gate and custody |
 | [confidential-computing.md](reference/confidential-computing.md) | The confidential service |
+| [workflows.md](reference/workflows.md) | Workflow commands from the builder chat: runs the coding agent works on and Mynt judges |
 | [benchmarks.md](reference/benchmarks.md) | Measuring the hosted agents: task sets, runs, the cap, the regression gate |
 | [operations.md](reference/operations.md) | Running a Mynt server |
 | [studio.md](reference/studio.md) | Mynt Studio, page by page |

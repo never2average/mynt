@@ -91,6 +91,7 @@ import { registerAppRemovalTools } from "./app-removal.js";
 import { registerModuleTools } from "./modules.js";
 import { effectiveStages, registerPromotionAdminTools, registerPromotionTools } from "./promotions.js";
 import { registerProductionReviewAdminTools, registerProductionReviewTools } from "./production-reviews.js";
+import { registerWorkflowRunTools } from "./workflow-runs.js";
 import { registerAttentionTools } from "./attention.js";
 import { isProduction, NOT_PRODUCTION } from "./promotion-schema.js";
 
@@ -156,6 +157,9 @@ export function createServer(store: Store, user: User | null = null, ctx: AdminC
     // The full code review a build needs before Production (production-reviews.ts): asked by the workspace's owners
     // and admins, read by its members; Mynt admins ask, stop and read across workspaces.
     if (ctx.productionReviews) registerProductionReviewTools(server, user!, ctx.productionReviews, { admin: has("admin") });
+    // Workflow runs (workflow-runs.ts): multi-step jobs the coding agent works on and Mynt judges, started from the
+    // builder chat's workflow commands; read by the app's workspace, stopped by whoever started one or its managers.
+    if (ctx.workflows) registerWorkflowRunTools(server, user!, ctx.workflows, { admin: has("admin") });
     registerAttentionTools(server, store, user!);
     registerBuildTools(server, store, user!);
     registerJourneyTools(server, store, user!);

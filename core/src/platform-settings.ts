@@ -33,6 +33,7 @@ const usd = (min: number, max: number): Check => ({ type: "number", min, max });
 const perMtok: Check = { type: "number", min: 0.0001, max: 10_000 };
 const RED_TEAM = "The mainnet program gate's red team";
 const STAGING_REVIEWS = "Staging code reviews";
+const WORKFLOW_RUNS = "Workflow runs";
 // The first nine are the settings the server has always listed; the rest are the other agents' budgets and limits.
 export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
   { key: "BUILD_CAP_USD", default: "10", kind: "usd", description: "Spend cap for one coding-agent build", used_by: "Coding-agent builds", check: usd(0.5, 500) },
@@ -156,6 +157,18 @@ export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
     description: "The most staging code reviews one workspace's owners and admins may start per calendar month (counted apart from production code reviews)",
     used_by: STAGING_REVIEWS,
     check: { type: "number", min: 1, max: 1_000, integer: true },
+  },
+  // Workflow runs (workflow-runs.ts): the builder chat's workflow commands. Each run's limits are kept from when it
+  // starts; a change applies to the next run.
+  { key: "WORKFLOW_RUN_CAP_USD", default: "40", kind: "usd", description: "The most one workflow run may spend: its builds and staging code reviews, as Mynt measured them", used_by: WORKFLOW_RUNS, check: usd(1, 500) },
+  { key: "WORKFLOW_MAX_ROUNDS", default: "3", kind: "count", description: "The most fix rounds (builds) one workflow run may start", used_by: WORKFLOW_RUNS, check: { type: "number", min: 1, max: 10, integer: true } },
+  {
+    key: "WORKFLOW_WORKSPACE_MONTHLY_USD",
+    default: "200",
+    kind: "usd",
+    description: "The most one workspace's workflow runs may spend per calendar month, counting each run that hasn't ended at its cap",
+    used_by: WORKFLOW_RUNS,
+    check: usd(1, 50_000),
   },
   // The image store (image-store.ts): where the container images Mynt verified are kept, so hosting runs those exact
   // bytes. With its address, bucket and access key (two keys in the key vault) set, Mynt builds once and deploys by
