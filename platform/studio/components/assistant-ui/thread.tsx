@@ -65,6 +65,8 @@ const ToolCards = createContext<Record<string, ToolCallMessagePartComponent>>({}
 // (and as the disabled Send's tooltip). `sendBlockedNote={false}`: the tooltip only, no line under it.
 export const Thread: FC<{
   welcome?: ReactNode;
+  /** Above the composer, in the thread's footer: the builder chat's live workflow run card. */
+  aside?: ReactNode;
   disabledNote?: string;
   note?: ReactNode;
   placeholder?: string;
@@ -77,6 +79,7 @@ export const Thread: FC<{
   toolCards?: Record<string, ToolCallMessagePartComponent>;
 }> = ({
   welcome,
+  aside,
   sendBlocked,
   sendBlockedNote = true,
   toolbar,
@@ -114,6 +117,7 @@ export const Thread: FC<{
 
         <ThreadPrimitive.ViewportFooter className={`aui-thread-viewport-footer sticky bottom-0 mx-auto group-data-[chat-align=left]/chat:ml-0 mt-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible rounded-t-3xl bg-background pb-2 md:pb-3`}>
           <ThreadScrollToBottom />
+          {aside}
           <Composer placeholder={placeholder} toolbar={toolbar} commands={commands} roles={roles} sendBlocked={sendBlocked} />
           {(disabledNote || (sendBlocked && sendBlockedNote)) && (
             <p className="aui-composer-disabled-note -mt-2 px-2 text-center group-data-[chat-align=left]/chat:text-left text-xs text-muted-foreground" data-send-blocked={sendBlocked && sendBlockedNote ? "" : undefined}>

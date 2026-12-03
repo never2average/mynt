@@ -21,10 +21,10 @@ type ToolDef = Anthropic.Beta.Messages.BetaTool;
 export type NewAppMode = "build" | "product";
 export const MODE_LABELS: Record<NewAppMode, string> = { build: "App", product: "Financial product" };
 
-// "/create-product" typed with a description after it (the menu's own /create-product, with nothing
+// "/product" (or "/create-product", its older name) typed with a description after it (the menu's own /product, with nothing
 // after it, switches mode instead): the description, else null.
 export function productCommandText(text: string): string | null {
-  const m = /^\/create-product(?:\s+([\s\S]*))?$/.exec(text.trim());
+  const m = /^\/(?:create-)?product(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!m) return null;
   return (m[1] ?? "").trim();
 }

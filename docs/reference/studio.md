@@ -194,7 +194,7 @@ In Financial product mode the chat is an assistant that drafts a product with yo
 - Its draft shows in the chat as a card. **Review and create** opens the Create product sheet filled with the draft, every field editable. Confirming creates the product once.
 - The Templates tab and the chips show product ideas here. A chip starts the chat with the idea; a row's **Use** opens the sheet filled with it.
 
-`/create-product` in the composer switches to this mode, and `/build-app` switches back. `/create-product <description>` sent from App mode goes there with its description. A message in App mode that clearly asks for a product only offers **Create product instead**: what is sent in App mode is always a build.
+`/product` in the composer switches to this mode, and `/app` switches back (`/service` switches to Service). `/product <description>` sent from App mode goes there with its description. These type switches are the Build page's only slash commands. A message in App mode that clearly asks for a product only offers **Create product instead**: what is sent in App mode is always a build.
 
 A product created here opens its own [product workspace](#the-product-workspace). Product chats are kept on Mynt for you, so they reopen in any browser you sign in from. See [Product ideas on the Build page](products.md#product-ideas-on-the-build-page).
 
@@ -215,7 +215,32 @@ Opening an app (`/<app id>`) shows the chat with Mynt's coding agent on the left
 - Opening a past build rebuilds its conversation: its goal, the messages steered into it, its activity and how it ended.
 - Only one build starts at a time per app, whoever starts it.
 
-Typing `/` in the composer lists commands: one per tab (`/preview`, `/products`, `/agreements`, `/customers`, `/security`, `/pnl`, `/sdk`, `/activity`), `/risk` (the risk register, on Security & risk), `/ship`, `/fix` and `/add`.
+Typing `/` in the composer lists the chat's commands, grouped under **Workflows**, **Conversation** and **Help**. Each row is the command, its argument (`<area>`) and one line on what it does. Matching ignores dashes, so `/infosec` finds `/infosec-loop`, and the letters that matched are picked out. When nothing matches, the menu says `No commands match "/xyz"`. Up and Down move, Enter or Tab chooses, Esc closes. There are no tab shortcuts: the tabs are a click away.
+
+| Command | What it does |
+|---|---|
+| `/infosec-loop` | Staging code review, then fixes of the verified findings, until no critical or high finding is left |
+| `/audit-fix` | Fixes what the latest build's audit, image scan and checks found |
+| `/test-loop <area>` | Writes tests for an area until Mynt's tests check passes |
+| `/secrets-sweep` | Removes secrets and any way the app could hold or forward Mynt's app key |
+| `/compliance-signoff` | Checks disclosures, permitted actions and licences, then asks a Mynt admin to sign |
+| `/disclosure-check [fix]` | Reports missing required disclosures; `fix` adds one fix round |
+| `/risk-assess` | Drafts risk register entries for an owner or admin to accept |
+| `/production-ready` | Runs every Production check, fixes what code can, lists the rest |
+| `/go-live` | Idea to Staging to Production, stopping at each step for you |
+| `/incident` | Reads the online app's status and logs, and proposes a fix build |
+| `/plan <what>` | Asks the agent for a plan, and to wait for your go-ahead before coding |
+| `/ship` | Ships the session build, as the Ship button does |
+| `/stop` | Opens a sheet to stop the agent's reply or the workflow run under way (a run's Stop ends its build or review too; Mynt Studio doesn't stop other builds) |
+| `/clear` | Starts a new conversation for this app |
+| `/resume` | Opens a sheet of this app's earlier conversations |
+| `/help` | Opens a sheet of every command |
+
+`/infosec-loop`, `/secrets-sweep`, `/compliance-signoff` and `/go-live` are listed only for the workspace's owners and admins. A service's chat lists the workflows that apply to services (not `/compliance-signoff` or `/disclosure-check`).
+
+A workflow command opens a sheet before anything starts. It says what the workflow will do, what Mynt checks to decide it is done, its cap and its fix rounds, what the workspace has used this month, and what it will never do (deploy, promote, sign or unpublish). **Start /<name>** starts it. A command typed in full with its argument (`/test-loop sign-up`) opens the same sheet with the argument filled in.
+
+While a run is going, the chat shows its card above the composer: each step (build, review, Mynt's judgement) with its status, links to its builds and reviews, the spend against the cap (`Not measured` until Mynt has measured it), the round against the most rounds, and **Stop run**. When the run is waiting for you, the card shows the exact next action as a button (**Move to staging**, **Put online**, **Request production review**, **Request sign-off**, **Move to production**); it opens the sheet where you take it, and the run goes on by itself once Mynt sees it done. `/risk-assess`'s drafts open in a sheet where each one has **Add to register**. See [Workflow commands](workflows.md).
 
 How builds work is in [Coding-agent builds](apps-and-builds.md#coding-agent-builds).
 
@@ -232,7 +257,7 @@ Each tab is read live from Mynt for this app only: when it is opened, when the p
 | **Security & risk** | The app's risk register (**Add risk**, **Review risk**; each risk with its inherent, control and residual scores, and a row opening [the risk's detail](risk.md#a-risks-detail)), Mynt's build checks and security events, an Images table for the newest verified build (each image's digest, size, whether Mynt's signature on it verifies, its scan and its SBOM), its [production code reviews](apps-and-builds.md#the-production-code-review) and the signals Mynt measures around the app: fraud, its vendors, conduct and its products. Code reviews is one table (Build, Kind, Status, Findings by severity, Coverage, Cost, Time, Started by, When; "Not measured" where Mynt has no figure) of the app's production and [staging](apps-and-builds.md#the-staging-code-review) code reviews, each row saying which kind it is, and a row opens that review's findings table. **Request production review** (owners and admins) opens a sheet with the build to review, how long it may take and what it costs at most; **Request staging review** (owners and admins, while the app is an idea or in Staging) opens the same sheet for the quick, advisory review, which never counts as the production one; **Stop review** is in a running review's sheet. An exception a Mynt admin recorded for a build is shown with its reason |
 | **P&L** | Money moved and costs for this app, with the statement |
 | **SDK** | Each product's integration kit: action, access, permitted actions, fields, contract and hand-off |
-| **Activity** | The app's builds and its audit events |
+| **Activity** | The app's builds, its workflow runs (with a waiting run's next action, rounds and spend) and its audit events |
 
 There is no Licences tab on an app. Licence coverage is on each product's Compliance tab, and agreements are on the app's Agreements tab and the [Licences](#licences) page.
 
@@ -352,7 +377,7 @@ Each tab is a list of sections, and each section a table. A section Mynt can't f
 
 ### The product's chat
 
-The chat is the product chat whose draft created the product. A product made without a chat gets a new one. It is kept on Mynt, as the Build page's product chats are. Its slash commands show the tabs (`/terms`, `/customers`, `/risk`, `/compliance`, `/integrations`, `/apps`, `/activity`).
+The chat is the product chat whose draft created the product. A product made without a chat gets a new one. It is kept on Mynt, as the Build page's product chats are. It has no slash commands: its tabs are a click away.
 
 ## Licences
 
@@ -481,7 +506,7 @@ The assistant starts as "What do you want to earn?" with example chips. It reads
 - It can show matching pools in the Pools tab.
 - It can draft a commitment or a withdrawal. A draft is only a card. Nothing is sent until you click **Review** and then **Approve**.
 - **Past conversations**, the round button at the chat's top right, lists your earlier Earn conversations, newest first, with **New conversation** at the top. They are kept on Mynt for you (at most 200), so they reopen in any browser.
-- Its slash commands are `/pools`, `/strategies`, `/history` and `/new` for everyone; `/invested`, `/commit` and `/withdraw` for liquidity providers; `/my-pools` and `/propose` for builders.
+- Its slash commands are its actions and its conversation commands: `/commit` and `/withdraw` for liquidity providers, `/propose` for builders, each drafting a message to finish; `/new` and `/history` for everyone. There are no tab shortcuts.
 
 Without a model configured, the assistant says "AI is not configured" and the tables still work.
 

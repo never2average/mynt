@@ -12,10 +12,14 @@ import { HeldMessage, ShipButton } from "@/components/build-controls";
 import { ChatPutOnlineButton } from "@/components/hosting-control";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { APP_TABS, PANEL_TAB_EVENT, type AppTab } from "@/lib/app-panel";
+import { useRouter } from "next/navigation";
+import { HelpSheet, ResumeSheet, StopSheet } from "@/components/builder-chat-sheets";
+import { useWorkflowRuns, WorkflowRunPanel, WorkflowStartSheet } from "@/components/workflow-run";
 import { canShip, FINISHED, startsNewBuild, type BuildState } from "@/lib/chat";
-import type { SlashCommand } from "@/lib/slash-commands";
-import { BUILDER_MESSAGE_EVENT, SERVICE_TABS, serviceHref, type ServiceTab } from "@/lib/services";
+import { useProjectConversations } from "@/lib/project-conversations-context";
+import { visibleCommands, type SlashCommand } from "@/lib/slash-commands";
+import { BUILDER_MESSAGE_EVENT, serviceHref } from "@/lib/services";
+import { OPEN_STATUSES, WORKFLOWS, type WorkflowKind } from "@/lib/workflows";
 
 type ThreadState = {
   isEmpty: boolean;
@@ -60,57 +64,38 @@ function writeHeld(projectId: string, held: HeldData | null) {
 
 const EMPTY_MESSAGES: UIMessage[] = [];
 
-const TAB_DESCRIPTIONS: Record<AppTab, string> = {
-  preview: "Show the app's live preview",
-  products: "Open the products the app uses, with their sponsors",
-  agreements: "Open the app's agreements with the firms behind its products",
-  customers: "Open the customers and personas the app targets",
-  security: "Open Security & risk: the risk register, infosec checks and signals",
-  pnl: "Open the app's P&L",
-  sdk: "Open the app's SDK",
-  activity: "Open the app's activity",
+// The builder chat's slash commands, as Claude Code's are: workflows and session controls, never tab shortcuts (the
+// tabs are a click away). Workflows open a confirmation sheet first; the conversation commands work on this chat; help
+// lists them all. Workflows only owners and admins start are shown to them only (`manager` role).
+export type BuilderActions = {
+  workflow: (kind: WorkflowKind, arg?: string) => void;
+  ship: () => void;
+  stop: () => void;
+  clear: () => void;
+  resume: () => void;
+  help: () => void;
 };
-
-// The builder chat's slash commands: open a panel tab (the workspace shell listens for
-// "adorable:panel-tab"), ship the session build, or start a message to the coding agent. There's
-// no /new: a message with no build selected may still steer the app's running build, so the chat
-// can't promise a fresh one.
-export const builderCommands = (projectId: string): SlashCommand[] => [
-  ...APP_TABS.flatMap((tab) => {
-    const command = { name: tab, description: TAB_DESCRIPTIONS[tab], run: () => window.dispatchEvent(new CustomEvent(PANEL_TAB_EVENT, { detail: { projectId, tab } })) };
-    // /risk opens Security & risk too: an app's risk register lives there (it has no Risk tab of its own).
-    return tab === "security" ? [command, { ...command, name: "risk", description: "Open the app's risk register, on Security & risk" }] : [command];
-  }),
-  {
-    name: "ship",
-    description: "Ship the build: the agent wraps up, then Mynt verifies and ships it",
-    run: () => window.dispatchEvent(new CustomEvent(SHIP_EVENT, { detail: { projectId } })),
-  },
-  { name: "fix", description: "Ask the coding agent to fix something", template: "Fix " },
-  { name: "add", description: "Ask the coding agent to add a feature", template: "Add " },
+export const MANAGER = "manager";
+export const builderCommands = (go: BuilderActions, kind: "app" | "service" = "app"): SlashCommand[] => [
+  ...WORKFLOWS.filter((w) => kind === "app" || w.services).map(
+    (w): SlashCommand => ({
+      name: w.kind,
+      description: w.description,
+      ...(w.argHint ? { argHint: w.argHint } : {}),
+      group: "Workflows",
+      run: (arg) => go.workflow(w.kind, arg),
+      ...(w.managers ? { roles: [MANAGER] } : {}),
+    }),
+  ),
+  { name: "plan", argHint: "<what>", description: "Ask the agent for a plan and to wait for your go-ahead before coding", group: "Conversation", template: PLAN_TEMPLATE },
+  { name: "ship", description: "Ship the build: the agent wraps up, then Mynt verifies and ships it", group: "Conversation", run: go.ship },
+  { name: "stop", description: "Stop the agent's reply or the workflow run under way", group: "Conversation", run: go.stop },
+  { name: "clear", description: "Start a new conversation for this app", group: "Conversation", run: go.clear },
+  { name: "resume", description: "Open an earlier conversation for this app", group: "Conversation", run: go.resume },
+  { name: "help", description: "Every command, with what it does and what it takes", group: "Help", run: go.help },
 ];
-
-// A service's builder chat: the same chat, with the service's own tabs (/contract, /conformance, …) and no app tabs.
-const SERVICE_TAB_DESCRIPTIONS: Record<ServiceTab, string> = {
-  overview: "Open the service's overview and checklist",
-  contract: "Open the contract: what the service takes in and gives back, its endpoint and signing rule",
-  conformance: "Open the conformance and practice runs",
-  terms: "Open Terms & pricing: the standard terms versions",
-  subscribers: "Open the firms and apps subscribed",
-  reliability: "Open Reliability: calls, error rate and incidents",
-  security: "Open Security & risk: the risk register and infosec checks",
-  activity: "Open the service's activity",
-};
-export const serviceBuilderCommands = (serviceId: string): SlashCommand[] => [
-  ...SERVICE_TABS.map((tab) => ({ name: tab, description: SERVICE_TAB_DESCRIPTIONS[tab], run: () => window.dispatchEvent(new CustomEvent(PANEL_TAB_EVENT, { detail: { projectId: serviceId, tab } })) })),
-  {
-    name: "ship",
-    description: "Ship the build: the agent wraps up, then Mynt verifies and ships it",
-    run: () => window.dispatchEvent(new CustomEvent(SHIP_EVENT, { detail: { projectId: serviceId } })),
-  },
-  { name: "fix", description: "Ask the coding agent to fix something", template: "Fix " },
-  { name: "add", description: "Ask the coding agent to add a feature", template: "Add " },
-];
+// /plan's message, for the user to finish: the agent's own session takes it as the next request.
+export const PLAN_TEMPLATE = "Before you change any code, propose a plan for this and wait for my go-ahead: ";
 
 // Mynt Studio: Adorable's chat panel, talking to Mynt's coding agent. Adorable's /api/chat ran
 // its own model; the studio's sends each message to Mynt, which steers the app's running build
@@ -365,7 +350,33 @@ function ProjectAssistant({
   }, [ship, projectId]);
 
   const runtime = useAISDKRuntime(chat);
-  const commands = useMemo(() => (kind === "service" ? serviceBuilderCommands(projectId) : builderCommands(projectId)), [projectId, kind]);
+  // The workflow commands' sheet, the run card and the conversation commands' sheets.
+  const router = useRouter();
+  const { conversations, onSelectConversation } = useProjectConversations();
+  const workflows = useWorkflowRuns(projectId);
+  const [starting, setStarting] = useState<{ kind: WorkflowKind; arg: string } | null>(null);
+  const [sheet, setSheet] = useState<"help" | "stop" | "resume" | null>(null);
+  const shipRef = useRef(ship);
+  shipRef.current = ship;
+  const commands = useMemo(
+    () =>
+      builderCommands(
+        {
+          workflow: (k, arg) => setStarting({ kind: k, arg: arg ?? "" }),
+          ship: () => void shipRef.current(),
+          stop: () => setSheet("stop"),
+          // A new conversation: the app's chat with no build selected. A message there may still steer a build that
+          // is running, as the app's chat always does.
+          clear: () => router.push(kind === "service" ? serviceHref(projectId) : `/${projectId}`),
+          resume: () => setSheet("resume"),
+          help: () => setSheet("help"),
+        },
+        kind,
+      ),
+    [projectId, kind, router],
+  );
+  const roles = useMemo(() => (workflows.state?.canStartManaged ? [MANAGER] : []), [workflows.state?.canStartManaged]);
+  const openRun = workflows.state?.runs.find((r) => OPEN_STATUSES.includes(r.status)) ?? null;
   // A prepared message from the page (a service's checklist: "Ask the builder to add it") is sent as the user's own.
   useEffect(() => {
     const onMessage = (e: Event) => {
@@ -392,7 +403,11 @@ function ProjectAssistant({
         projectId={projectId}
         onThreadStateChange={onThreadStateChange}
       />
-      <Thread welcome={welcome} commands={commands} toolbar={toolbar} note={note} />
+      <Thread welcome={welcome} commands={commands} roles={roles} toolbar={toolbar} note={note} aside={<WorkflowRunPanel appId={projectId} state={workflows.state} reload={workflows.reload} />} />
+      <WorkflowStartSheet appId={projectId} kind={starting?.kind ?? null} arg={starting?.arg ?? ""} state={workflows.state} onClose={() => setStarting(null)} />
+      <HelpSheet open={sheet === "help"} onClose={() => setSheet(null)} commands={visibleCommands(commands, roles)} />
+      <StopSheet open={sheet === "stop"} onClose={() => setSheet(null)} projectId={projectId} build={build} run={openRun} />
+      <ResumeSheet open={sheet === "resume"} onClose={() => setSheet(null)} conversations={conversations} current={conversationId} onOpen={onSelectConversation} />
     </AssistantRuntimeProvider>
   );
 }

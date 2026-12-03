@@ -12,7 +12,7 @@
 // The chat is the product's product chat: the one whose draft created it (lib/chat-sessions.ts
 // chatForProduct), read back from Mynt with its drafts; a product made without a chat gets a new one with
 // "Continue with <name>: " in the composer, tagged with the product so it's found here next time. It's
-// kept on Mynt as the Build page keeps its product chats. Its slash commands show the tabs (/terms, …).
+// kept on Mynt as the Build page keeps its product chats. It has no slash commands: its tabs are a click away.
 import { useChat } from "@ai-sdk/react"
 import type { ChatTransport, UIMessage } from "ai"
 import { ArchiveRestore, ChevronLeftIcon, RefreshCw } from "lucide-react"
@@ -279,12 +279,10 @@ export function ProductInfoTab({ productId, tab, active, refresh = 0 }: { produc
   )
 }
 
-// The product chat's slash commands: one per tab.
-export function productTabCommands(show: (tab: ProductTab) => void): SlashCommand[] {
-  return PRODUCT_TABS.map((t) => ({ name: t, description: `Show ${PRODUCT_TAB_LABELS[t]}`, run: () => show(t) }))
-}
-
 // ---- the chat: the product's product chat ----
+
+// The product chat has no slash commands: its tabs are a click away, and workflows are the builder chat's.
+const NO_COMMANDS: readonly SlashCommand[] = []
 
 type ChatState = "finding" | "restored" | "new" | "failed"
 
@@ -436,7 +434,6 @@ export function ProductWorkspace({ productId, transport, isMobile: forcedMobile 
     router.push(productHref(p.id))
   }
 
-  const commands = useMemo(() => productTabCommands(showTab), [showTab])
   const name = product?.name ?? "this product"
   return (
     <>
@@ -454,7 +451,7 @@ export function ProductWorkspace({ productId, transport, isMobile: forcedMobile 
                 cards={cards}
                 welcome={<ChatWelcome title={`Continue with ${name}`} />}
                 toolbar={null}
-                commands={commands}
+                commands={NO_COMMANDS}
                 sendBlocked={ai === "enabled" || drafting ? null : ai === "loading" ? "Checking the assistant…" : "AI is not configured on this studio."}
                 note={
                   notice ? (

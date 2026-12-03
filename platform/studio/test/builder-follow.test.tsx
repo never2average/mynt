@@ -57,6 +57,8 @@ function studio(opts: { chat?: Reply[]; follow?: Reply[]; finish?: Response } = 
       const method = init?.method ?? "GET";
       asked.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null });
       if (url.includes("/finish")) return opts.finish ?? new Response(JSON.stringify({ ok: true }), { status: 200 });
+      // The chat also reads the app's workflow runs (its run card): none here.
+      if (url.includes("/workflows")) return new Response(JSON.stringify({ runs: [], limits: null, canStart: true, canStartManaged: true, available: true, usage: null }), { status: 200 });
       const next = method === "POST" ? chat.shift() : follow.shift();
       if (typeof next === "function") return next();
       return next ?? (method === "POST" ? sse([]) : new Response(null, { status: 204 }));

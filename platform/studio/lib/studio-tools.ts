@@ -7,6 +7,7 @@ import { CONTROL_KINDS, CONTROL_TEST_RESULTS, FACTOR_KINDS, LINK_TARGETS, TREATM
 import { CLUSTER, SIGNATURE, SOLANA_ADDRESS } from "./wallets";
 import { AGREEMENT_FILE_MAX_BYTES } from "./agreement-esign";
 import { AGREEMENT_SCOPE_KEYS } from "./app-panel";
+import { WORKFLOW_KINDS } from "./workflows";
 
 // Which of Mynt's tools the studio may call for the signed-in user, with what arguments. Mynt
 // checks everything again (who owns what, roles, limits); these keep junk off the wire and keep
@@ -606,6 +607,18 @@ export const STUDIO_TOOLS = {
   steer_build: z.object({ build_id: id, message: z.string().trim().min(3).max(4000) }).strict(),
   // The builder chat's Ship (and /ship): ends the session build; the agent ships it and Mynt verifies it.
   finish_build: z.object({ build_id: id }).strict(),
+  // Workflow runs (the builder chat's workflow commands): the confirmation sheet starts one, the chat's run card and
+  // the Activity tab read them, and Stop run stops one. Mynt checks who may start which, and the run's limits.
+  list_workflow_runs: z.object({ app_id: id }).strict(),
+  get_workflow_run: z.object({ id: uuid }).strict(),
+  start_workflow_run: z
+    .object({
+      app_id: id,
+      kind: z.enum(WORKFLOW_KINDS),
+      args: z.object({ area: z.string().trim().min(2).max(200).optional(), fix: z.boolean().optional() }).strict().optional(),
+    })
+    .strict(),
+  stop_workflow_run: z.object({ id: uuid }).strict(),
   // sandbox (reading only)
   sandbox_files: z.object({ build_id: id, path: z.string().max(1000).optional() }).strict(),
   sandbox_diff: z.object({ build_id: id }).strict(),

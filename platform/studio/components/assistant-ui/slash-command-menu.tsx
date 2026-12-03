@@ -1,18 +1,22 @@
 "use client";
 
-// The composer's slash-command menu (lib/slash-commands.ts): when the input starts with "/", a
-// popover above the composer lists the chat's commands matching what's typed, one row each: the
-// command in mono, then its description on the same line. Up/Down move, Enter or Tab chooses, Esc
-// closes, a click chooses. The composer's "/" button opens the same menu.
+// The composer's slash-command menu (lib/slash-commands.ts): when the input starts with "/", a popover above the
+// composer lists the chat's commands matching what's typed, grouped under Workflows, Conversation and Help, one row
+// each: the command in mono with the letters that matched highlighted, its argument hint ("<area>"), then its
+// one-line description. Matching ignores dashes ("/infosec" finds /infosec-loop). Nothing matching says so ("No
+// commands match "/xyz""). Up/Down move, Enter or Tab chooses, Esc closes, a click chooses; the list has a fixed
+// maximum height and scrolls inside. A command typed in full with its argument ("/test-loop sign-up") and sent runs
+// with that argument. The composer's "/" button opens the same menu.
 import { useAui, useAuiState } from "@assistant-ui/react";
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
-import { Command, CommandItem, CommandList } from "@/components/ui/command";
+import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { matchCommands, slashQuery, type SlashCommand } from "@/lib/slash-commands";
+import { groupCommands, matchCommands, matchedLetters, noMatch, slashQuery, typedCommand, type SlashCommand } from "@/lib/slash-commands";
 
 export type SlashMenu = {
   open: boolean;
+  query: string;
   items: SlashCommand[];
   active: number;
   setActive: (i: number) => void;
@@ -39,8 +43,9 @@ export function useSlashMenu(commands: readonly SlashCommand[], inputRef: RefObj
   const [forced, setForced] = useState<string | null>(null);
   const typed = slashQuery(text);
   const query = typed ?? (forced !== null && forced === text ? "" : null);
-  const items = useMemo(() => (query === null ? [] : matchCommands(commands, query)), [commands, query]);
-  const open = query !== null && items.length > 0 && dismissed !== text;
+  // In the order the menu shows them (grouped), so the keys move down the list as it reads.
+  const items = useMemo(() => (query === null ? [] : groupCommands(matchCommands(commands, query)).flatMap((g) => g.commands)), [commands, query]);
+  const open = query !== null && commands.length > 0 && dismissed !== text;
   const [active, setActive] = useState(0);
   useEffect(() => setActive(0), [query]);
   // Once the button's "/" is in the input, typing drives the menu again (deleting the "/" closes it).
@@ -76,30 +81,62 @@ export function useSlashMenu(commands: readonly SlashCommand[], inputRef: RefObj
   }, [text, setText, inputRef]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!open || e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing) return;
+    if (!open) {
+      // "/test-loop sign-up" sent: the command runs with its argument instead of going to the agent as a message.
+      const whole = e.key === "Enter" && !e.shiftKey ? typedCommand(commands, text) : null;
+      if (whole) {
+        e.preventDefault();
+        setText("");
+        whole.command.run?.(whole.arg || undefined);
+      }
+      return;
+    }
     const n = items.length;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setActive((i) => (e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n));
+      if (n) setActive((i) => (e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n));
     } else if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+      // Nothing matching: Enter closes the menu and sends nothing.
       e.preventDefault();
       const c = items[Math.min(active, n - 1)];
       if (c) choose(c);
+      else dismiss();
     } else if (e.key === "Escape") {
       e.preventDefault();
       dismiss();
     }
   };
 
-  return { open, items, active, setActive, choose, dismiss, openMenu, onKeyDown };
+  return { open, query: query ?? "", items, active, setActive, choose, dismiss, openMenu, onKeyDown };
 }
 
 // Whether an event's target is in the composer the menu is anchored to.
 const insideAnchor = (t: EventTarget | null) => t instanceof Element && t.closest("[data-slash-anchor]") !== null;
 
+/** The command's name with the letters that matched what's typed picked out. */
+export function HighlightedName({ name, query }: { name: string; query: string }) {
+  const hit = new Set(matchedLetters(name, query) ?? []);
+  return (
+    <>
+      /
+      {[...name].map((ch, i) =>
+        hit.has(i) ? (
+          <span key={i} className="font-semibold text-primary" data-slash-match="">
+            {ch}
+          </span>
+        ) : (
+          <Fragment key={i}>{ch}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
 /** The popover, anchored to `children` (the composer's box) and opening above it. */
 export function SlashCommandPopover({ menu, children }: { menu: SlashMenu; children: ReactNode }) {
-  const { open, items, active, setActive, choose, dismiss } = menu;
+  const { open, query, items, active, setActive, choose, dismiss } = menu;
+  const groups = groupCommands(items);
   return (
     <Popover open={open} onOpenChange={(o) => !o && dismiss()}>
       <PopoverAnchor asChild data-slash-anchor="">
@@ -134,17 +171,37 @@ export function SlashCommandPopover({ menu, children }: { menu: SlashMenu; child
           className="bg-transparent"
           label="Commands"
         >
-          <CommandList className="max-h-64">
-            {items.map((c) => (
-              <CommandItem key={c.name} value={c.name} onSelect={() => choose(c)} className="gap-3" data-slash-command={c.name}>
-                <span className="shrink-0 font-mono text-sm" data-slash-name>
-                  /{c.name}
-                </span>{" "}
-                <span className="min-w-0 truncate text-muted-foreground" data-slash-description>
-                  {c.description}
-                </span>
-              </CommandItem>
-            ))}
+          <CommandList className="max-h-72 overflow-y-auto" data-slash-list>
+            {!items.length && (
+              <p className="px-3 py-4 text-center text-sm text-muted-foreground" data-slash-empty>
+                {noMatch(query)}
+              </p>
+            )}
+            {groups.map((g) => {
+              const rows = g.commands.map((c) => (
+                <CommandItem key={c.name} value={c.name} onSelect={() => choose(c)} className="gap-2" data-slash-command={c.name}>
+                  <span className="shrink-0 font-mono text-sm" data-slash-name>
+                    <HighlightedName name={c.name} query={query} />
+                  </span>{" "}
+                  {c.argHint ? (
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground/80" data-slash-hint>
+                      {c.argHint}
+                    </span>
+                  ) : null}
+                  {c.argHint ? " " : null}
+                  <span className="min-w-0 truncate text-muted-foreground" data-slash-description>
+                    {c.description}
+                  </span>
+                </CommandItem>
+              ));
+              return g.group ? (
+                <CommandGroup key={g.group} heading={g.group} data-slash-group={g.group}>
+                  {rows}
+                </CommandGroup>
+              ) : (
+                <Fragment key="ungrouped">{rows}</Fragment>
+              );
+            })}
           </CommandList>
         </Command>
       </PopoverContent>

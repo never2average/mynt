@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: (p: string) => voi
 vi.setConfig({ testTimeout: 20_000 });
 
 const { default: NewAppPage } = await import("@/app/(studio)/new/page");
-const { newAppCommands, pickerLabel } = await import("@/components/new-app-workspace");
+const { typeSwitchCommands, pickerLabel } = await import("@/components/new-app-workspace");
 const { countryOf, flagEmoji, flagsFor, NewProductRequest, productsFrom, slugFromName, testSummary, PRODUCT_SLUG } = await import("@/lib/products");
 
 const PRODUCTS = [
@@ -324,9 +324,9 @@ describe("Create product", () => {
     expect(sheet()).not.toBeNull();
 
     const createProduct = vi.fn();
-    const commands = newAppCommands({ tab: vi.fn(), applyKind: vi.fn(), createProduct }, []);
-    expect(commands.map((c) => c.name)).toEqual(["templates", "products", "create-product"]);
-    commands[2].run!();
+    const commands = typeSwitchCommands({ createProduct });
+    expect(commands.map((c) => c.name)).toEqual(["product"]);
+    commands[0].run!();
     expect(createProduct).toHaveBeenCalledOnce();
   });
 
