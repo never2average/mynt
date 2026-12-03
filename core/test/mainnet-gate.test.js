@@ -827,7 +827,7 @@ test("the red team runs on the second model backend when its role is set to it: 
     assert.equal(JSON.parse(sb.files.get(`${AGENT_DIR}/config.json`)).version, CODEX_CLI_VERSION);
     // The token resolves to a run on that backend, at the model it started on and the prices set now.
     const run = await w.gate.agentRun(token);
-    assert.deepEqual(run, { key: `program-red-team:${id}`, capUsd: 8, model: "standin-model-1", backend: { kind: "responses", price: { inputUsdPerMtok: 2, outputUsdPerMtok: 10, cachedInputUsdPerMtok: null }, accessProgram: null } });
+    assert.deepEqual(run, { key: `program-red-team:${id}`, capUsd: 8, model: "standin-model-1", backend: { kind: "responses", price: { inputUsdPerMtok: 2, outputUsdPerMtok: 10, cachedInputUsdPerMtok: null }, accessProgram: null, apiRegion: null } });
     // The auditor is untouched: the default backend, the other runner, no AGENTS.md.
     const auditSb = [...w.sandboxes.sandboxes.values()].find((x) => x.auditJobs);
     assert.notEqual(auditSb.files.get(`${AGENT_DIR}/runner.mjs`), CODEX_RUNNER);

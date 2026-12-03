@@ -31,9 +31,38 @@ import * as zlib from "node:zlib";
 import type { AgentMeter } from "../agent-meter.js";
 import type { AgentRun } from "../agent-proxy.js";
 import { redact } from "../boxes.js";
-import { BACKEND_PROXY_PATH, priceTokens, type ProviderRefusal, type TokenUsage } from "./index.js";
+import { BACKEND_PROXY_PATH, MODEL_ROLES, priceTokens, type ProviderRefusal, type TokenUsage } from "./index.js";
 
-const UPSTREAM = "https://api.openai.com/v1/responses";
+// The provider's regional API hosts, by prefix, for an account that keeps its data in one region (data residency):
+// such an account's key is refused on the main host (`incorrect_hostname`) and must be sent to `<prefix>.api.openai.com`.
+// As the provider's data-residency guide lists them ("Support by region", read 2026-12-03): us, eu (EEA and
+// Switzerland), au, ca, jp, in, sg, kr, gb, ae; every one serves /v1/responses. The operational setting a role picks
+// one with (platform-settings.ts) takes exactly these, so the proxy can only ever call one of the provider's hosts.
+export const API_REGIONS = ["us", "eu", "au", "ca", "jp", "in", "sg", "kr", "gb", "ae"] as const;
+const isRegion = (r: string): boolean => (API_REGIONS as readonly string[]).includes(r);
+
+/** Where the proxy sends a run's requests: the main host, or the regional one; null for a prefix that isn't one. */
+export function upstreamFor(region: string | null): string | null {
+  if (!region) return "https://api.openai.com/v1/responses";
+  return isRegion(region) ? `https://${region}.api.openai.com/v1/responses` : null;
+}
+
+/**
+ * The regional host's prefix an error asks for, when the provider refused the key on this host and named the one it
+ * wants ("Please make your request to in.api.openai.com"); only one of API_REGIONS, else null.
+ */
+export function regionAsked(e: ErrorBody | null | undefined): string | null {
+  const code = typeof e?.code === "string" ? e.code : "";
+  const message = typeof e?.message === "string" ? e.message : "";
+  if (code !== "incorrect_hostname" && !/regional hostname/i.test(message)) return null;
+  const m = /(?:^|[^a-z0-9.-])([a-z]{2})\.api\.openai\.com\b/i.exec(message);
+  const prefix = m?.[1]?.toLowerCase() ?? "";
+  return isRegion(prefix) ? prefix : null;
+}
+
+/** What an admin does about it, in one line, naming the role's setting. */
+export const regionHint = (setting: string, region: string) => `set ${setting} to ${region} in Platform settings (the provider wants this account's key on ${region}.api.openai.com)`;
+
 const PATH = `${BACKEND_PROXY_PATH.responses}/responses`;
 const MAX_BODY = 32 * 1024 * 1024;
 const FORWARD_RESPONSE = ["content-type", "x-request-id", "retry-after"];
@@ -81,6 +110,8 @@ export interface ReadAnswer {
   refusal: string | null;
   // Null when usage was read. Otherwise what was missing, in words: which event never came, or which came without it.
   missing: string | null;
+  // The regional host's prefix the provider asked for, where it refused the key on this host (regionAsked).
+  region: string | null;
 }
 
 // The events that end a streamed response, each carrying the whole response object (with `usage` where the provider
@@ -122,6 +153,7 @@ export class ResponsesReader {
   private last: string | null = null;
   private terminal: string | null = null;
   private failure: string | null = null;
+  private region: string | null = null;
   private usage: TokenUsage | null = null;
   private refusal: string | null = null;
   private refusedOnly = false;
@@ -245,12 +277,16 @@ export class ResponsesReader {
     if (e.response && typeof e.response === "object") this.response(e.response);
     if (TERMINAL.has(type)) {
       this.terminal = type;
-      if (type === "response.failed") this.failure = said(e.response?.error);
+      if (type === "response.failed") {
+        this.failure = said(e.response?.error);
+        this.region ??= regionAsked(e.response?.error);
+      }
     } else if (type === "response.output_item.done" && e.item) this.response({ output: [e.item] });
     else if (type === "error") {
       const error = e.error ?? { code: e.code, message: e.message };
       this.terminal = "error";
       this.failure = said(error);
+      this.region ??= regionAsked(error);
       this.refusal ??= refusalOf({ error });
     }
   }
@@ -292,7 +328,7 @@ export class ResponsesReader {
       }
     }
     const refusal = this.refusal ?? refusalOf({ refused: this.refusedOnly && !this.wrote });
-    return { usage: this.usage, refusal, missing: this.usage ? null : this.why() };
+    return { usage: this.usage, refusal, missing: this.usage ? null : this.why(), region: this.region };
   }
 
   private why(): string {
@@ -341,6 +377,11 @@ export async function responsesProxy(resolve: (token: string) => Promise<AgentRu
   // Without a price nothing is forwarded: the call's spend couldn't be measured against the run's cap.
   const price = backend.price;
   if (!price) return reply(res, 503, "backend_not_set", "No token price is set for this run's backend, so its spend couldn't be measured; nothing was sent");
+  // The role's own setting for the regional host, named in what an admin is told to change.
+  const role = run.key.slice(0, run.key.indexOf(":")) as keyof typeof MODEL_ROLES;
+  const regionSetting = MODEL_ROLES[role]?.apiRegion ?? "the role's API region setting";
+  const upstream = upstreamFor(backend.apiRegion ?? null);
+  if (!upstream) return reply(res, 503, "backend_not_set", `${regionSetting} isn't one of the provider's regional hosts; nothing was sent`);
   const meter = opts.meter ?? null;
   if (meter) {
     if ((await meter.spent(run.key)) >= run.capUsd) return reply(res, 402, "budget_spent", `This run's model budget (US$${run.capUsd}) is spent`);
@@ -375,7 +416,7 @@ export async function responsesProxy(resolve: (token: string) => Promise<AgentRu
   const scrub = (text: string) => redact(text.split(key).join("[key]"), [key]);
   let up: Response;
   try {
-    up = await fetch(UPSTREAM, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json", accept: streamed ? "text/event-stream" : "application/json", "accept-encoding": "identity" }, body: JSON.stringify(json), signal: abort.signal });
+    up = await fetch(upstream, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json", accept: streamed ? "text/event-stream" : "application/json", "accept-encoding": "identity" }, body: JSON.stringify(json), signal: abort.signal });
   } catch {
     return reply(res, 502, "provider_unreachable", "Couldn't reach the model provider");
   }
@@ -398,6 +439,8 @@ export async function responsesProxy(resolve: (token: string) => Promise<AgentRu
     }
     const category = refusalOf({ error });
     if (category) await refused(category);
+    const region = regionAsked(error);
+    if (region) console.error(`agent proxy: the provider refused ${run.key}'s call on this host: ${regionHint(regionSetting, region)}`);
     return void res.writeHead(up.status, out).end(text);
   }
   // fetch undoes the encodings it knows (and was asked for none); one it doesn't know reaches the agent as it came.
@@ -416,12 +459,14 @@ export async function responsesProxy(resolve: (token: string) => Promise<AgentRu
     settled = true;
     void reader
       .finish()
-      .then(async ({ usage, refusal, missing }) => {
+      .then(async ({ usage, refusal, missing, region }) => {
         if (refusal) await refused(refusal);
         if (!meter) return;
         if (usage) return meter.add(run.key, priceTokens(price, usage));
         const how = ended === "agent" ? "the agent hung up before the answer ended: " : ended === "provider" ? "the provider's stream broke: " : "";
-        const why = scrub(`${how}${missing ?? "no usage"}${requestId ? ` (request ${requestId})` : ""}`).slice(0, 400);
+        // What to do first, where the provider named it, so it survives the reason's length limit.
+        const fix = region ? `${regionHint(regionSetting, region)}. ` : "";
+        const why = scrub(`${fix}${how}${missing ?? "no usage"}${requestId ? ` (request ${requestId})` : ""}`).slice(0, 400);
         console.error(`agent proxy: a call of ${run.key} couldn't be measured: ${why}`);
         await meter.addUnmeasured(run.key, null, why);
       })

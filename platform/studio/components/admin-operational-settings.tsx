@@ -66,6 +66,8 @@ export function ChangeSettingSheet({ target, onClose, onDone, fetcher }: { targe
           <Field label="New value" hint={target.validation ?? undefined}>
             {target.options ? (
               <select className={fieldClass} value={value} onChange={(e) => setValue(e.target.value)} data-setting-input>
+                {/* A choice with no default (such as a regional host) starts at "Not set", so the first option can be picked. */}
+                {!target.options.includes(target.value) && <option value={target.value}>{target.value ? target.value : "Not set"}</option>}
                 {target.options.map((o) => (
                   <option key={o} value={o}>
                     {o}

@@ -13,7 +13,7 @@ import { AGENT_DIR, launchAgent, workspaceCwd, workspaceFiles } from "../dist/ag
 import { BACKEND_KEY, BACKEND_PROXY_PATH, MODEL_ROLES, ROLE_BACKEND_VALUES, priceTokens, roleBackend, roleBackendMissing } from "../dist/model-backends/index.js";
 import { BACKEND_RUNNERS } from "../dist/model-backends/runners.js";
 import { CODEX_CLI_PACKAGE, CODEX_CLI_VERSION, CODEX_RUNNER, PROJECT_DOC_MAX_BYTES, codexConfigToml, codexExecArgs, projectInstructions } from "../dist/model-backends/codex-cli.js";
-import { ResponsesReader, UNMEASURED_CALL_LIMIT, refusalOf } from "../dist/model-backends/openai-api.js";
+import { API_REGIONS, ResponsesReader, UNMEASURED_CALL_LIMIT, refusalOf, regionAsked, upstreamFor } from "../dist/model-backends/openai-api.js";
 import { PLATFORM_KEY_TYPES } from "../dist/platform-keys.js";
 import { PLATFORM_SETTINGS, checkSetting } from "../dist/platform-settings.js";
 
@@ -84,12 +84,12 @@ test("usage and refusals are read from the provider's answers, streamed or whole
   ].join("");
   const sse = new ResponsesReader(true);
   for (let i = 0; i < events.length; i += 41) sse.push(Buffer.from(events.slice(i, i + 41)));
-  assert.deepEqual(await sse.finish(), { usage: { input: 120, cachedInput: 20, output: 30 }, refusal: null, missing: null });
+  assert.deepEqual(await sse.finish(), { usage: { input: 120, cachedInput: 20, output: 30 }, refusal: null, missing: null, region: null });
 
   const plain = new ResponsesReader(false);
   plain.push(Buffer.from('{"id":"resp_2","usage":{"input_tokens":7,'));
   plain.push(Buffer.from('"output_tokens":3}}'));
-  assert.deepEqual(await plain.finish(), { usage: { input: 7, cachedInput: 0, output: 3 }, refusal: null, missing: null });
+  assert.deepEqual(await plain.finish(), { usage: { input: 7, cachedInput: 0, output: 3 }, refusal: null, missing: null, region: null });
 
   // A stream cut before its last event has no usage: said as that, never 0 tokens.
   const cut = new ResponsesReader(true);
@@ -99,7 +99,7 @@ test("usage and refusals are read from the provider's answers, streamed or whole
   // Refusals: a failed response with a policy code, one cut by the content filter, a message that is only a refusal.
   const failed = new ResponsesReader(true);
   failed.push(Buffer.from('data: {"type":"response.failed","response":{"error":{"code":"standin_policy_violation","message":"declined"},"usage":{"input_tokens":50,"output_tokens":0}}}\n\n'));
-  assert.deepEqual(await failed.finish(), { usage: { input: 50, cachedInput: 0, output: 0 }, refusal: "standin_policy_violation", missing: null });
+  assert.deepEqual(await failed.finish(), { usage: { input: 50, cachedInput: 0, output: 0 }, refusal: "standin_policy_violation", missing: null, region: null });
   const filtered = new ResponsesReader(false);
   filtered.push(Buffer.from('{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"usage":{"input_tokens":5,"output_tokens":1}}'));
   assert.equal((await filtered.finish()).refusal, "content_filter");
@@ -462,7 +462,7 @@ test("a streamed answer's usage is read from its response.completed event, howev
   ]) {
     // Every byte its own chunk (an event, a line, a field name and a character of more than one byte split apart),
     // and sizes that land anywhere.
-    for (const size of [1, 2, 3, 7, 13, 64, 1000, bytes.length]) assert.deepEqual(await readAll(bytes, size), { usage, refusal: null, missing: null }, `chunks of ${size}`);
+    for (const size of [1, 2, 3, 7, 13, 64, 1000, bytes.length]) assert.deepEqual(await readAll(bytes, size), { usage, refusal: null, missing: null, region: null }, `chunks of ${size}`);
     // Lines may end in CRLF or CR as well as LF (split between the CR and the LF, too).
     assert.deepEqual((await readAll(Buffer.from(bytes.toString("utf8").replace(/\n/g, "\r\n")), 1)).usage, usage, "CRLF");
     assert.deepEqual((await readAll(Buffer.from(bytes.toString("utf8").replace(/\n/g, "\r")), 5)).usage, usage, "CR");
@@ -473,13 +473,13 @@ test("a streamed answer's usage is read from its response.completed event, howev
     assert.deepEqual((await readAll(bytes, 9, null)).usage, usage);
     // Still gzip-compressed when it reaches the reader: the copy it reads is decompressed, in any chunks.
     const gz = gzipSync(bytes);
-    for (const size of [1, 5, 100, gz.length]) assert.deepEqual(await readAll(gz, size), { usage, refusal: null, missing: null }, `gzip in chunks of ${size}`);
+    for (const size of [1, 5, 100, gz.length]) assert.deepEqual(await readAll(gz, size), { usage, refusal: null, missing: null, region: null }, `gzip in chunks of ${size}`);
   }
   // A keep-alive comment, a multi-line data field and a [DONE] sentinel don't get in the way.
   const odd = ': keep-alive\n\ndata: {"type":"response.completed",\ndata: "response":{"usage":{"input_tokens":9,"output_tokens":4}}}\n\ndata: [DONE]\n\n';
   assert.deepEqual((await readAll(Buffer.from(odd), 3)).usage, { input: 9, cachedInput: 0, output: 4 });
   // An answer not streamed: the response object, in whatever chunks, even if labelled an event stream.
-  for (const size of [1, 17, WHOLE.length]) assert.deepEqual(await readAll(WHOLE, size, false), { usage: TEXT_USAGE, refusal: null, missing: null });
+  for (const size of [1, 17, WHOLE.length]) assert.deepEqual(await readAll(WHOLE, size, false), { usage: TEXT_USAGE, refusal: null, missing: null, region: null });
   assert.deepEqual((await readAll(WHOLE, 40, true)).usage, TEXT_USAGE);
 });
 
@@ -492,7 +492,7 @@ test("an answer without usage says which event was missing, never 0 tokens", asy
     Buffer.from('event: response.created\ndata: {"type":"response.created","response":{"id":"r","usage":null}}\n\nevent: response.failed\ndata: {"type":"response.failed","response":{"id":"r","status":"failed","error":{"code":"server_error","message":"The model failed to generate a response."},"usage":null}}\n\n'),
     10,
   );
-  assert.deepEqual(failed, { usage: null, refusal: null, missing: "the stream ended with response.failed (server_error: The model failed to generate a response.), which carried no usage" });
+  assert.deepEqual(failed, { usage: null, refusal: null, missing: "the stream ended with response.failed (server_error: The model failed to generate a response.), which carried no usage", region: null });
   const error = await readAll(Buffer.from('event: error\ndata: {"type":"error","code":"ERR_SOMETHING","message":"Something went wrong","param":null,"sequence_number":1}\n\n'), 10);
   assert.equal(error.missing, "the stream ended with an error event (ERR_SOMETHING: Something went wrong) and no response.completed");
   assert.equal((await readAll(Buffer.from('data: {"type":"response.completed","response":{"id":"r","usage":null}}\n\n'), 10)).missing, "response.completed carried no usage");
@@ -613,5 +613,62 @@ test("a stream that breaks, an agent that hangs up and a failed response are eac
   } finally {
     await w.close();
     await p.close();
+  }
+});
+
+test("a data-residency account's key goes to the provider's regional host an admin picked, never to any other host", async () => {
+  // The setting takes only the provider's regional prefixes, and is not set by default (the main host).
+  const spec = PLATFORM_SETTINGS.find((s) => s.key === MODEL_ROLES["program-red-team"].apiRegion);
+  assert.equal(spec.key, "RED_TEAM_API_REGION");
+  assert.equal(spec.default, "");
+  assert.deepEqual(spec.check.values, [...API_REGIONS], "the setting's values are the hosts the proxy knows");
+  assert.deepEqual(checkSetting("RED_TEAM_API_REGION", " in "), { ok: true, value: "in" });
+  for (const bad of ["", "IN", "xx", "in.api.openai.com", "evil.example", "in.evil", "eu-west-1"]) assert.equal(checkSetting("RED_TEAM_API_REGION", bad).ok, false, bad);
+  assert.equal(checkSetting("RED_TEAM_API_REGION", "xx").error, "RED_TEAM_API_REGION takes one of: us, eu, au, ca, jp, in, sg, kr, gb, ae");
+
+  // The host each value sends to.
+  assert.equal(upstreamFor(null), "https://api.openai.com/v1/responses", "not set: the main host, unchanged");
+  assert.equal(upstreamFor("in"), "https://in.api.openai.com/v1/responses");
+  assert.equal(upstreamFor("evil.example/x?"), null);
+  assert.equal(roleBackend("program-red-team", SET).apiRegion, null);
+  assert.equal(roleBackend("program-red-team", { ...SET, RED_TEAM_API_REGION: "in" }).apiRegion, "in");
+  // A value the server's environment sets isn't checked on the way in: it is checked where it is read, and no run starts.
+  const env = { ...SET, RED_TEAM_API_REGION: "attacker.example" };
+  assert.equal(roleBackend("program-red-team", env).apiRegion, null);
+  assert.match(roleBackendMissing("program-red-team", env), /RED_TEAM_API_REGION isn't one of the provider's regional hosts \(RED_TEAM_API_REGION takes one of: us, eu/);
+
+  // The host the provider names, only where it is one of the list.
+  const wrongHost = { code: "incorrect_hostname", message: "Attempted to access resource with incorrect regional hostname. Please make your request to in.api.openai.com" };
+  assert.equal(regionAsked(wrongHost), "in");
+  assert.equal(regionAsked({ ...wrongHost, message: "Please make your request to zz.api.openai.com" }), null);
+  assert.equal(regionAsked({ ...wrongHost, message: "Please make your request to in.api.openai.com.attacker.example" }), "in", "only the prefix is taken, never the host as written");
+  assert.equal(regionAsked({ code: "server_error", message: "in.api.openai.com is down" }), null);
+
+  // Through the proxy: the regional host, and a failed stream's reason (and so the 402) says what to set.
+  const failedSse = `event: response.failed\ndata: ${JSON.stringify({ type: "response.failed", response: { id: "r", status: "failed", error: wrongHost, usage: null } })}\n\n`;
+  const w = await proxyWorld(() => new Response(failedSse, { status: 200, headers: { "content-type": "text/event-stream", "x-request-id": "req_standin_region" } }));
+  try {
+    const price = { inputUsdPerMtok: 2, outputUsdPerMtok: 10, cachedInputUsdPerMtok: null };
+    const run = (id, apiRegion) => ({ key: `program-red-team:${id}`, capUsd: 1, model: "standin-model-1", backend: { kind: "responses", price, accessProgram: null, apiRegion } });
+    Object.assign(w.runs, { tok_in: run("rin", "in"), tok_main: run("rmain", null), tok_bad: run("rbad", "attacker.example") });
+    await (await w.post("tok_in", { stream: true, input: [] })).arrayBuffer();
+    assert.equal(w.seen[0].url, "https://in.api.openai.com/v1/responses");
+    assert.equal(w.seen[0].headers.authorization, `Bearer ${KEY}`);
+    assert.equal((await w.post("tok_bad", { stream: true, input: [] })).status, 503);
+    assert.equal(w.seen.length, 1, "a prefix that isn't one of the provider's hosts sends nothing");
+    for (let i = 0; i < UNMEASURED_CALL_LIMIT; i++) {
+      await (await w.post("tok_main", { stream: true, input: [] })).arrayBuffer();
+      await settled();
+    }
+    assert.equal(w.seen[1].url, "https://api.openai.com/v1/responses");
+    assert.match(
+      await w.meter.lastUnmeasured("program-red-team:rmain"),
+      /^set RED_TEAM_API_REGION to in in Platform settings \(the provider wants this account's key on in\.api\.openai\.com\)\. the stream ended with response\.failed \(incorrect_hostname: /,
+    );
+    const stopped = await w.post("tok_main", { stream: true, input: [] });
+    assert.equal(stopped.status, 402);
+    assert.match((await stopped.json()).error.message, /\(the last: set RED_TEAM_API_REGION to in in Platform settings/);
+  } finally {
+    await w.close();
   }
 });

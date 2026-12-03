@@ -17423,6 +17423,7 @@
               "RED_TEAM_OUTPUT_USD_PER_MTOK",
               "RED_TEAM_CACHED_INPUT_USD_PER_MTOK",
               "RED_TEAM_ACCESS_PROGRAM",
+              "RED_TEAM_API_REGION",
               "PRODUCTION_REVIEW_WORKFLOWS",
               "PRODUCTION_REVIEW_MODEL",
               "PRODUCTION_REVIEW_MINUTES",
