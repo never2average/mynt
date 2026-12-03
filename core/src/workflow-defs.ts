@@ -1,3 +1,6 @@
+import { lintExperience } from "./access.js";
+import type { PromotionCheck, PromotionChecks } from "./promotions.js";
+import { RISK_CATEGORIES } from "./risk-register-schema.js";
 import type { App } from "./store.js";
 import { noProgress, WorkflowRunError, type BuildFacts, type Decision, type Measure, type NextAction, type ReviewFacts, type RunContext, type Step, type WorkflowDeps } from "./workflow-runs.js";
 
@@ -449,4 +452,455 @@ const secretsSweep: WorkflowDef = {
     }),
 };
 
-export const WORKFLOWS: Record<string, WorkflowDef> = Object.fromEntries([infosecLoop, auditFix, testLoop, secretsSweep].map((d) => [d.kind, d]));
+
+// ---- the person's actions a workflow points to (it never takes them) ----
+
+// The promotion checks a new build can fix: the build's own verification, its audit and its findings, and whether it runs.
+export const CODE_CHECKS = new Set(["build_verified", "audit_passed", "audit_findings", "app_runs"]);
+const failed = (c: PromotionCheck) => c.status === "fail" || c.status === "pending";
+/** What a person does about a promotion check a build can't fix, as Studio labels the button. */
+export function personAction(c: Pick<PromotionCheck, "id" | "label" | "detail">): NextAction {
+  const why = clip(`${c.label}: ${c.detail}`, 500);
+  switch (c.id) {
+    case "hosting_healthy":
+      return { label: "Put online", action: "deploy_app", who: "owner_or_admin", why };
+    case "production_code_review":
+      return { label: "Request production review", action: "request_production_review", tab: "security", who: "owner_or_admin", why };
+    case "admin_signoff":
+      return { label: "Request sign-off", action: "request_promotion_signoff", who: "owner_or_admin", why };
+    case "licences":
+      return { label: "Set target states and licences", action: "set_app_target_states", tab: "products", who: "owner_or_admin", why };
+    case "program_agreements":
+      return { label: "Open Agreements", action: "open", tab: "agreements", who: "owner_or_admin", why };
+    case "signed_images":
+      return { label: "Ask a Mynt admin", action: "open", who: "mynt_admin", why };
+    default:
+      return { label: `Open ${c.label}`, action: "open", tab: "activity", who: "owner_or_admin", why };
+  }
+}
+// The order a person takes them in on the way to Production: running it, the full review, the firms' side, sign-off.
+const PERSON_ORDER = ["hosting_healthy", "production_code_review", "licences", "program_agreements", "webhooks", "program_gate", "signed_images", "admin_signoff"];
+const personFirst = (cs: PromotionCheck[]) => [...cs].sort((a, b) => (PERSON_ORDER.indexOf(a.id) + 1 || 99) - (PERSON_ORDER.indexOf(b.id) + 1 || 99));
+const checkWords = (c: PromotionCheck) => `${c.label} (${c.id}): ${c.status}${c.detail ? `: ${clip(c.detail.replace(/\s+/g, " "), 500)}` : ""}`;
+
+/** Mynt's promotion checks towards `to`, split into what a build can fix and what needs a person. */
+async function stageVerdict(ctx: RunContext, to: "staging" | "production", title: string): Promise<Verdict> {
+  const stage = await ctx.deps.stage(ctx.app);
+  const checks = await ctx.deps.checks(ctx.app, stage, to);
+  const b = await ctx.deps.latestBuild(ctx.app.id);
+  const code = checks.checks.filter((c) => failed(c) && CODE_CHECKS.has(c.id));
+  const person = personFirst(checks.checks.filter((c) => failed(c) && !CODE_CHECKS.has(c.id)));
+  return {
+    title,
+    pass: code.length === 0,
+    measure: { metric: `checks_${to}`, count: code.length, signature: signature(code.map((c) => `${c.id}|${c.detail}`)) },
+    output: code.length ? `${code.length} check(s) a build can fix: ${code.map((c) => c.label).join(", ")}` : `Every ${to === "production" ? "Production" : "Staging"} check a build can fix passes${person.length ? `; ${person.length} need a person` : ""}`,
+    data: {
+      from: b?.id ?? null,
+      stage,
+      to,
+      can_promote: checks.can_promote,
+      checks: bullets(code.map(checkWords)),
+      build_checks: b ? buildFailureText(b) : "None",
+      findings: bullets(auditFindings(b).map(findingLine)),
+      person: person.map((c) => ({ id: c.id, label: c.label, status: c.status, detail: clip(c.detail ?? "", 600), action: personAction(c) })),
+    },
+    build_id: b?.id ?? null,
+  };
+}
+type PersonItem = { id: string; label: string; status: string; detail: string; action: NextAction };
+const personText = (j: Step) => bullets(((j.data?.person as PersonItem[] | undefined) ?? []).map((p) => `${p.label}: ${p.detail} (a person: ${p.action.label})`));
+
+// ---- /production-ready ----
+
+const productionReady: WorkflowDef = {
+  kind: "production-ready",
+  title: "Production ready",
+  summary: "Runs every Production check, has the coding agent fix what code can fix, and lists what needs a person, with links",
+  judge: "Mynt's Production promotion checks, computed from its own records: every check a build can fix passes",
+  never: NEVER,
+  managers: false,
+  managersWhy: "",
+  reviews: false,
+  appKinds: ["app", "service"],
+  maxRounds: rounds,
+  parseArgs: noArgs,
+  precheck: needsBuild,
+  next: (ctx) =>
+    loop(ctx, {
+      begin: async (ctx) => judged(await stageVerdict(ctx, "production", "Mynt's Production checks")),
+      judgeBuild: async (ctx, b) => (b.status === "succeeded" ? stageVerdict(ctx, "production", "Mynt's Production checks") : unverified(b)),
+      async fix(ctx, j) {
+        const from = (j.data?.from as string | null) ?? (await ctx.deps.latestBuild(ctx.app.id))?.id ?? null;
+        if (!from) return end("failed", "cannot_judge", "This app has no build to continue from");
+        return { do: "build", title: `Round ${ctx.round + 1}: fix ${j.measure?.count ?? 0} Production check(s)`, goal: ctx.brief({ build: short(from), checks: String(j.data?.checks ?? ""), build_checks: String(j.data?.build_checks ?? ""), findings: String(j.data?.findings ?? ""), person: personText(j) }), input: j.output ?? "", continue_from: from };
+      },
+      async passed(_ctx, j) {
+        const person = (j.data?.person as PersonItem[] | undefined) ?? [];
+        if (!person.length)
+          return end("succeeded", "passed", j.data?.can_promote ? "Every Production check passes: an owner or admin can move the app to Production" : String(j.output), {
+            next: j.data?.can_promote ? { label: "Move to production", action: "promote_app", to_stage: "production", who: "owner_or_admin", why: "Every Production check passes" } : null,
+          });
+        return end("succeeded", "needs_person", `Every Production check a build can fix passes. ${person.length} need a person: ${person.map((p) => p.label).join(", ")}`, { next: person[0].action, output: { person } });
+      },
+    }),
+};
+
+// ---- /go-live ----
+
+async function goLiveFingerprint(ctx: RunContext) {
+  const stage = await ctx.deps.stage(ctx.app);
+  const checks = stage === "production" ? await ctx.deps.checks(ctx.app, "production", "production") : await ctx.deps.checks(ctx.app, stage, stage === "idea" ? "staging" : "production");
+  const hosted = await ctx.deps.hosted(ctx.app.id);
+  return [stage, hosted?.build_id ?? "-", checks.signoff?.status ?? "-", ...checks.checks.filter(failed).map((c) => c.id).sort()].join("|");
+}
+const goLive: WorkflowDef = {
+  kind: "go-live",
+  title: "Go live",
+  summary: "Walks the app from Idea to Staging to Production: runs the checks and fixes at each step, then stops at the next labelled action for you",
+  judge: "Mynt's promotion checks for the next stage, computed from its own records, at every step",
+  never: NEVER,
+  managers: true,
+  managersWhy: "it walks the app towards Production, whose actions are theirs",
+  reviews: false,
+  appKinds: ["app", "service"],
+  maxRounds: rounds,
+  parseArgs: noArgs,
+  precheck: needsBuild,
+  waitFingerprint: goLiveFingerprint,
+  async next(ctx) {
+    const target = async () => {
+      const stage = await ctx.deps.stage(ctx.app);
+      return { stage, to: (stage === "idea" ? "staging" : "production") as "staging" | "production" };
+    };
+    return loop(ctx, {
+      async begin(ctx) {
+        const { to } = await target();
+        return judged(await stageVerdict(ctx, to, `Mynt's ${to === "staging" ? "Staging" : "Production"} checks`));
+      },
+      async judgeBuild(ctx, b) {
+        if (b.status !== "succeeded") return unverified(b);
+        const { to } = await target();
+        return stageVerdict(ctx, to, `Mynt's ${to === "staging" ? "Staging" : "Production"} checks`);
+      },
+      async fix(ctx, j) {
+        const from = (j.data?.from as string | null) ?? null;
+        if (!from) return end("failed", "cannot_judge", "This app has no build to continue from");
+        return { do: "build", title: `Round ${ctx.round + 1}: fix ${j.measure?.count ?? 0} check(s) for ${j.data?.to ?? "the next stage"}`, goal: ctx.brief({ stage: String(j.data?.to ?? "the next stage"), build: short(from), checks: String(j.data?.checks ?? ""), build_checks: String(j.data?.build_checks ?? ""), findings: String(j.data?.findings ?? ""), person: personText(j) }), input: j.output ?? "", continue_from: from };
+      },
+      async passed(ctx, j) {
+        // The person acted since this judgement: judge again, at the stage the app is in now.
+        if (ctx.last()?.kind === "person") {
+          const { to } = await target();
+          return judged(await stageVerdict(ctx, to, `Mynt's ${to === "staging" ? "Staging" : "Production"} checks`));
+        }
+        const { stage, to } = await target();
+        if (stage === "production") {
+          const now = await ctx.deps.checks(ctx.app, "production", "production");
+          if (now.can_promote) return end("succeeded", "passed", "The app is in Production, and every Production check passes");
+        }
+        const person = (j.data?.person as PersonItem[] | undefined) ?? [];
+        const next: NextAction = person.length
+          ? person[0].action
+          : j.data?.can_promote
+            ? { label: to === "staging" ? "Move to staging" : "Move to production", action: "promote_app", to_stage: to, who: "owner_or_admin", why: `Every ${to === "staging" ? "Staging" : "Production"} check passes` }
+            : { label: "Open the promotion checks", action: "open", tab: "activity", who: "owner_or_admin", why: String(j.output) };
+        return { do: "wait", code: "waiting", reason: `${j.output}. Next: ${next.label}. The run goes on by itself once Mynt sees it done`, next, fingerprint: await goLiveFingerprint(ctx), output: { stage, to, person } };
+      },
+    });
+  },
+};
+
+// ---- /compliance-signoff ----
+
+const SCREENSHOTS = { available: false, why: "Mynt has no screenshot facility for previews yet: whoever signs opens the build's preview to see it" };
+async function complianceVerdict(ctx: RunContext, b: BuildFacts): Promise<Verdict> {
+  const products = await ctx.deps.products(ctx.app);
+  const lint = lintExperience(ctx.app, products);
+  const disclosures = checkOf(b, "disclosures");
+  const required = products.flatMap((p) => (p.build_terms?.required_disclosures ?? []).map((text) => ({ product: p.product.name, text })));
+  const stage = await ctx.deps.stage(ctx.app);
+  const checks: PromotionChecks = await ctx.deps.checks(ctx.app, stage, "production");
+  const licences = checks.checks.find((c) => c.id === "licences") ?? null;
+  // In the code (a build fixes it): the required disclosures, as Mynt's verification found them in the source.
+  const code = disclosures?.status === "fail" ? [checkLine(disclosures)] : !disclosures && required.length ? [`disclosures: Not measured on build ${short(b.id)}`] : [];
+  // On the app's record and the firms' side (a person fixes it): the actions the app declares, its declared
+  // disclosures and wording, and the licences where it serves.
+  const person = [
+    ...lint.checks.filter((c) => c.status === "fail").map((c) => `${c.name} for ${c.product_id}: ${c.message} (the app's own record: an owner or admin edits it)`),
+    ...(licences && failed(licences) ? [`${licences.label}: ${licences.detail}`] : []),
+  ];
+  const terms = products.map((p) => `- ${p.product.name}: permitted actions ${(p.build_terms?.permitted_actions ?? []).join(", ") || "display, compare, deep_link"}; required disclosures ${(p.build_terms?.required_disclosures ?? []).map((d) => `"${d}"`).join("; ") || "none"}; banned phrases ${(p.build_terms?.banned_phrases ?? []).join(", ") || "none"}`).join("\n");
+  return {
+    title: `Mynt's compliance checks of build ${short(b.id)}`,
+    pass: code.length === 0,
+    measure: { metric: "compliance_code", count: code.length, signature: signature(code) },
+    output: code.length ? `In the code: ${code.join("; ")}` : `The required disclosures are in the source${person.length ? `; ${person.length} item(s) need a person` : ""}`,
+    data: {
+      from: b.id,
+      checks: bullets(code),
+      terms: terms || "None",
+      person,
+      pack: {
+        app: { id: ctx.app.id, name: ctx.app.name, stage },
+        build: { id: b.id, commit_sha: b.commit_sha, status: b.status },
+        disclosures: disclosures ?? null,
+        required_disclosures: required,
+        terms_checks: lint.checks,
+        promotion_checks: checks.checks.map((c) => ({ id: c.id, label: c.label, status: c.status, detail: c.detail })),
+        needs_admin_signoff: checks.needs_admin_signoff,
+        screenshots: SCREENSHOTS,
+      },
+    },
+    build_id: b.id,
+  };
+}
+async function complianceFingerprint(ctx: RunContext) {
+  return `${await ctx.deps.stage(ctx.app)}|${(await ctx.deps.hosted(ctx.app.id))?.build_id ?? "-"}`;
+}
+const complianceSignoff: WorkflowDef = {
+  kind: "compliance-signoff",
+  title: "Compliance sign-off",
+  summary: "Checks each product's required disclosures, permitted actions and licences; fixes what code can; assembles a sign-off pack and asks a Mynt admin to sign",
+  judge: "Mynt's disclosures check of the verified build, its build-terms checks of the app and its licence check; a Mynt admin signs, never Mynt's checks or the agent",
+  never: NEVER,
+  managers: true,
+  managersWhy: "it asks Mynt's admins for a production sign-off",
+  reviews: false,
+  appKinds: ["app"],
+  maxRounds: rounds,
+  parseArgs: noArgs,
+  precheck: needsVerifiedBuild,
+  waitFingerprint: complianceFingerprint,
+  next: (ctx) =>
+    loop(ctx, {
+      async begin(ctx) {
+        const b = await ctx.deps.latestBuild(ctx.app.id, true);
+        if (!b) return end("failed", "cannot_judge", "This app has no build that passed Mynt's verification");
+        return judged(await complianceVerdict(ctx, b));
+      },
+      judgeBuild: async (ctx, b) => (b.status === "succeeded" ? complianceVerdict(ctx, b) : unverified(b)),
+      async fix(ctx, j) {
+        const from = j.data?.from as string;
+        return { do: "build", title: `Round ${ctx.round + 1}: meet the products' build terms`, goal: ctx.brief({ build: short(from), checks: String(j.data?.checks ?? ""), terms: String(j.data?.terms ?? "") }), input: j.output ?? "", continue_from: from };
+      },
+      async passed(ctx, j) {
+        const person = (j.data?.person as string[] | undefined) ?? [];
+        const pack = ctx.steps.find((s) => s.kind === "pack");
+        if (!pack) return { do: "record", step: { kind: "pack", title: "Sign-off pack", status: "done", output: `Checks and evidence for build ${short(j.build_id)}; screenshots: not available (${SCREENSHOTS.why})`, data: { ...(j.data?.pack as Record<string, unknown>), person }, build_id: j.build_id ?? null } };
+        const signoff = ctx.last("signoff");
+        // Asked again after the person's step (the build went online, the app moved to Staging).
+        if (!signoff || (signoff.status === "failed" && ctx.last()?.kind === "person")) return { do: "signoff", title: "Ask a Mynt admin to sign off", input: `Build ${short(j.build_id)} with its sign-off pack` };
+        if (signoff.status === "done")
+          return end("succeeded", "signoff_requested", `${signoff.output}. A Mynt admin signs it off; Mynt's checks and the agent never do.${person.length ? ` Also for a person: ${person.join("; ")}` : ""}`, {
+            next: { label: "Wait for a Mynt admin's sign-off", action: "decide_promotion_signoff", who: "mynt_admin", why: "A person always signs" },
+            output: { pack: pack.data, person },
+          });
+        const why = signoff.output ?? "";
+        if (/doesn't need an admin's sign-off/.test(why)) return end("succeeded", "no_signoff_needed", `This app doesn't need a Mynt admin's sign-off: the pack is kept with the run.${person.length ? ` For a person: ${person.join("; ")}` : ""}`, { output: { pack: pack.data, person } });
+        const next: NextAction | null = /deploy build .* on Mynt's hosting first/.test(why)
+          ? { label: "Put online", action: "deploy_app", who: "owner_or_admin", why: clip(why, 500) }
+          : /and the app is in idea/.test(why)
+            ? { label: "Move to staging", action: "promote_app", to_stage: "staging", who: "owner_or_admin", why: clip(why, 500) }
+            : null;
+        if (!next) return end("failed", "signoff_refused", `Mynt couldn't ask for the sign-off: ${why}`, { output: { pack: pack.data, person } });
+        return { do: "wait", code: "waiting", reason: `The sign-off pack is ready. Before a Mynt admin can sign: ${next.label}. The run asks for the sign-off by itself once that's done`, next, fingerprint: await complianceFingerprint(ctx), output: { pack: pack.data, person } };
+      },
+    }),
+};
+
+// ---- /disclosure-check ----
+
+async function disclosureVerdict(ctx: RunContext, b: BuildFacts): Promise<Verdict> {
+  const products = await ctx.deps.products(ctx.app);
+  const required = products.flatMap((p) => (p.build_terms?.required_disclosures ?? []).map((text) => ({ product: p.product.name, text })));
+  const row = checkOf(b, "disclosures");
+  const missing = row?.status === "fail";
+  const pass = !required.length || row?.status === "pass";
+  const words = !required.length ? "No product of this app requires a disclosure" : row ? checkLine(row) : `Not measured: build ${short(b.id)} has no disclosures check`;
+  return {
+    title: `Mynt's disclosures check of build ${short(b.id)}`,
+    pass,
+    measure: { metric: "disclosures", count: pass ? 0 : missing ? Math.max(1, (row?.detail?.split(" | ").length ?? 1)) : required.length, signature: row?.detail ?? `missing|${b.id}` },
+    output: words,
+    data: { from: b.id, disclosures: words, terms: bullets(required.map((r) => `${r.product}: "${r.text}"`)), required },
+    build_id: b.id,
+  };
+}
+const disclosureCheck: WorkflowDef = {
+  kind: "disclosure-check",
+  title: "Disclosure check",
+  argHint: "[fix]",
+  summary: "Reports whether each product's required disclosures are in the app's source; with fix, one round to add the missing ones",
+  judge: "Mynt's disclosures check: every disclosure the app's products require, searched for in the verified source",
+  never: NEVER,
+  managers: false,
+  managersWhy: "",
+  reviews: false,
+  appKinds: ["app"],
+  maxRounds: (_s, args) => (args.fix ? 1 : 0),
+  parseArgs(raw) {
+    const extra = Object.keys(raw).filter((k) => k !== "fix" && raw[k] !== undefined);
+    if (extra.length) throw new WorkflowRunError(`/disclosure-check takes only fix (got ${extra.join(", ")})`);
+    return { fix: raw.fix === true };
+  },
+  precheck: needsBuild,
+  next: (ctx) =>
+    loop(ctx, {
+      async begin(ctx) {
+        const b = await ctx.deps.latestBuild(ctx.app.id);
+        if (!b) return end("failed", "cannot_judge", "This app has no build to read");
+        return judged(await disclosureVerdict(ctx, b));
+      },
+      judgeBuild: async (ctx, b) => (b.status === "succeeded" || checkOf(b, "disclosures") ? disclosureVerdict(ctx, b) : unverified(b)),
+      async fix(ctx, j) {
+        if (!ctx.run.args.fix)
+          return end("failed", "not_passed", `${j.output}. Nothing was changed: run /disclosure-check fix for one fix round, or /compliance-signoff`, { output: { disclosures: j.data?.disclosures, required: j.data?.required } });
+        const from = j.data?.from as string;
+        return { do: "build", title: "Fix round: show the missing disclosures", goal: ctx.brief({ build: short(from), disclosures: String(j.data?.disclosures ?? ""), terms: String(j.data?.terms ?? "") }), input: j.output ?? "", continue_from: from };
+      },
+      passed: async (_ctx, j) => end("succeeded", "passed", String(j.output), { output: { disclosures: j.data?.disclosures, required: j.data?.required } }),
+    }),
+};
+
+// ---- /risk-assess ----
+
+export interface RiskDraft {
+  title: string;
+  category: (typeof RISK_CATEGORIES)[number];
+  likelihood: number;
+  impact: number;
+  description: string;
+  mitigation: string;
+}
+/** The agent's drafts, as Mynt accepts them: the register's own fields and ranges, none already on the register. */
+export function riskDrafts(report: unknown, existing: string[]): { drafts: RiskDraft[]; dropped: { title: string; why: string }[] } {
+  const list = (report as { risk_drafts?: unknown } | null)?.risk_drafts;
+  const have = new Set(existing.map((t) => t.trim().toLowerCase()));
+  const drafts: RiskDraft[] = [];
+  const dropped: { title: string; why: string }[] = [];
+  for (const d of (Array.isArray(list) ? list : []).slice(0, 30)) {
+    const r = (d && typeof d === "object" ? d : {}) as Record<string, unknown>;
+    const title = typeof r.title === "string" ? r.title.replace(/\s+/g, " ").trim() : "";
+    const why =
+      title.length < 3 || title.length > 200
+        ? "its title isn't 3 to 200 characters"
+        : !(RISK_CATEGORIES as readonly string[]).includes(String(r.category))
+          ? `its category isn't one of ${RISK_CATEGORIES.join(", ")}`
+          : ![r.likelihood, r.impact].every((n) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 5)
+            ? "its likelihood and impact aren't whole numbers from 1 to 5"
+            : have.has(title.toLowerCase())
+              ? "a risk with this title is already on the register, or drafted twice"
+              : null;
+    if (why) {
+      dropped.push({ title: clip(title || "untitled", 200), why });
+      continue;
+    }
+    have.add(title.toLowerCase());
+    drafts.push({ title, category: r.category as RiskDraft["category"], likelihood: r.likelihood as number, impact: r.impact as number, description: clip(String(r.description ?? ""), 4000), mitigation: clip(String(r.mitigation ?? ""), 4000) });
+    if (drafts.length === 12) break;
+  }
+  return { drafts, dropped };
+}
+const riskAssess: WorkflowDef = {
+  kind: "risk-assess",
+  title: "Risk assessment",
+  summary: "The coding agent drafts risk register entries from what the app does and its products; an owner or admin accepts or drops each one",
+  judge: "Mynt keeps only drafts with the register's own fields and ranges that aren't on the register already; nothing is added until a person accepts it",
+  never: [...NEVER, "add a risk to the register"],
+  managers: false,
+  managersWhy: "",
+  reviews: false,
+  appKinds: ["app", "service"],
+  maxRounds: () => 1,
+  parseArgs: noArgs,
+  precheck: needsBuild,
+  next: (ctx) =>
+    loop(ctx, {
+      async begin(ctx) {
+        const b = await ctx.deps.latestBuild(ctx.app.id);
+        if (!b) return end("failed", "cannot_judge", "This app has no build to continue from");
+        const [products, existing, models] = await Promise.all([ctx.deps.products(ctx.app), ctx.deps.risks(ctx.app.id), ctx.deps.riskModels()]);
+        return {
+          do: "build",
+          title: "Draft risk register entries",
+          goal: ctx.brief({
+            app_facts: [`Name: ${ctx.app.name}`, `Description: ${ctx.app.description}`, `Audience: ${ctx.app.audience}`, `Actions it declares: ${ctx.app.actions.join(", ") || "none"}`].join("\n"),
+            products: bullets(products.map((p) => `${p.product.name} (${p.product.product_line}, ${p.product.category}, risk ${p.product.risk_level}, ${p.product.region})`)),
+            risk_models: bullets(models.map((m) => `${m.name} (${m.risk_area}): ${clip(m.purpose, 200)}`)),
+            existing: bullets(existing.map((r) => r.title)),
+            categories: RISK_CATEGORIES.join(", "),
+          }),
+          input: `${products.length} product(s), ${existing.length} risk(s) already on the register`,
+          continue_from: b.id,
+        };
+      },
+      async judgeBuild(ctx, b) {
+        const { drafts, dropped } = riskDrafts(b.agent_report, (await ctx.deps.risks(ctx.app.id)).map((r) => r.title));
+        if (!drafts.length)
+          return { title: "Mynt's check of the drafts", pass: false, measure: null, output: "", fatal: `The agent wrote no draft Mynt could accept${dropped.length ? ` (${dropped.map((d) => `${d.title}: ${d.why}`).join("; ")})` : " (job/result.json has no risk_drafts)"}`, build_id: b.id };
+        return { title: "Mynt's check of the drafts", pass: true, measure: { metric: "drafts", count: 0, signature: "" }, output: `${drafts.length} draft(s) for a person to accept or drop${dropped.length ? `; ${dropped.length} dropped` : ""}`, data: { drafts, dropped, build_status: b.status }, build_id: b.id };
+      },
+      fix: async () => end("failed", "cannot_judge", "Nothing to fix: risk drafts take one build"),
+      passed: async (_ctx, j) =>
+        end("succeeded", "needs_person", `${j.output}. None is on the register until an owner or admin accepts it`, {
+          next: { label: "Review drafted risks", action: "add_risk", tab: "security", who: "owner_or_admin", why: "Each draft is added to the register only when an owner or admin accepts it" },
+          output: { risk_drafts: j.data?.drafts, dropped: j.data?.dropped },
+        }),
+    }),
+};
+
+// ---- /incident ----
+
+const hostingOutput = (s: Step | undefined) => (s?.status === "done" ? String((s.data as { output?: unknown } | null)?.output ?? "") || "The machine answered with nothing" : s ? `Not measured: ${s.output ?? "no answer"}` : "Not measured");
+const incident: WorkflowDef = {
+  kind: "incident",
+  title: "Incident",
+  summary: "For an app that is online: reads its status, logs and hosting health, has the coding agent diagnose it and propose a fix build; never deploys",
+  judge: "Mynt's verification of the fix build in a clean sandbox; a person decides whether to put it online",
+  never: NEVER,
+  managers: false,
+  managersWhy: "",
+  reviews: false,
+  appKinds: ["app", "service"],
+  maxRounds: rounds,
+  parseArgs: noArgs,
+  async precheck({ app, deps }) {
+    if (!(await deps.hosted(app.id))) throw new WorkflowRunError("This app isn't online on Mynt's hosting: /incident is for an app that is");
+  },
+  async next(ctx) {
+    const reads = ctx.steps.filter((s) => s.kind === "hosting");
+    if (!reads.length) return { do: "hosting", title: "Read the app's status", kind: "status", input: "Each service: running or not, health, restarts" };
+    if (reads.length === 1) return { do: "hosting", title: "Read the app's latest logs", kind: "logs", input: "The latest 200 lines, secrets scrubbed" };
+    return loop(ctx, {
+      async begin(ctx) {
+        const hosted = await ctx.deps.hosted(ctx.app.id);
+        const from = hosted?.build_id ?? (await ctx.deps.latestBuild(ctx.app.id, true))?.id ?? null;
+        if (!from) return end("failed", "cannot_judge", "Mynt can't tell which build is online");
+        return {
+          do: "build",
+          title: "Diagnose and fix",
+          goal: ctx.brief({ status: [hostingOutput(reads[0]), hosted ? `Mynt's record: ${hosted.status}${hosted.error ? ` (${hosted.error})` : ""}` : ""].filter(Boolean).join("\n"), logs: hostingOutput(reads[1]), online: `build ${short(from)}`, checks: "" }),
+          input: "The app's status and logs",
+          continue_from: from,
+        };
+      },
+      judgeBuild: async (_ctx, b) =>
+        b.status === "succeeded" ? { title: `Mynt's verification of build ${short(b.id)}`, pass: true, measure: { metric: "verification", count: 0, signature: "" }, output: `Fix build ${short(b.id)} passed Mynt's verification`, data: { build_id: b.id, notes: clip(String((b.agent_report as { notes?: unknown } | null)?.notes ?? ""), 2000) }, build_id: b.id } : unverified(b),
+      async fix(ctx, j) {
+        const from = j.data?.from as string;
+        const hosted = await ctx.deps.hosted(ctx.app.id);
+        return { do: "build", title: `Round ${ctx.round + 1}: fix again`, goal: ctx.brief({ status: hostingOutput(reads[0]), logs: hostingOutput(reads[1]), online: `build ${short(hosted?.build_id)}`, checks: String(j.data?.checks ?? "") }), input: j.output ?? "", continue_from: from };
+      },
+      passed: async (_ctx, j) =>
+        end("succeeded", "passed", `${j.output}. Nothing was deployed: an owner or admin puts it online when they choose`, {
+          next: { label: "Put online", action: "deploy_app", who: "owner_or_admin", why: `Build ${short(j.build_id)} is the proposed fix` },
+          output: { fix_build: j.build_id, diagnosis: j.data?.notes ? { by: "the coding agent (advice, not Mynt's judgement)", text: j.data.notes } : null },
+        }),
+    });
+  },
+};
+
+export const WORKFLOWS: Record<string, WorkflowDef> = Object.fromEntries(
+  [infosecLoop, auditFix, testLoop, secretsSweep, complianceSignoff, disclosureCheck, riskAssess, productionReady, goLive, incident].map((d) => [d.kind, d]),
+);
