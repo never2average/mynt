@@ -241,19 +241,23 @@ async function world() {
   return { pg, store, hosting, provider, app, copies, next, ctx, connect, ok, person, root, firm, other, vera, dan, ws, build, create, offering, deploy, callServing };
 }
 
-test("creating a service: the vendor role, a firm, and an owner or admin of the workspace; one service type and region, its offering made with it", async () => {
+test("creating a service: anyone who builds apps, as an owner or admin of the workspace; one service type and region, its offering made with it", async () => {
   const w = await world();
-  // No vendor role: the tool isn't theirs at all, and nothing else creates a service.
-  const refused = await w.dan.call("create_service", { workspace_id: w.ws.id, name: "X", description: "x", service_type: "cashflow_score", region: "US" });
-  assert.equal(refused.isError, true);
-  assert.match(JSON.stringify(refused.data), /not found|Unknown tool|create_service/i);
+  // Services work like apps until they are listed: no vendor role needed, but a plain member can't create one.
+  assert.match((await w.dan.call("create_service", { workspace_id: w.ws.id, name: "X", description: "x", service_type: "cashflow_score", region: "US" })).data.error, /owners and admins/);
+  // A consumer, who doesn't build apps, has no such tool.
+  const con = await w.person("Con", ["consumer"]);
+  assert.equal((await con.call("create_service", { name: "X", description: "x", service_type: "cashflow_score", region: "US" })).isError, true);
   // The vendor role, but only a member of the workspace.
   const mem = await w.person("Mem", ["developer", "vendor"], w.firm.id);
   await w.pg.query("INSERT INTO financial_products.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')", [w.ws.id, mem.user.id]);
   assert.match((await mem.call("create_service", { workspace_id: w.ws.id, name: "X", description: "x", service_type: "cashflow_score", region: "US" })).data.error, /owners and admins/);
-  // The vendor role with no firm.
+  // No firm: allowed, with no firm on its offering; but no licences to name.
   const loose = await w.person("Loose", ["developer", "vendor"]);
-  assert.match((await loose.call("create_service", { name: "X", description: "x", service_type: "cashflow_score", region: "US" })).data.error, /Ask a Mynt admin/);
+  assert.match((await loose.call("create_service", { name: "X", description: "x", service_type: "cashflow_score", region: "US", licence_ids: [randomUUID()] })).data.error, /don't belong to a firm/);
+  const firmless = await w.ok(loose.call, "create_service", { name: "X", description: "x", service_type: "cashflow_score", region: "US" });
+  assert.equal(firmless.firm, null);
+  assert.equal((await w.offering(firmless.id)).entity_id, null);
   // Not somebody else's workspace, not a type that doesn't exist, never the ramp.
   const outsider = await w.person("Out", ["developer", "vendor"], w.other.id);
   assert.match((await outsider.call("create_service", { workspace_id: w.ws.id, name: "X", description: "x", service_type: "cashflow_score", region: "US" })).data.error, /No workspace of yours/);
@@ -280,9 +284,10 @@ test("creating a service: the vendor role, a firm, and an owner or admin of the 
   assert.match((await outsider.call("get_service", { service_id: s.id })).data.error, /No service of yours/);
   const listed = await w.ok(w.vera.call, "list_my_services", {});
   assert.deepEqual(listed.map((x) => [x.id, x.stage, x.status_words, x.online]), [[s.id, "idea", "Needs conformance", false]]);
-  // The checklist, in order, starting with the role.
-  assert.deepEqual(s.checklist.map((c) => c.key), ["vendor_role", "app_online", "service_endpoint", "practice", "conformance", "terms", "listed"]);
-  assert.match(s.checklist[1].detail, /Put the service online first/);
+  // The checklist, in order: the build's steps, then the firm's two Production steps before terms and listing.
+  assert.deepEqual(s.checklist.map((c) => c.key), ["app_online", "service_endpoint", "practice", "conformance", "offered_by_firm", "vendor_role", "terms", "listed"]);
+  assert.match(s.checklist[0].detail, /Put the service online first/);
+  assert.deepEqual(s.checklist.filter((c) => c.facts.stage === "production").map((c) => [c.key, c.status]), [["offered_by_firm", "done"], ["vendor_role", "done"]]);
   // The fields as tables.
   assert.deepEqual(s.contract.input_fields, [{ field: "full_name", type: "string", required: true, description: "The customer's name" }]);
   assert.deepEqual(s.contract.output_fields.map((f) => [f.field, f.type, f.required]), [["score", "integer", true], ["band", "string (poor | fair | good)", true]]);
@@ -849,11 +854,13 @@ test("promotion checks for a service, and moving back unlists", async () => {
   const production = await w.ok(w.vera.call, "get_promotion_checks", { app_id: s.id, to_stage: "production" });
   assert.deepEqual(production.checks.map((c) => [c.id, c.label, c.status]), [
     ["service_conformance", "Conformance passed on the build that is online", "pass"],
+    ["service_firm", "Offered by a firm", "pass"],
+    ["service_vendor_role", "Vendor role at that firm", "pass"],
     ["service_terms", "Standard terms set, with their scope", "fail"],
     ["service_licence", "Licence verified by Mynt", "pass"],
     ["build_verified", "Latest build verified by Mynt", "pass"],
     ["audit_passed", "Independent audit passed", "warn"],
-    ["audit_findings", production.checks[5].label, production.checks[5].status],
+    ["audit_findings", production.checks[7].label, production.checks[7].status],
     ["production_code_review", "Production code review passed", "pass"],
     ["hosting_healthy", "Healthy on Mynt's hosting", "pass"],
     // This Mynt has no image store here, so nothing is kept or signed: said, and not a blocker.
@@ -1095,4 +1102,92 @@ test("a service's builds go online from their releases: in place first, then bes
   } finally {
     installReleaseSigner(null);
   }
+});
+
+test("services work like apps until they are listed: a builder with no firm builds, puts online and tests one; listing needs a firm and the vendor role", async () => {
+  const w = await world();
+  // Devi builds apps: no firm, no vendor role.
+  const devi = await w.person("Devi", ["developer"]);
+  const ws = await w.ok(devi.call, "create_workspace", { name: "Devi's studio" });
+  await w.ok(devi.call, "request_hosting", { workspace_id: ws.id });
+  await w.pg.query("INSERT INTO financial_products.repo_connections (developer_id, repository, installation_id, approval) VALUES ($1, 'scoreworks/score', 1, 'approved')", [devi.user.id]);
+  const s = await w.ok(devi.call, "create_service", { workspace_id: ws.id, name: "Cash-flow score", description: "Scores a customer's cash flow.", service_type: "cashflow_score", region: "US" });
+  assert.equal(s.firm, null);
+  assert.match(s.next, /needs a firm that offers it/);
+  const id = (await w.offering(s.id)).id;
+  assert.equal((await w.offering(s.id)).entity_id, null, "a draft offering with no firm");
+
+  // Practice before it is online, then build, put online: Mynt tests the build itself. Then the real test, by hand.
+  assert.equal((await w.ok(devi.call, "run_practice_conformance", { offering_id: id })).passed, true);
+  const buildId = await w.build(s.id, "d".repeat(40));
+  await w.ok(devi.call, "deploy_app", { app_id: s.id, build_id: buildId });
+  await w.hosting.pending;
+  assert.equal((await w.offering(s.id)).status, "conformance_passed");
+  assert.equal((await w.ok(devi.call, "run_conformance", { offering_id: id })).passed, true);
+  // Someone outside its workspace can't test it.
+  const outsider = await w.person("Olu", ["developer"]);
+  assert.match((await outsider.call("run_conformance", { offering_id: id })).data.error, /No offering of yours/);
+  assert.match((await outsider.call("run_practice_conformance", { offering_id: id })).data.error, /No offering of yours/);
+  await w.ok(devi.call, "promote_app", { app_id: s.id, to_stage: "staging" });
+
+  // Staging with no firm: tested by its builder only. Nobody subscribes (a subscription is an agreement with a firm).
+  let view = await w.ok(devi.call, "get_service", { service_id: s.id });
+  assert.equal(view.stage, "staging");
+  assert.equal(view.testing.open, false);
+  const sam = await w.person("Sam", ["innovator"], w.other.id);
+  assert.match((await sam.call("subscribe_vendor_service", { offering_id: id })).data.error, /No listed offering/);
+  assert.equal((await w.ok(sam.call, "list_vendor_offerings", { offering_id: id })).length, 0);
+  // Standard terms are a firm's: the tool isn't Devi's, and an admin can't set them for no firm either.
+  assert.equal((await devi.call("update_vendor_offering", { offering_id: id, standard_terms: TERMS })).isError, true);
+  assert.match((await w.root.call("update_vendor_offering", { offering_id: id, standard_terms: TERMS })).data.error, /No firm offers this service yet|vendor's own members/);
+  // Nor can the database list it, or give it terms, without a firm.
+  await assert.rejects(w.pg.query("UPDATE financial_products.vendor_offerings SET status = 'listed' WHERE id = $1", [id]));
+  await assert.rejects(w.pg.query("UPDATE financial_products.vendor_offerings SET terms_version = 1 WHERE id = $1", [id]));
+  // The checklist says what listing needs, and who does it.
+  const steps = Object.fromEntries(view.checklist.map((c) => [c.key, c]));
+  assert.deepEqual([steps.offered_by_firm.status, steps.offered_by_firm.by, steps.offered_by_firm.facts.stage], ["blocked", "admin", "production"]);
+  assert.match(steps.offered_by_firm.detail, /Needed to move to Production\. No firm offers it yet.*A Mynt admin adds the workspace's owner to their firm/);
+  assert.deepEqual([steps.vendor_role.status, steps.terms.status], ["blocked", "blocked"]);
+  assert.match(steps.terms.detail, /Waits for a firm to offer it/);
+
+  // Production is refused, with the firm and vendor-role reasons.
+  const checks = async () => Object.fromEntries((await w.ok(devi.call, "get_promotion_checks", { app_id: s.id, to_stage: "production" })).checks.map((c) => [c.id, c]));
+  let c = await checks();
+  assert.deepEqual([c.service_conformance.status, c.service_firm.status, c.service_vendor_role.status], ["pass", "fail", "fail"]);
+  assert.match(c.service_firm.detail, /No firm offers it yet/);
+  assert.match(c.service_firm.fix.label, /Mynt admin/);
+  assert.match(c.service_vendor_role.detail, /Waits for a firm/);
+  const refused = await devi.call("promote_app", { app_id: s.id, to_stage: "production" });
+  assert.match(JSON.stringify(refused.data), /Offered by a firm/);
+  assert.notEqual((await w.offering(s.id)).status, "listed");
+
+  // A Mynt admin adds Devi to a firm by hand: Mynt attaches it the next time it reads the service.
+  await w.store.setUserEntity(devi.user.id, w.firm.id);
+  view = await w.ok(devi.call, "get_service", { service_id: s.id });
+  assert.equal(view.firm.name, "Scoreworks");
+  assert.equal((await w.offering(s.id)).entity_id, w.firm.id);
+  c = await checks();
+  assert.deepEqual([c.service_firm.status, c.service_vendor_role.status], ["pass", "fail"]);
+  assert.match(c.service_vendor_role.detail, /Nobody who owns or runs this workspace at Scoreworks holds the vendor role\. A Mynt admin gives it to one of them/);
+  assert.match(JSON.stringify((await devi.call("promote_app", { app_id: s.id, to_stage: "production" })).data), /Vendor role at that firm/);
+  // With a firm, Staging is open to sandbox testing.
+  assert.equal(view.testing.open, true);
+
+  // Then the vendor role: Devi sets standard terms as the firm's, and lists it.
+  await w.pg.query("UPDATE financial_products.users SET roles = ARRAY['developer', 'vendor'] WHERE id = $1", [devi.user.id]);
+  const vendorDevi = await w.connect((await w.store.getUser(devi.user.id)));
+  await w.ok(vendorDevi, "update_vendor_offering", { offering_id: id, standard_terms: TERMS });
+  c = await checks();
+  assert.deepEqual([c.service_firm.status, c.service_vendor_role.status, c.service_terms.status], ["pass", "pass", "pass"]);
+  await w.ok(vendorDevi, "promote_app", { app_id: s.id, to_stage: "production" });
+  assert.equal((await w.offering(s.id)).status, "listed");
+});
+
+test("a Mynt admin is a vendor where the server says so: an admin at a firm lists a service with no separate vendor role", async () => {
+  const w = await world();
+  const ada = await w.person("Ada", ["admin"], w.firm.id);
+  const ws = await w.ok(ada.call, "create_workspace", { name: "Ada's team" });
+  const s = await w.ok(ada.call, "create_service", { workspace_id: ws.id, name: "Score", description: "Scores.", service_type: "cashflow_score", region: "US" });
+  const steps = Object.fromEntries(s.checklist.map((x) => [x.key, x.status]));
+  assert.deepEqual([steps.offered_by_firm, steps.vendor_role], ["done", "done"]);
 });

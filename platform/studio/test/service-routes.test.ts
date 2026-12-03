@@ -199,12 +199,20 @@ describe("creating a service", () => {
     expect(called("create_app")).toEqual([]);
   });
 
-  it("needs the vendor role: anyone else is told to ask a Mynt admin, and nothing reaches Mynt's tools", async () => {
+  it("services work like apps until they are listed: a developer with no vendor role creates one", async () => {
     fake.session = session(["developer"]);
     fake.whoami = { id: "u1", roles: ["developer"], effective_roles: ["developer"] };
     const res = await services.POST(req("/api/services", NEW));
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: "not_vendor", message: "Ask a Mynt admin for the vendor role." });
+    expect(res.status).toBe(201);
+    expect(called("create_service")).toHaveLength(1);
+    expect(called("start_build")).toHaveLength(1);
+  });
+
+  it("on a Mynt without services, says so and calls nothing", async () => {
+    fake.tools = ALL_TOOLS.filter((t) => t.name !== "create_service");
+    const res = await services.POST(req("/api/services", NEW));
+    expect(res.status).toBe(501);
+    expect(await res.json()).toEqual({ error: "unsupported", message: "Services come with Mynt's next update." });
     expect(called("create_service")).toEqual([]);
     expect(called("start_build")).toEqual([]);
   });
@@ -269,12 +277,13 @@ describe("reading and archiving a service", () => {
 describe("service types and requests", () => {
   it("GET: Mynt's service types with their licence prerequisite, whether the account may create, and its requests", async () => {
     const body = await (await types.GET()).json();
-    expect(body).toMatchObject({ supported: true, vendor: true, canRequest: true });
+    expect(body).toMatchObject({ supported: true, canCreate: true, canRequest: true });
     expect(body.serviceTypes).toEqual([{ region: "US", key: "identity_verification", name: "Identity verification", category: "identity", description: "Checks a person.", vendorLicences: ["us-msb"] }]);
     expect(body.requests[0]).toMatchObject({ id: REQ, name: "Proof of address", status: "requested", statusWords: "Waiting for Mynt", requestedBy: "Vera", firm: "KYC Works" });
+    // Anyone who builds apps may create one: no vendor role needed until it is listed.
     fake.session = session(["developer"]);
     fake.whoami = { id: "u1", roles: ["developer"], effective_roles: ["developer"] };
-    expect((await (await types.GET()).json()).vendor).toBe(false);
+    expect((await (await types.GET()).json()).canCreate).toBe(true);
   });
 
   it("POST asks Mynt for a service type; the examples must be JSON objects", async () => {

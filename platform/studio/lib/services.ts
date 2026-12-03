@@ -31,7 +31,8 @@ export function serviceIdOfPath(pathname: string): string | undefined {
   }
 }
 
-export const NEEDS_VENDOR_ROLE = "Ask a Mynt admin for the vendor role";
+/** On a Mynt that doesn't build services yet (no create_service): nothing can be sent. */
+export const SERVICES_UNAVAILABLE = "Services come with Mynt's next update";
 export const SERVICE_ENDPOINT_PENDING = "Set by Mynt when the service is online";
 export const NOT_MEASURED = "Not measured";
 export const NOT_RECORDED = "Not recorded";
@@ -109,8 +110,9 @@ export type NewServiceRequest = z.infer<typeof NewServiceRequest>;
 
 export const NO_SERVICE_TYPE = "Pick a service type to build.";
 /** The composer's reason a service can't be sent yet. */
-export function serviceBlockedReason(vendor: boolean, typeId: string | null, text = ""): string | null {
-  if (!vendor) return NEEDS_VENDOR_ROLE;
+// Services work like apps until they are listed: anyone who builds apps may create one, with no vendor role or firm.
+export function serviceBlockedReason(canCreate: boolean, typeId: string | null, text = ""): string | null {
+  if (!canCreate) return SERVICES_UNAVAILABLE;
   if (!typeId) return NO_SERVICE_TYPE;
   const typed = text.trim().length;
   return typed > 0 && typed < 10 ? "Say a little more about what to build (at least 10 characters)." : null;
@@ -580,8 +582,10 @@ export function serviceStepAction(step: Step): ServiceStepAction | null {
       return null;
   }
 }
-/** What a step only an admin can clear says to do. */
-export const stepWaitsOnAdmin = (step: Step) => step.key === "vendor_role" && step.status === "blocked";
+/** What a step only an admin can clear says to do: a firm that offers the service, and the vendor role there. */
+export const stepWaitsOnAdmin = (step: Step) => (step.key === "vendor_role" || step.key === "offered_by_firm") && step.status === "blocked";
+/** A step only listing (Production) needs: Mynt marks them, so the checklist can say so. */
+export const stepForProduction = (step: Step) => step.facts.stage === "production";
 export const ASK_AN_ADMIN = "Ask a Mynt admin";
 /** The prepared message the checklist sends into the service's builder chat. */
 export const builderEndpointMessage = (serviceTypeName: string) => `Add Mynt's vendor service endpoint for ${serviceTypeName}`;

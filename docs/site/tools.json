@@ -122,7 +122,7 @@
     {
       "role": "developer",
       "summary": "the builder role, under its other name: builds apps (keys, webhooks, SDKs, journeys, GTM campaigns) with coding agents Mynt verifies and hosts, and composes and publishes products too. The same tools as innovator. Also a consumer.",
-      "tools": 273,
+      "tools": 277,
       "get_started": [
         {
           "tool": "list_buildable_products",
@@ -149,7 +149,7 @@
     {
       "role": "innovator",
       "summary": "the builder role: composes, tests, publishes and versions financial products from regulated primitives, decides who may build on them, and builds apps on them. Needn't be licensed: a licence provider can sponsor a product under its licences. The same tools as developer. Also a consumer.",
-      "tools": 273,
+      "tools": 277,
       "get_started": [
         {
           "tool": "create_entity",
@@ -2400,9 +2400,11 @@
     {
       "name": "archive_service",
       "title": "Archive or restore a service",
-      "description": "Vendor (an owner or admin of the service's workspace): archive a service you built on Mynt (archived: true). Its offering comes off the Marketplace and Mynt stops calling it at once; products that hand off through it drift (new sales pause) and their builders are told. Its history (builds, conformance runs, terms, agreements) stays. archived: false restores it as a draft: put it online again and Mynt tests it; a service still in Production is listed again on a pass.",
+      "description": "Builder or vendor (an owner or admin of the service's workspace, at its firm once one offers it): archive a service you built on Mynt (archived: true). Its offering comes off the Marketplace and Mynt stops calling it at once; products that hand off through it drift (new sales pause) and their builders are told. Its history (builds, conformance runs, terms, agreements) stays. archived: false restores it as a draft: put it online again and Mynt tests it; a service still in Production is listed again on a pass.",
       "area": "vendors",
       "roles": [
+        "developer",
+        "innovator",
         "vendor",
         "admin"
       ],
@@ -4726,9 +4728,11 @@
     {
       "name": "create_service",
       "title": "Create a service",
-      "description": "Vendor who builds on Mynt: create a service, the third kind of thing built on Mynt beside apps and financial products. It is one admin-defined standard service type in one region (list_service_types; request_service_type if none fits), built, verified and hosted like an app (start_build, deploy_app with its id) and listed in the Marketplace for other builders to plug in. You need the vendor role at your firm (ask a Mynt admin) and, to name a workspace, to be its owner or admin. Its vendor offering is made with it, as a draft. Mynt derives the endpoint (the service's hosted address plus /mynt/services/<service_type>; never typed), and the service authenticates Mynt by Mynt-Signature alone, with a signing secret Mynt hands it as the hosted setting MYNT_VENDOR_SIGNING_SECRET on deploy and shows to nobody. Stages: idea (draft), staging (online, conformance), production (listed): get_promotion_checks, promote_app and demote_app take its id.",
+      "description": "Builder or vendor: create a service, the third kind of thing built on Mynt beside apps and financial products. It is one admin-defined standard service type in one region (list_service_types; request_service_type if none fits), built, verified and hosted like an app (start_build, deploy_app with its id), tested by Mynt (run_practice_conformance, run_conformance) and listed in the Marketplace for other builders to plug in. Services work like apps until they are listed: anyone who builds apps creates one in a workspace they own or run (to name a workspace, be its owner or admin), with no firm and no vendor role. Its vendor offering is made with it, as a draft, offered by the firm the workspace's owner belongs to, or by no firm yet. Listing it (Production) needs a firm that offers it (a Mynt admin adds the workspace's owner to theirs; Mynt then attaches the service to it) and someone there with the vendor role; standard terms, licences and sandbox subscriptions wait for the firm too. Mynt derives the endpoint (the service's hosted address plus /mynt/services/<service_type>; never typed), and the service authenticates Mynt by Mynt-Signature alone, with a signing secret Mynt hands it as the hosted setting MYNT_VENDOR_SIGNING_SECRET on deploy and shows to nobody. Stages: idea (draft), staging (online, conformance), production (listed): get_promotion_checks, promote_app and demote_app take its id.",
       "area": "vendors",
       "roles": [
+        "developer",
+        "innovator",
         "vendor",
         "admin"
       ],
@@ -4790,7 +4794,7 @@
           },
           "licence_ids": {
             "default": [],
-            "description": "Your firm's licences it relies on (get_my_entity)",
+            "description": "Your firm's licences it relies on (get_my_entity); none without a firm",
             "maxItems": 10,
             "type": "array",
             "items": {
@@ -16414,9 +16418,11 @@
     {
       "name": "run_conformance",
       "title": "Have Mynt test your endpoint",
-      "description": "Vendor: Mynt calls your test endpoint with signed fixture requests and checks every answer against the service type's output schema, that a badly signed request is refused, and your licences. A pass lets you list the offering. If you require a credential, pass a test one; it isn't kept. To practise before your endpoint exists, see run_practice_conformance (a practice pass never counts here).",
+      "description": "Vendor, or a builder of a service built on Mynt (an owner or admin of its workspace): Mynt calls your test endpoint with signed fixture requests and checks every answer against the service type's output schema, that a badly signed request is refused, and your licences. A pass lets you list the offering. If you require a credential, pass a test one; it isn't kept. To practise before your endpoint exists, see run_practice_conformance (a practice pass never counts here).",
       "area": "vendors",
       "roles": [
+        "developer",
+        "innovator",
         "vendor",
         "admin"
       ],
@@ -16502,9 +16508,11 @@
     {
       "name": "run_practice_conformance",
       "title": "Practise Mynt's conformance test",
-      "description": "Vendor: a practice run of run_conformance's own test cases against Mynt's sandbox endpoint for this offering (<PUBLIC_URL>/vendor-sandbox/<offering_id>), which answers as a correct vendor of the service type would, so you can see the test pass and build against it before your own test endpoint exists. Nothing leaves Mynt and no credential is needed. Returns each case's result and reference: what Mynt sends and expects for the service type (schemas, signature rule) with the run's request and response transcript, the signing secret redacted. A practice pass never counts as conformance: it is recorded as kind practice, never changes the offering's status and never allows listing. Then set your own endpoint (update_vendor_offering { test_base_url }) and run_conformance.",
+      "description": "Vendor, or a builder of a service built on Mynt (any member of its workspace): a practice run of run_conformance's own test cases against Mynt's sandbox endpoint for this offering (<PUBLIC_URL>/vendor-sandbox/<offering_id>), which answers as a correct vendor of the service type would, so you can see the test pass and build against it before your own test endpoint exists. Nothing leaves Mynt and no credential is needed. Returns each case's result and reference: what Mynt sends and expects for the service type (schemas, signature rule) with the run's request and response transcript, the signing secret redacted. A practice pass never counts as conformance: it is recorded as kind practice, never changes the offering's status and never allows listing. Then set your own endpoint (update_vendor_offering { test_base_url }) and run_conformance.",
       "area": "vendors",
       "roles": [
+        "developer",
+        "innovator",
         "vendor",
         "admin"
       ],

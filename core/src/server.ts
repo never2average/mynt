@@ -62,7 +62,7 @@ import { hasLiquidityRole, registerLiquidityTools, rolesFrom } from "./liquidity
 import { registerTreasuryTools } from "./treasury-tools.js";
 import { driftFor, registerCovenantTools } from "./covenants.js";
 import { registerRampAdapterTools } from "./ramp-adapters/index.js";
-import { registerFirmWebhookTools, registerServiceTypeCatalog, registerVendorAdminTools, registerVendorInnovatorTools, registerVendorTools } from "./vendors.js";
+import { registerConformanceTools, registerFirmWebhookTools, registerServiceTypeCatalog, registerVendorAdminTools, registerVendorInnovatorTools, registerVendorTools } from "./vendors.js";
 import { registerServiceTools, registerServiceTypeRequestAdminTools, registerServiceVendorTools } from "./services.js";
 import { registerVendorOnboardingTools } from "./vendor-onboarding.js";
 import { registerRegulatedFirmOnboardingTools } from "./regulated-firm-onboarding.js";
@@ -178,9 +178,13 @@ export function createServer(store: Store, user: User | null = null, ctx: AdminC
   }
   if (has("vendor") || has("innovator")) registerServiceTypeCatalog(server, store);
   // Services, the third kind built on Mynt (services.ts): the contract a build reads, a service's own workspace, and
-  // asking Mynt for a service type that doesn't exist yet. Creating one takes the vendor role.
-  if (user && (has("vendor") || has("developer"))) registerServiceTools(server, store, user, ctx.hosting ?? null);
-  if (user && has("vendor")) registerServiceVendorTools(server, store, user, ctx.hosting ?? null, ctx.vendors ?? {});
+  // asking Mynt for a service type that doesn't exist yet. Services work like apps until they are listed: anyone who
+  // builds apps creates one, builds it and has Mynt test it; listing it needs a firm and the vendor role (promotions.ts).
+  if (user && (has("vendor") || has("developer"))) {
+    registerServiceTools(server, store, user, ctx.hosting ?? null);
+    registerServiceVendorTools(server, store, user, ctx.hosting ?? null, ctx.vendors ?? {});
+    registerConformanceTools(server, store, user, { ...ctx.vendors, admin: has("admin"), vendor: has("vendor") });
+  }
   // A licence provider's own alerts arrive on its firm's webhooks; builders get these tools with their vendor tools.
   if (has("license_provider") && !has("innovator")) registerFirmWebhookTools(server, store, user!);
   // A vendor's or licence provider's firm (an admin registers it): its record and licences, once.

@@ -385,6 +385,29 @@ describe("the checklist", () => {
     expect(s.SERVICE_STEP_LABELS).toMatchObject({ online: "Put online", practice: "Run practice test", conformance: "Run conformance", terms: "Set standard terms", production: "Move to production", builder: "Ask the builder to add it" });
     expect(s.builderEndpointMessage("Identity verification")).toBe("Add Mynt's vendor service endpoint for Identity verification");
   });
+
+  it("listing's two steps with no firm yet: Offered by a firm and Vendor role, marked for Production, each waiting on a Mynt admin", () => {
+    const production = { by: "admin", facts: { stage: "production" } };
+    const sv = service({
+      stage: "staging",
+      firm: null,
+      checklist: [
+        step("conformance", "done", "run_conformance"),
+        { ...step("offered_by_firm", "blocked", "invite_user", production), title: "Offered by a firm", detail: "Needed to move to Production. No firm offers it yet. A Mynt admin adds the workspace's owner to their firm." },
+        { ...step("vendor_role", "blocked", "invite_user", production), title: "Vendor role", detail: "Needed to move to Production. Waits for a firm to offer it." },
+        step("terms", "blocked", "update_vendor_offering"),
+        step("listed", "not_started", "promote_app"),
+      ],
+    });
+    render(<ServiceChecklist service={sv} onAction={noAction} />);
+    for (const key of ["offered_by_firm", "vendor_role"]) {
+      expect(document.querySelector(`[data-step="${key}"] [data-step-ask-admin]`)!.textContent).toBe("Ask a Mynt admin");
+      expect(document.querySelector(`[data-step="${key}"] [data-step-production]`)!.textContent).toBe("(for Production)");
+      expect(actionOf(key)).toBeNull();
+    }
+    expect(document.querySelector('[data-step="offered_by_firm"] [data-step-detail]')!.textContent).toContain("A Mynt admin adds the workspace's owner to their firm");
+    expect(document.querySelector('[data-step="conformance"] [data-step-production]')).toBeNull();
+  });
 });
 
 describe("the header", () => {

@@ -6,7 +6,7 @@ import type { Store, User } from "../store.js";
 import { derivedKey, open, seal, vaultAvailable } from "../vault.js";
 import { safeRequest, signBody, type VendorCallOptions, type VendorResult } from "../vendor-call.js";
 import { emitFirmEvent } from "../runtime.js";
-import { getOffering, lateVendorSettlement, myntRampEntity, reverseVendorRun, serviceType, vendorCallback, type Offering } from "../vendors.js";
+import { getOffering, lateVendorSettlement, offeredBy, myntRampEntity, reverseVendorRun, serviceType, vendorCallback, type Offering } from "../vendors.js";
 import { eraseVerifiedCustomerState, identityDigest, rampIdentityOffering, recordMovementGaveUp, recordMovementOutput, recordVerifiedCustomerState } from "../money-rails.js";
 import { bridgeAdapter } from "./bridge.js";
 import { isRampError, type PartnerHttp, type RampAdapter, type RampAdapterContext, type RampPartnerIdentity, type RampDirection, type RampPrice, type RampTransferStatus, type RampTransferUpdate } from "./types.js";
@@ -167,7 +167,7 @@ export async function serveRampAdapter(
       if (liveProbe) return error(`live_${liveProbe.error.code}`.slice(0, 60), "The partner refused the live credential");
     }
   }
-  const qKey = quoteKey(o.entity_id, environment);
+  const qKey = quoteKey(offeredBy(o), environment);
   if (!qKey) return error("vault_not_configured", "This server can't sign quotes (MYNT_VAULT_KEY isn't set)");
 
   if (key in QUOTE_KEYS) {
@@ -507,7 +507,7 @@ export async function refreshVerifiedCustomerState(store: Store, o: Offering, a:
     if ("error" in c) return;
     const got = await c.adapter.customerIdentity(c.ctx, rows[0].partner_customer_id as string);
     if (isRampError(got)) return;
-    const base = { app_id: a.app_id, customer_ref: a.customer_ref, offering_id: await rampIdentityOffering(store, o.entity_id), source: "ramp_link" as const, verified_by_entity: o.entity_id, verified_by: c.adapter.id, started_at: started };
+    const base = { app_id: a.app_id, customer_ref: a.customer_ref, offering_id: await rampIdentityOffering(store, offeredBy(o)), source: "ramp_link" as const, verified_by_entity: o.entity_id, verified_by: c.adapter.id, started_at: started };
     // The partner's record must still be this customer's, as at linking.
     const held = Object.fromEntries((await store.vaultFields(a.app_id, a.customer_ref, false)).filter((h) => LINK_IDENTITY_FIELDS.includes(h.field)).map((h) => [h.field, open(h.sealed, false)]));
     if (identityProblem(held, got, "live")) {

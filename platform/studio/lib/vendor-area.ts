@@ -11,8 +11,11 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-/** The vendor role, as Mynt's whoami gives it. */
-export const isVendor = (roles: readonly string[]) => roles.includes("vendor");
+/**
+ * The vendor role, as Mynt applies it: granted, or included in another. A Mynt admin is all of builder, vendor and
+ * licence provider on Mynt's side (core's role implication), so the studio treats an admin as a vendor too.
+ */
+export const isVendor = (roles: readonly string[]) => roles.includes("vendor") || roles.includes("admin");
 
 // ---- the onboarding checklist ----
 

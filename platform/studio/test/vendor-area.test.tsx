@@ -431,3 +431,12 @@ describe("each sheet posts to its route with what was typed", () => {
     ]);
   });
 });
+
+describe("the vendor role as Mynt applies it", () => {
+  it("an admin is a vendor, as on Mynt's side (an admin's roles include the vendor role); a builder alone isn't", () => {
+    expect(v.isVendor(["vendor"])).toBe(true);
+    expect(v.isVendor(["admin"])).toBe(true);
+    expect(v.isVendor(["developer", "innovator", "consumer"])).toBe(false);
+    expect(v.isVendor([])).toBe(false);
+  });
+});

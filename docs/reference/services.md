@@ -1,6 +1,6 @@
 # Services
 
-This file covers services: the third kind of thing built on Mynt, beside apps and financial products. It is for builders who hold the vendor role and want to build a service on Mynt and list it in the Marketplace, and for Mynt admins who define service types.
+This file covers services: the third kind of thing built on Mynt, beside apps and financial products. It is for builders who want to build a service on Mynt and list it in the Marketplace, for the firms that offer them, and for Mynt admins who define service types.
 
 See also: [Vendors and the marketplace](vendors-and-marketplace.md), [Apps and builds](apps-and-builds.md), [Mynt Studio](studio.md), [Roles and tools](roles-and-tools.md), [Platform administration](platform-admin.md).
 
@@ -19,7 +19,7 @@ A service answers one of Mynt's standard service types (identity verification, a
 A service is an app record of kind `service` (`apps.kind`, `app` by default), with exactly one vendor offering made with it (`vendor_offerings.app_id`, one per service).
 
 - Builds, hosting, stages and workspaces reuse it by its id. `start_build`, `deploy_app`, `undeploy_app`, `get_promotion_checks`, `promote_app` and `demote_app` take a service's id as `app_id`.
-- It belongs to a workspace, and to the firm of the person who created it.
+- It belongs to a workspace. It is offered by a firm: the creator's, else the workspace owner's, or none yet (see [Services work like apps until they are listed](#services-work-like-apps-until-they-are-listed)).
 - It has one service type and one region, no products, and is never published as an app experience.
 - `list_my_apps` returns it with `kind: "service"`. `list_my_services` returns services only.
 
@@ -29,9 +29,20 @@ A service is an app record of kind `service` (`apps.kind`, `app` by default), wi
 
 It needs:
 
-- the vendor role. A Mynt admin grants it; builders do not get it by themselves;
-- a firm. The service is offered by the caller's firm;
+- to build apps on Mynt (the developer role, which admins include). No vendor role and no firm are needed to create, build, put online or test a service;
 - to be an owner or admin of the workspace it goes in.
+
+Licences can be named only by someone at a firm: a creator with no firm creates it without `licence_ids`.
+
+### Services work like apps until they are listed
+
+Anyone who builds apps creates a service, builds it, puts it online and has Mynt test it (practice runs and real conformance) in Idea and Staging, with no vendor role and no firm. A firm comes in at listing.
+
+- **A firmless draft offering.** The service's offering is created with it, as for any service. When nobody it can name belongs to a firm, the offering's firm (`vendor_offerings.entity_id`) is empty. The database refuses an offering with no firm that is listed or has standard terms.
+- **How a firm gets attached.** The firm is the creator's, if they belong to one; otherwise the firm of the workspace's owner. Firms and their people are added by hand: a Mynt admin adds the owner to their firm. Mynt records that firm on the offering the first time it sees one: when the service is created, read (`get_service`), put online, or listed. If the owners belong to different firms, the creator's firm is used when the creator is an owner; otherwise Mynt says it can't tell which.
+- **What waits for a firm.** Standard terms, naming licences, subscriptions (sandbox or live), agreements and listing. A service in Staging with no firm is not open to sandbox testing: its builder tests it with practice and real conformance runs only.
+- **Conformance without a firm.** Mynt's test checks the service's own answers. The vendor-licence case is left out while no firm offers it. When a firm is attached to a service whose type needs a licence, a passed test is cleared and the service is tested again.
+- **Who operates it.** An owner or admin of the workspace puts it online and takes it offline. Once a firm offers it, only owners and admins at that firm do.
 
 Service types stay admin-defined (`list_service_types`). The Mynt Ramp's service types are not built as services.
 
@@ -129,14 +140,14 @@ A service moves through the same stages as an app, in the same sidebar folders.
 | Stage | Means |
 | --- | --- |
 | Idea | A draft. Its offering exists and is not listed |
-| Staging | Built and online. Mynt runs its conformance test; practice runs are for information. Once a build has passed, it is open to sandbox testing by its offering id |
+| Staging | Built and online. Mynt runs its conformance test; practice runs are for information. Once a build has passed and a firm offers it, it is open to sandbox testing by its offering id |
 | Production | Listed in the Marketplace, and live-subscribable |
 
 Production is the listing. `promote_app` to production lists the offering, and `demote_app` back to staging unlists it. `update_vendor_offering { listed }` is refused on a service's offering.
 
 ### Testing a service in Staging
 
-A service in Staging whose build has passed Mynt's conformance test is **in testing**: builders can subscribe to it and call it in the sandbox, before it is listed.
+A service in Staging whose build has passed Mynt's conformance test, and that a firm offers, is **in testing**: builders can subscribe to it and call it in the sandbox, before it is listed. A subscription is an agreement with a firm, so a service no firm offers yet is tested by its builder only.
 
 - **By its offering id only.** It is never in the Marketplace list. Its builder gives the offering id to whoever should test it (`get_service` returns it as `testing.offering_id`, and the Studio shows it). `list_vendor_offerings { offering_id }` shows that one offering, marked `availability: "in_testing"` and `sandbox_only: true`.
 - **Subscribing.** `subscribe_vendor_service { offering_id }`, as for a listed offering: the same licence prerequisites, and the vendor's standard terms accepted by version when it has any on file.
@@ -155,6 +166,8 @@ Moving to production uses a service's own checks, in this order:
 | Check | Passes when |
 | --- | --- |
 | Conformance passed on the build that is online | Mynt's latest conformance run passed against the build Mynt's hosting runs |
+| Offered by a firm | The offering has a firm, or the workspace's owner belongs to one (listing attaches it). Otherwise: a Mynt admin adds the workspace's owner to their firm |
+| Vendor role at that firm | Someone at that firm who owns or runs the workspace holds the vendor role (a Mynt admin's roles include it). Otherwise: a Mynt admin gives it to one of them |
 | Standard terms set, with their scope | The offering has standard terms that name what they cover |
 | Licence verified by Mynt | A verified licence in force is named on the offering, or the service type needs none |
 | Latest build verified by Mynt | A build passed Mynt's verification in a clean sandbox |
@@ -168,7 +181,7 @@ A service has no checks for target states, licence coverage by product, sponsor 
 
 Every build that goes online is tested before it serves anyone, and subscribers never wait for that.
 
-**Who puts a build online.** Only an owner or admin of the service's workspace, at the firm that offers it. A build put online is handed a signing secret and, once it passes, receives subscribers' requests, so being a member of the workspace is not enough. The same people take it offline (`undeploy_app`), restart it (`restart_app`) and run commands in it (`app_run`). Every member reads its status and logs.
+**Who puts a build online.** Only an owner or admin of the service's workspace, at the firm that offers it once a firm does. A build put online is handed a signing secret and, once it passes, receives subscribers' requests, so being a member of the workspace is not enough. The same people take it offline (`undeploy_app`), restart it (`restart_app`) and run commands in it (`app_run`). Every member reads its status and logs.
 
 ### When a build is serving
 
@@ -247,16 +260,17 @@ Reliability is read from Mynt's count of calls per subscription and day (`vendor
 
 | Step | Done when |
 | --- | --- |
-| `vendor_role` | The reader holds the vendor role at the service's firm. Otherwise: ask a Mynt admin |
-| `licence` | Only when the service type needs a vendor licence: a verified one is named on the offering |
+| `licence` | Only when the service type needs a vendor licence: a verified one is named on the offering. Waits for a firm |
 | `app_online` | The service is online and its offering points at it |
 | `service_endpoint` | Mynt's conformance test reached the endpoint and passed. Mynt cannot see inside a build; a `404` at the path says the endpoint isn't in it |
 | `practice` | For information, never counted |
 | `conformance` | The build that is online passed |
-| `terms` | Standard terms with their scope are on file |
+| `offered_by_firm` | For Production (`facts.stage: "production"`): a firm offers it. Otherwise: a Mynt admin adds the workspace's owner to their firm |
+| `vendor_role` | For Production: someone at that firm who owns or runs the workspace holds the vendor role. Otherwise: a Mynt admin gives it |
+| `terms` | Standard terms with their scope are on file. Waits for a firm |
 | `listed` | The service is in Production |
 
-`get_vendor_onboarding` shows the same steps for a service's offering, with `service` naming it.
+`get_vendor_onboarding` shows the same steps for a service's offering once a firm offers it, with `service` naming it.
 
 ## In the Marketplace
 

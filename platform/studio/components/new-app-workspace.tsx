@@ -18,8 +18,9 @@
 // or a service. Service is a vendor service built like an app: in place of the products, a service type and region
 // picker (Mynt's admin-defined service types, each with its licence prerequisite; Request a service type asks Mynt for
 // one); its tabs are Service types and Requested service types; sending creates the service and its first build and
-// opens /services/<id>. It needs Mynt's vendor role: without it the choice still shows, with "Ask a Mynt admin for the
-// vendor role", and nothing can be sent. The page keeps the type in the address (?type=) and remembers it per browser.
+// opens /services/<id>. Services work like apps until they are listed: anyone who builds apps creates one, with no
+// vendor role or firm (listing it in Production needs both). On a Mynt without services the choice still shows, says
+// so, and nothing can be sent. The page keeps the type in the address (?type=) and remembers it per browser.
 // It switches between Build app and Create product (so does /create-product, and
 // "/create-product <description>" sent from Build app goes there with its description). In Create
 // product the chat drafts a product with the assistant (components/product-chat.tsx, lib/product-chat.ts);
@@ -45,7 +46,7 @@ import { EmptyRow, pagerOf } from "@/components/earn-view"
 import { COL, matches, PanelList, useFitRows, usePaged } from "@/components/list-layout"
 import { ProductChat, type DraftCards } from "@/components/product-chat"
 import { RequestServiceTypeSheet, ServiceTypePicker, ServiceTypesTab, TypeMenu, TypeRequestsTab } from "@/components/build-type"
-import { NEEDS_VENDOR_ROLE, NewServiceRequest, serviceBlockedReason, typeChoiceId, type BuildType, type ServiceTypeChoice, type ServiceTypeRequest } from "@/lib/services"
+import { SERVICES_UNAVAILABLE, NewServiceRequest, serviceBlockedReason, typeChoiceId, type BuildType, type ServiceTypeChoice, type ServiceTypeRequest } from "@/lib/services"
 import { askFetch, withoutReasoning } from "@/lib/ask-client"
 import { asksForProduct, PRODUCT_WELCOME_TITLE, productCommandText, SWITCH_SUGGESTION, type NewAppMode, type ProductDraft } from "@/lib/product-chat"
 import { Badge } from "@/components/ui/badge"
@@ -711,7 +712,7 @@ export function NewAppWorkspace({
   onType,
   serviceTypes = null,
   typeRequests = null,
-  vendor = null,
+  canCreateService = null,
   onBuildService,
   onTypeRequested,
 }: {
@@ -719,10 +720,10 @@ export function NewAppWorkspace({
   initialType?: BuildType
   onType?: (type: BuildType) => void
   // Service: Mynt's admin-defined service types (null while loading), the ones this account asked Mynt for (null: this
-  // Mynt takes no requests), and whether the account holds Mynt's vendor role (null while that's being read).
+  // Mynt takes no requests), and whether this Mynt builds services for the account (null while that's being read).
   serviceTypes?: ServiceTypeChoice[] | null
   typeRequests?: ServiceTypeRequest[] | null
-  vendor?: boolean | null
+  canCreateService?: boolean | null
   // Creates the service and starts its build; returns an error to show, or null once it's on its way.
   onBuildService?: (request: NewServiceRequest) => Promise<string | null>
   // A service type was requested: the page reads the requests again.
@@ -886,8 +887,8 @@ export function NewAppWorkspace({
   // What's typed, for the composer's reason it can't send yet.
   const [text, setText] = useState("")
   // "/create-product <description>" goes to Create product, so it isn't held back by Build app's rules.
-  // A service needs Mynt's vendor role and a service type; an app, its products.
-  const blocked = productCommandText(text) !== null ? null : service ? serviceBlockedReason(vendor !== false, serviceType, text) : sendBlockedReason(picked, text)
+  // A service needs a service type (and a Mynt that builds services); an app, its products.
+  const blocked = productCommandText(text) !== null ? null : service ? serviceBlockedReason(canCreateService !== false, serviceType, text) : sendBlockedReason(picked, text)
 
   // Switching mode carries what's typed to the other composer; `send` is sent there at once.
   const switchMode = (next: NewAppMode, opts: { text?: string; send?: string } = {}) => {
@@ -938,10 +939,10 @@ export function NewAppWorkspace({
     const described = productCommandText(prompt)
     if (described !== null) return switchMode("product", described ? { send: described } : { text: "" })
     if (service) {
-      // A service: its type and region, then the same first build an app gets. Only with Mynt's vendor role.
+      // A service: its type and region, then the same first build an app gets. No vendor role needed until it is listed.
       const [region = "", key = ""] = (serviceType ?? "").split("/")
       const asked = NewServiceRequest.safeParse({ prompt, service_type: key, region })
-      const refusal = vendor === false || !onBuildService ? `${NEEDS_VENDOR_ROLE}.` : asked.success ? null : (asked.error.issues[0]?.message ?? "Check what you entered.")
+      const refusal = canCreateService === false || !onBuildService ? `${SERVICES_UNAVAILABLE}.` : asked.success ? null : (asked.error.issues[0]?.message ?? "Check what you entered.")
       if (refusal || !asked.success || !onBuildService) {
         setError(refusal)
         setTimeout(() => runtime.thread.composer.setText(prompt), 0)
@@ -1290,10 +1291,10 @@ export function NewAppWorkspace({
                     </span>
                   ) : busy ? (
                     <span role="status">{service ? "Creating the service and starting its first build…" : "Creating the app and starting its first build…"}</span>
-                  ) : service && vendor === false ? (
-                    // Services are for Mynt's vendor role: said plainly, and nothing can be created without it.
-                    <span role="status" data-needs-vendor-role>
-                      {NEEDS_VENDOR_ROLE}
+                  ) : service && canCreateService === false ? (
+                    // A Mynt without services: said plainly, and nothing can be created.
+                    <span role="status" data-services-unavailable>
+                      {SERVICES_UNAVAILABLE}
                     </span>
                   ) : suggestProduct ? (
                     <span className="inline-flex flex-wrap items-center justify-center gap-2" data-suggest-product>

@@ -108,6 +108,8 @@ It behaves as a correct vendor of the offering's service type:
 - it answers with a fixture `output` valid against the output schema, built from the schema itself: a property's `const`, `default`, first `examples` value or first `enum` value, else Mynt's sandbox fixture for a data dictionary field of that name, else the simplest value its type, format and pattern allow. The same schema always gives the same answer (a quote's `expires_at` is one minute ahead). If Mynt can't build a valid answer for a schema it says so (`no_sandbox_answer`) and never sends an invalid one;
 - it takes bodies up to 64 KB, 30 requests a minute per offering, makes no outbound call, and keeps nothing a caller sends. Its inputs are Mynt's sandbox fixtures, never customer data.
 
+Both tests are a vendor's for its firm's offerings (an admin's for any), and a builder's for a service built on Mynt in their workspace: `run_conformance` by its workspace's owners and admins, `run_practice_conformance` by any member. Services work like apps until they are listed, so neither needs the vendor role or a firm (see [Services](services.md#services-work-like-apps-until-they-are-listed)).
+
 `run_practice_conformance { offering_id }` runs **the same test cases as `run_conformance`** against that endpoint, in-process, so nothing leaves Mynt and no credential is needed (ten runs a minute per offering). It returns:
 
 - `kind: "practice"`, `passed`, `counts_as_conformance: false`, the offering's unchanged `status`, and each case's result;

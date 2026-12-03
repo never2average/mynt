@@ -37,5 +37,5 @@ export async function POST(req: Request, { params }: Params) {
       failures,
       message: passed ? "Passed Mynt's conformance test. You can list the service now." : `Didn't pass: ${failures.length} of ${cases.length} checks failed. Fix them and run it again.`,
     });
-  });
+  }, { builders: true });
 }

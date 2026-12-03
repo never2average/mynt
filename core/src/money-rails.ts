@@ -7,7 +7,7 @@ import { licenseProducts, normalizeModel } from "./regulatory.js";
 import { whereHeld } from "./sponsorships.js";
 import type { ProductRecord, Store, User } from "./store.js";
 import { derivedKey } from "./vault.js";
-import { getOffering, getSubscription, serviceType } from "./vendors.js";
+import { getOffering, getSubscription, offeredBy, serviceType } from "./vendors.js";
 
 // Approved money rails. Money moves off-chain only, through rails an admin approved for a licence-provider firm;
 // Mynt never holds customer funds, it instructs the provider's rail. authorizeMovement is the one chokepoint: every
@@ -932,6 +932,7 @@ export function registerMoneyRailTools(server: McpServer, store: Store, user: Us
         const t = o && (await serviceType(store.db, o.region, o.service_type));
         if (!o || !t) return fail(`No offering '${offering_id}'`);
         if (!isIdentityCheck(t) && t.category !== "ramp") return fail(`'${o.name}' isn't an identity service (it's ${t.category})`);
+        if (!o.entity_id) return fail(`'${o.name}' isn't offered by a firm yet`);
         if (o.entity_id === s.builder_entity_id || o.entity_id === (await productOwnerFirm(store, s.product_id))) {
           await audit("approve_identity_provider_refused", s.id, { offering_id: o.id, reason: "builder_own_firm" });
           return fail("A builder's own firm, or the firm of the person who owns the product, can't be approved to verify customers for it");
@@ -943,7 +944,7 @@ export function registerMoneyRailTools(server: McpServer, store: Store, user: Us
           return fail("You can't approve an identity provider from your own firm, or for your own firm's product: another admin must");
         }
         // A ramp's verifications are kept under one offering of its firm, whichever of its adapter offerings is named.
-        const provider = o.adapter ? await rampIdentityOffering(store, o.entity_id) : o.id;
+        const provider = o.adapter ? await rampIdentityOffering(store, offeredBy(o)) : o.id;
         await store.db.query(
           `INSERT INTO ${T}.sponsorship_identity_providers (sponsorship_id, offering_id, note, approved_by) VALUES ($1, $2, $3, $4)
            ON CONFLICT (sponsorship_id, offering_id) DO UPDATE SET note = EXCLUDED.note, approved_by = EXCLUDED.approved_by, approved_at = now(), revoked_by = NULL, revoked_at = NULL`,

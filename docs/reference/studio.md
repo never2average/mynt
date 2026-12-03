@@ -169,7 +169,7 @@ A service is the third kind of thing built on Mynt (see [Services](services.md))
 
 The right side has two tabs: **Service types**, and **Requested service types** with each request's status.
 
-A service needs the vendor role. Without it the Service choice stays visible, the page says "Ask a Mynt admin for the vendor role", and Send is disabled.
+Anyone who builds apps can create a service: services work like apps until they are listed, so neither the vendor role nor a firm is needed to build one, put it online and run Mynt's tests (Run practice test and Run conformance work for its builders too). On a Mynt without services the Service choice stays visible, the page says "Services come with Mynt's next update", and Send is disabled. Studio treats a Mynt admin as a vendor, as Mynt does.
 
 ### The Products tab
 
@@ -301,7 +301,7 @@ Each tab is a read view. Changes are the labelled buttons.
 
 | Tab | What it shows |
 |---|---|
-| **Overview** | The service's details (with the build serving, a new build being tested beside it, and whether it is open to sandbox testing, with the offering id to share) and its checklist, each step with its button: Put online, Ask the builder to add it, Run practice test, Run conformance, Set standard terms, Move to production. A blocked role step says to ask a Mynt admin |
+| **Overview** | The service's details (with the build serving, a new build being tested beside it, and whether it is open to sandbox testing, with the offering id to share) and its checklist, each step with its button: Put online, Ask the builder to add it, Run practice test, Run conformance, Set standard terms, Move to production. Its two Production steps, **Offered by a firm** and **Vendor role**, are marked "(for Production)"; when blocked they say what's missing and to ask a Mynt admin |
 | **Contract** | The service type and region; what it takes in and gives back, as field tables (Field, Type, Required, Description); the endpoint Mynt derives; the signing rule; fixtures |
 | **Conformance** | Practice runs, real runs and tests of new builds that didn't take over, in one table (When, Kind, Build, Result, Cases passed, Run by). A row opens its cases, then its transcript as a table (Case, Mynt sent, It answered, Mynt expected), for practice runs too. **Run practice test** and **Run conformance** |
 | **Terms & pricing** | The standard terms versions (Version, Scope, Summary, Pricing, Set on, Set by, the document). **Set standard terms** |

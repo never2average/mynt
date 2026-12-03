@@ -102,6 +102,7 @@ export const AREA_OF_REGISTRAR: Record<string, ToolAreaId> = {
   registerConfidentialAdminTools: "admin",
   registerMoneyRailTools: "licences",
   registerVendorTools: "vendors",
+  registerConformanceTools: "vendors",
   registerVendorInnovatorTools: "vendors",
   registerVendorAdminTools: "vendors",
   registerServiceTypeCatalog: "vendors",

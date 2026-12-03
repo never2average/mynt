@@ -41,6 +41,9 @@ const PRACTICE = {
   },
 } as Record<string, unknown>;
 let practiceReply: Record<string, unknown> = PRACTICE;
+// A Mynt that lets a service's builders test it (list_my_services names each service's offering).
+const SERVICE_OFF = "77777777-7777-4777-8777-777777777777";
+let builderTools = false;
 const fake = {
   session: undefined as Session | undefined,
   ownOrigin: true,
@@ -56,7 +59,7 @@ vi.mock("@/lib/session", () => ({
 vi.mock("@/lib/session-store", () => ({ sessionStore: () => ({ save: async () => true, wasTouched: () => false }) }));
 vi.mock("@/lib/tokens", () => ({
   connectStudio: async () => ({
-    listTools: async () => ({ tools: TOOLS }),
+    listTools: async () => ({ tools: builderTools ? [...TOOLS, { name: "list_my_services", inputSchema: props("workspace_id") }] : TOOLS }),
     callTool: async ({ name, arguments: args }: { name: string; arguments: Record<string, unknown> }) => {
       fake.calls.push({ name, args });
       const ok = (data: unknown) => ({ content: [{ type: "text", text: JSON.stringify(data) }] });
@@ -75,6 +78,8 @@ vi.mock("@/lib/tokens", () => ({
           return ok([{ id: OFF, name: "KYC Works ID", region: "US", service_type: "identity_verification", status: "draft", test_base_url: "https://test.example.com", price: { amount: 1, currency: "USD" }, licence_ids: [], subscribers: 0 }]);
         case "list_my_subscribers":
           return ok([]);
+        case "list_my_services":
+          return ok([{ id: "svc-1", name: "Swift ID", offering_id: SERVICE_OFF }]);
         case "list_service_types":
           return ok([{ region: "US", key: "identity_verification", name: "Identity verification", category: "identity", vendor_licences: [] }]);
         case "get_my_entity":
@@ -116,6 +121,7 @@ beforeEach(() => {
   fake.whoami = { id: "v1", roles: ["vendor"], effective_roles: ["vendor"] };
   fake.calls = [];
   practiceReply = PRACTICE;
+  builderTools = false;
 });
 
 describe("My services' routes, for a service provider", () => {
@@ -241,5 +247,30 @@ describe("My services' routes, for a service provider", () => {
     expect((await (await access.GET()).json()).vendor).toBe(false);
     fake.whoami = { id: "a1", roles: ["admin", "vendor"], effective_roles: ["consumer", "developer", "innovator", "vendor", "license_provider", "admin"] };
     expect((await (await access.GET()).json()).vendor).toBe(true);
+  });
+});
+
+describe("Mynt's tests, for a service's builders", () => {
+  it("services work like apps until they are listed: a builder with no vendor role runs practice and conformance on their own service, and nothing else", async () => {
+    builderTools = true;
+    fake.session = session(["consumer", "developer", "innovator"]);
+    fake.whoami = { id: "v1", roles: ["developer"], effective_roles: ["consumer", "developer", "innovator"] };
+    expect((await practice.POST(post(`/api/vendor/offerings/${SERVICE_OFF}/practice`, {}), params(SERVICE_OFF))).status).toBe(200);
+    expect((await conformance.POST(post(`/api/vendor/offerings/${SERVICE_OFF}/conformance`, {}), params(SERVICE_OFF))).status).toBe(200);
+    expect(writes().map((c) => [c.name, c.args.offering_id])).toEqual([
+      ["run_practice_conformance", SERVICE_OFF],
+      ["run_conformance", SERVICE_OFF],
+    ]);
+    // Another offering isn't theirs; terms and listing stay the firm's (the vendor role).
+    expect((await practice.POST(post(`/api/vendor/offerings/${OFF}/practice`, {}), params(OFF))).status).toBe(404);
+    expect((await terms.POST(post(`/api/vendor/offerings/${SERVICE_OFF}/terms`, { standard_terms: TERMS }), params(SERVICE_OFF))).status).toBe(403);
+    expect((await listing.POST(post(`/api/vendor/offerings/${SERVICE_OFF}/listing`, { listed: true }), params(SERVICE_OFF))).status).toBe(403);
+    expect(writes()).toHaveLength(2);
+  });
+
+  it("an admin is treated as a vendor, as Mynt does", async () => {
+    fake.session = session(["admin"]);
+    fake.whoami = { id: "v1", roles: ["admin"], effective_roles: ["consumer", "developer", "innovator", "vendor", "license_provider", "admin"] };
+    expect((await conformance.POST(post(`/api/vendor/offerings/${OFF}/conformance`, {}), params(OFF))).status).toBe(200);
   });
 });

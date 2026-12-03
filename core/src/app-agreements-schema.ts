@@ -102,6 +102,9 @@ export const APP_AGREEMENT_TABLES = `
   -- What the standard terms cover (AGREEMENT_SCOPES), part of the terms version: every click-through agreement copies
   -- them. Terms versions from before scopes keep an empty list, and so do the agreements made on them ("Not set").
   ALTER TABLE ${T}.vendor_offerings ADD COLUMN IF NOT EXISTS terms_scopes text[] NOT NULL DEFAULT '{}';
+  -- Standard terms are a firm's standing acceptance: a service's draft offering with no firm yet has none (store.ts).
+  ALTER TABLE ${T}.vendor_offerings DROP CONSTRAINT IF EXISTS vendor_offerings_terms_firm_check;
+  ALTER TABLE ${T}.vendor_offerings ADD CONSTRAINT vendor_offerings_terms_firm_check CHECK (entity_id IS NOT NULL OR terms_version IS NULL);
   -- The customer segments (personas) an app targets, picked from its products' customer_segments.
   CREATE TABLE IF NOT EXISTS ${T}.app_target_segments (
     app_id uuid NOT NULL REFERENCES ${T}.apps(id),

@@ -27,5 +27,5 @@ export async function POST(req: Request, { params }: Params) {
         ? "Practice run passed — now point Mynt at your own test endpoint and run the real test."
         : "The practice run didn't pass. It says nothing about your own endpoint, and never counts as conformance.",
     });
-  });
+  }, { builders: true });
 }

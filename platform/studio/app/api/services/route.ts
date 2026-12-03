@@ -1,12 +1,11 @@
 import type { NextRequest } from "next/server";
 import { capabilitiesFrom } from "@/lib/chat";
 import { appFieldsFromPrompt } from "@/lib/new-app";
-import { NEEDS_VENDOR_ROLE, NewServiceRequest, servicesFrom } from "@/lib/services";
+import { NewServiceRequest, SERVICES_UNAVAILABLE, servicesFrom } from "@/lib/services";
 import { fromOwnOrigin } from "@/lib/session";
 import { sessionStore } from "@/lib/session-store";
 import { callStudioTool, certainlyNotDone, GENERIC_REFUSAL, listMyntTools, ToolRefusedError } from "@/lib/studio-server";
 import { asDeveloper, json } from "@/lib/studio-route";
-import { sessionIsVendor } from "@/lib/vendor-server";
 import { NOT_SCOPED, ownWorkspace, resolveWorkspace, scopeFor, workspaceOf, workspaceSupport } from "@/lib/workspace-server";
 
 export const dynamic = "force-dynamic";
@@ -30,8 +29,9 @@ const asksForWorkspace = (message: string) => /say which one|workspace_id|which 
 
 // POST: Build's Service type. Creates the service (create_service: one admin-defined service type in one region, with
 // its vendor offering as a draft; Mynt derives its endpoint, nobody types one), then starts its first build with the
-// message as the goal, exactly as an app's first build starts (start_build with the service's id). Only for an account
-// with Mynt's vendor role: anyone else is told to ask a Mynt admin, before anything reaches Mynt.
+// message as the goal, exactly as an app's first build starts (start_build with the service's id). Services work like
+// apps until they are listed: anyone who builds apps creates one, with no vendor role or firm (Mynt checks the
+// workspace role, and listing needs a firm and the vendor role).
 export async function POST(req: Request) {
   if (!fromOwnOrigin(req)) return json({ error: "forbidden" }, 403);
   const parsed = NewServiceRequest.safeParse(await req.json().catch(() => null));
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
 
   return asDeveloper("creating a service", async (mynt, session) => {
     const tools = await listMyntTools(mynt);
-    if (!sessionIsVendor(session) || !tools.some((t) => t.name === "create_service")) return json({ error: "not_vendor", message: `${NEEDS_VENDOR_ROLE}.` }, 403);
+    if (!tools.some((t) => t.name === "create_service")) return json({ error: "unsupported", message: `${SERVICES_UNAVAILABLE}.` }, 501);
     const support = workspaceSupport(tools);
     const workspace = (await resolveWorkspace(mynt, requested, support)) ?? (await ownWorkspace(mynt, support));
     const scope = workspace ? { workspace_id: workspace } : {};

@@ -161,7 +161,7 @@ Workspaces, agreements and risk:
 Vendor services and pools:
 
 - Vendor services: `list_service_types`, `list_vendor_offerings`, `subscribe_vendor_service`, `list_my_vendor_subscriptions`, `set_subscription_live`, `unsubscribe_vendor_service` (see [Subscriptions](vendors-and-marketplace.md#subscriptions))
-- Services (a builder reads a service of its workspace; creating one takes the vendor role): `get_service`, `list_my_services`, `get_service_type_contract`, `request_service_type`, `list_service_type_requests` (see [Services](services.md))
+- Services (services work like apps until they are listed: a builder creates one as an owner or admin of a workspace, builds it and has Mynt test it; listing it takes a firm and the vendor role): `create_service`, `archive_service`, `get_service`, `list_my_services`, `get_service_type_contract`, `request_service_type`, `list_service_type_requests`, and for its own services `run_practice_conformance` and `run_conformance` (see [Services](services.md))
 - Results from vendor services: `create_firm_webhook`, `list_firm_webhooks`, `delete_firm_webhook` (see [Firm webhooks](vendors-and-marketplace.md#firm-webhooks))
 - Liquidity pools on its products: see [Liquidity pools](liquidity-and-treasury.md#liquidity-pools)
 
