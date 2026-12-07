@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { choose, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 import type { Session } from "@/lib/session-store";
 import { agreementFileType, canDownload, canSign, esignFrameSources, esignOf, fromTemplates, framable } from "@/lib/agreement-esign";
 import { agreementActions, fromAgreements } from "@/lib/app-panel";
@@ -139,11 +141,15 @@ describe("the views", () => {
     const data = { configured: true, testMode: true, templates: fromTemplates({ templates: [{ id: TEMPLATE, name: "Program", version: 1, active: true, file_name: "p.pdf", sha256: "c".repeat(64) }] })!.templates, licences: [] };
     const t = renderToStaticMarkup(<ui.AgreementTemplatesSection data={data} />);
     expect(t).toContain("Upload agreement template");
-    expect(t).toContain("Retire");
+    // Retire is in the row's actions menu.
+    expect(t).toContain('aria-label="Actions for Program"');
     expect(t).toContain("test mode");
     const off = renderToStaticMarkup(<ui.AgreementTemplatesSection data={{ ...data, configured: false, templates: [] }} />);
     expect(off).toContain("E-signature isn&#x27;t configured on this deployment yet");
     expect(off).toContain("data-no-templates");
+    // An empty list: a title, one sentence and the same Upload agreement template button.
+    expect(off).toContain("Upload your first agreement template");
+    expect(off).toMatch(/data-empty-cta[^>]*>[\s\S]*?Upload agreement template<\/button>/);
   });
 
   it("Sign on an e-signature row opens the signing sheet, not the manual one", async () => {
@@ -172,29 +178,28 @@ describe("the views", () => {
     expect(tab).toContain('rel="noopener noreferrer"');
   });
 
-  it("Upload agreement template sends the form with its file", async () => {
+  it("Upload agreement template checks the file when it's sent, and sends the form with its file", async () => {
     const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ message: "Uploaded as version 1." }), { status: 200 }));
     const onDone = vi.fn();
     render(<ui.UploadTemplateSheet licences={[{ id: "l1", label: "Money transmitter · NY" }]} open onClose={() => undefined} onDone={onDone} fetcher={fetcher as unknown as typeof fetch} />);
-    fireEvent.change(document.querySelector("[data-template-name]")!, { target: { value: "Program agreement" } });
-    fireEvent.change(document.querySelector("[data-template-licence]")!, { target: { value: "l1" } });
+    await fill("name", "Program agreement");
+    await choose("licence", "l1");
+    const zone = document.querySelector("[data-drop-zone]")!;
+    await act(async () => void fireEvent.drop(zone, { dataTransfer: { files: [new File(["not a pdf"], "program.pdf", { type: "application/pdf" })] } }));
+    await submitDrawer();
+    await vi.waitFor(() => expect(fieldError("file")).toBe("Choose a PDF or a Word document (.docx)."));
+    expect(fetcher).not.toHaveBeenCalled();
     const file = new File([PDF], "program.pdf", { type: "application/pdf" });
-    await act(async () => {
-      fireEvent.change(document.querySelector("[data-template-file]")!, { target: { files: [file] } });
-    });
-    const submit = document.querySelector("[data-upload-template-submit]") as HTMLButtonElement;
-    await vi.waitFor(() => expect(submit.disabled).toBe(false));
-    await act(async () => {
-      fireEvent.click(submit);
-    });
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => void fireEvent.drop(zone, { dataTransfer: { files: [file] } }));
+    await submitDrawer();
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
     const [url, init] = fetcher.mock.calls[0];
     expect(url).toBe("/api/agreements/templates");
     const form = init!.body as FormData;
     expect(form.get("name")).toBe("Program agreement");
     expect(form.get("licence_id")).toBe("l1");
+    expect(form.get("signature_placement")).toBe("signature_page");
     expect((form.get("file") as File).name).toBe("program.pdf");
-    expect(await screen.findByText("Uploaded as version 1.")).toBeTruthy();
-    expect(onDone).toHaveBeenCalled();
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
   });
 });

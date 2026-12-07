@@ -11,8 +11,10 @@
 // Server-renderable for the tests.
 import { useEffect, useMemo, useState } from "react"
 import { Copy } from "lucide-react"
+import { z } from "zod"
 
 import { AdminSheet, Field, fieldClass, useAdminAction } from "@/components/admin-kit"
+import { CheckboxField, CheckboxGroupField, FormDrawer, SelectField, send, TextareaField, TextField } from "@/components/form-drawer"
 import { ScopeField } from "@/components/agreement-scope-field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -52,6 +54,131 @@ export function serviceFormProblem(f: ServiceForm, creating: boolean, hadTestUrl
   return null
 }
 
+const httpsOrBlank = (what: string) => z.string().trim().refine((u) => !u || isHttpsUrl(u), `The ${what} must be an https link.`)
+const createServiceSchema = z.object({
+  typeKey: z.string().min(1, "Choose the standard service type."),
+  name: z.string().trim().min(1, "Give the service a name.").max(200, "200 characters at most."),
+  testUrl: httpsOrBlank("test endpoint"),
+  liveUrl: httpsOrBlank("live endpoint"),
+  amount: z
+    .string()
+    .trim()
+    .refine((a) => a !== "" && Number.isFinite(Number(a)) && Number(a) >= 0, "Give your price per call (0 or more)."),
+  currency: z
+    .string()
+    .trim()
+    .refine((c) => /^[A-Za-z]{3}$/.test(c), "Three letters, for example USD."),
+  sla: z.string().trim().max(2000, "2,000 characters at most."),
+  licenceIds: z.array(z.string()),
+  requiresCredential: z.boolean(),
+})
+
+/** Create service: one of Mynt's standard service types, its name, endpoints, price and licences. Mynt answers with
+ * the conformance signing secret once: the drawer stays open to show it. */
+export function CreateServiceDrawer({ serviceTypes, licences, onClose, onDone, fetcher }: { serviceTypes: ServiceTypeOption[]; licences: LicenceOption[]; onClose: () => void; onDone: Done; fetcher?: typeof fetch }) {
+  const [secret, setSecret] = useState<string | null>(null)
+  return (
+    <FormDrawer
+      id="create-service"
+      title="Create service"
+      description="Offer one of Mynt's standard services from your test endpoint. It starts as a draft; Mynt tests it before it's listed. No endpoint yet? Leave it blank and run a practice test first."
+      thing="Service"
+      done="created"
+      schema={createServiceSchema}
+      defaultValues={{ typeKey: "", name: "", testUrl: "", liveUrl: "", amount: "", currency: "USD", sla: "", licenceIds: [], requiresCredential: false }}
+      fields={{ service_type: "typeKey", region: "typeKey", test_base_url: "testUrl", live_base_url: "liveUrl", price: "amount", sla_notes: "sla", licence_ids: "licenceIds", requires_credential: "requiresCredential" }}
+      onSubmit={async (f) => {
+        setSecret(null)
+        const picked = serviceTypes.find((t) => `${t.region}/${t.key}` === f.typeKey)
+        const region = picked?.region ?? f.typeKey.split("/")[0] ?? ""
+        const out = await send(
+          "/api/vendor/offerings",
+          {
+            region,
+            service_type: picked?.key ?? "",
+            name: f.name,
+            ...(f.testUrl ? { test_base_url: f.testUrl } : {}),
+            ...(f.liveUrl ? { live_base_url: f.liveUrl } : {}),
+            price: { amount: Number(f.amount), currency: f.currency.toUpperCase() },
+            sla_notes: f.sla,
+            licence_ids: f.licenceIds.filter((id) => licences.some((l) => l.id === id && l.region === region)),
+            requires_credential: f.requiresCredential,
+          },
+          { fetcher },
+        )
+        if (!out.ok) return out
+        const id = out.data?.offering_id ?? out.data?.id
+        const key = typeof id === "string" ? id : null
+        // The signing secret is shown once, here: the drawer stays open with it until it's closed.
+        if (typeof out.data?.signing_secret === "string") {
+          setSecret(out.data.signing_secret)
+          return { ...out, key, keepOpen: true }
+        }
+        return { ...out, key }
+      }}
+      onAdded={onDone}
+      onClose={() => {
+        setSecret(null) // the signing secret isn't kept once the drawer closes
+        onClose()
+      }}
+      intro={secret && <SigningSecret secret={secret} />}
+    >
+      {(form) => {
+        const typeKey = form.watch("typeKey")
+        const region = typeKey.split("/")[0] ?? ""
+        const picked = serviceTypes.find((t) => `${t.region}/${t.key}` === typeKey) ?? null
+        const usable = licences.filter((l) => !region || l.region === region)
+        return (
+          <>
+            <SelectField name="typeKey" label="Standard service type" description="Defined by Mynt per region: the contract your endpoint implements" placeholder="Choose a service type" options={serviceTypes.map((t) => ({ value: `${t.region}/${t.key}`, label: `${t.region} · ${t.name} (${categoryLabel(t.category)})` }))} />
+            {picked && picked.vendorLicences.length > 0 && (
+              <p className="-mt-2 text-xs text-muted-foreground" data-service-needs-licence>
+                This service needs your firm to hold a licence of one of: {picked.vendorLicences.join(", ")}, verified by Mynt and named below.
+              </p>
+            )}
+            <TextField name="name" label="Name" maxLength={200} />
+            <TextField name="testUrl" label="Test endpoint" optional type="url" description="https only. Mynt calls POST <endpoint>/v1/<service type>. Mynt's real test and listing need it; a practice test doesn't" />
+            <TextField name="liveUrl" label="Live endpoint" optional type="url" description="https only" />
+            <TextField name="amount" label="Price per call" inputMode="decimal" description="For subscribers to see; you bill them directly" />
+            <TextField name="currency" label="Currency" maxLength={3} description="Three letters, for example USD" />
+            <TextareaField name="sla" label="Service levels" optional maxLength={2000} />
+            {usable.length ? (
+              <CheckboxGroupField
+                name="licenceIds"
+                label="Licences it relies on"
+                optional
+                options={usable.map((l) => ({ value: l.id, label: `${l.licenceType} (${l.number})`, description: l.status === "verified" ? "Verified by Mynt" : l.status === "pending" ? "Waiting for Mynt to verify" : l.status }))}
+              />
+            ) : (
+              <p className="text-xs text-muted-foreground" data-service-licences>
+                No licences registered{region ? ` in ${region}` : ""}. Register one with the register_license tool for Mynt to verify.
+              </p>
+            )}
+            <CheckboxField name="requiresCredential" label="Subscribers need a credential I issue them" description="Sent as Authorization: Bearer." />
+          </>
+        )
+      }}
+    </FormDrawer>
+  )
+}
+
+function SigningSecret({ secret }: { secret: string }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border p-3 text-sm" data-signing-secret>
+      <p className="font-medium">Conformance signing secret (shown once)</p>
+      <code className="break-all rounded bg-muted p-2 text-xs">{secret}</code>
+      <p className="text-xs text-muted-foreground">Your test endpoint checks Mynt-Signature with it. It isn&apos;t shown again, here or anywhere.</p>
+      <div>
+        <Button type="button" size="sm" variant="outline" onClick={() => void navigator.clipboard?.writeText(secret)} data-copy-secret>
+          <Copy />
+          Copy signing secret
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Edit service (and, for callers that still name it, Create service: the drawer above). */
 export function ServiceSheet({
   mode,
   offering = null,
@@ -71,6 +198,28 @@ export function ServiceSheet({
   onDone: Done
   fetcher?: typeof fetch
 }) {
+  if (mode === "create") return open ? <CreateServiceDrawer serviceTypes={serviceTypes} licences={licences} onClose={onClose} onDone={onDone} fetcher={fetcher} /> : null
+  return <EditServiceSheet offering={offering} open={open} serviceTypes={serviceTypes} licences={licences} onClose={onClose} onDone={onDone} fetcher={fetcher} />
+}
+
+function EditServiceSheet({
+  offering = null,
+  open,
+  serviceTypes,
+  licences,
+  onClose,
+  onDone,
+  fetcher,
+}: {
+  offering?: VendorOffering | null
+  open: boolean
+  serviceTypes: ServiceTypeOption[]
+  licences: LicenceOption[]
+  onClose: () => void
+  onDone: Done
+  fetcher?: typeof fetch
+}) {
+  const mode = "edit" as "create" | "edit"
   const { busy, error, result, run, reset } = useAdminAction(fetcher)
   const [f, setF] = useState<ServiceForm>(() => formOf(offering))
   const [invalid, setInvalid] = useState<string | null>(null)

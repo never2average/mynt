@@ -12,13 +12,12 @@
 // The same browser, read-only, is a regulated firm's Documents tab in the platform admin (base = the admin route).
 // A figure Mynt doesn't give says "Not measured", never 0. Server-renderable for the tests.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Controller, useFormContext } from "react-hook-form"
 import { z } from "zod"
 import { ChevronRight, FileText, Folder, FolderPlus, Share2, Upload } from "lucide-react"
 
 import { ACTIONS, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, FILLS, HIDE, RowActions, TABLE_AREA, useAdminAction, type RowActionList } from "@/components/admin-kit"
 import { FiltersPopover } from "@/components/filter-controls"
-import { FormDrawer, FormField, SelectField, send, TextField } from "@/components/form-drawer"
+import { FileField, FormDrawer, SelectField, send, TextField } from "@/components/form-drawer"
 import { TOOLBAR_ROW, TOOLBAR_SEARCH } from "@/components/list-layout"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -661,53 +660,5 @@ export function UploadDrawer({ base, folder, types, limits, obligationsUrl, onCl
       {obligationsUrl && <SelectField name="obligation" label="Evidence for a secretarial obligation" optional none="None" description="The obligation on the entity's calendar this document evidences" options={obligations.map((o) => ({ value: o.id, label: o.title }))} />}
       {limits?.scanWords && <p className="text-xs text-muted-foreground">{limits.scanWords}</p>}
     </FormDrawer>
-  )
-}
-
-/** A file, dropped on the zone or chosen: a form field (its value is the File). */
-function FileField({ name, label, accept }: { name: string; label: string; accept?: string }) {
-  const { control } = useFormContext()
-  const input = useRef<HTMLInputElement>(null)
-  const [over, setOver] = useState(false)
-  return (
-    <FormField name={name} label={label}>
-      {({ id, invalid, describedBy }) => (
-        <Controller
-          control={control}
-          name={name}
-          render={({ field }) => {
-            const file = field.value as File | null
-            const pick = (f: File | null | undefined) => {
-              if (!f) return
-              field.onChange(f)
-              field.onBlur()
-            }
-            return (
-              <div
-                className={cn("flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center text-sm", over && "border-primary bg-muted", invalid && "border-destructive")}
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  setOver(true)
-                }}
-                onDragLeave={() => setOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  setOver(false)
-                  pick(e.dataTransfer.files?.[0])
-                }}
-                data-drop-zone
-              >
-                <Upload className="size-5 text-muted-foreground" aria-hidden />
-                <span data-chosen-file>{file ? `${file.name} · ${sizeOf(file.size)}` : "Drag a file here, or choose one"}</span>
-                <Button id={id} ref={field.ref} type="button" variant="outline" size="sm" onClick={() => input.current?.click()} aria-invalid={invalid || undefined} aria-describedby={describedBy} data-choose-file>
-                  Choose file
-                </Button>
-                <input ref={input} type="file" className="sr-only" tabIndex={-1} accept={accept} onChange={(e) => pick(e.target.files?.[0])} aria-label="File to upload" data-field={name} />
-              </div>
-            )
-          }}
-        />
-      )}
-    </FormField>
   )
 }
