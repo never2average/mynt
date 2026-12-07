@@ -125,7 +125,48 @@ export class ObjectStorageImageStore implements ImageStore {
     const r = await this.send("HEAD", this.path(key));
     if (r.status === 404) return null;
     if (r.status !== 200) throw this.problem("describe an object", r);
-    return { size: Number(r.headers["content-length"] ?? 0) };
+    const type = r.headers["content-type"];
+    return { size: Number(r.headers["content-length"] ?? 0), ...(typeof type === "string" ? { content_type: type } : {}) };
+  }
+
+  // The object's bytes, up to `maxBytes` (an object larger than that is refused, not cut short). For checking what was
+  // uploaded on Mynt's own server: its first bytes, its digest and a malware scan (document-store.ts).
+  async read(key: string, maxBytes: number): Promise<Buffer> {
+    const { amzDate, day } = this.stamp();
+    const path = this.path(key);
+    const payloadHash = sha256("");
+    const headers: Record<string, string> = { host: this.host, "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate };
+    const s = this.signature("GET", path, [], headers, payloadHash, amzDate, day);
+    headers.authorization = `AWS4-HMAC-SHA256 Credential=${this.o.accessKeyId}/${s.scope}, SignedHeaders=${s.signedHeaders}, Signature=${s.signature}`;
+    const make = this.base.protocol === "https:" ? httpsRequest : httpRequest;
+    return new Promise((resolve, reject) => {
+      const req = make({ protocol: this.base.protocol, hostname: this.base.hostname.replace(/^\[|\]$/g, ""), port: this.base.port || undefined, method: "GET", path, headers }, (res) => {
+        const chunks: Buffer[] = [];
+        let n = 0;
+        let over = false;
+        res.on("data", (c: Buffer) => {
+          if (over) return;
+          n += c.length;
+          if (n > maxBytes) {
+            over = true;
+            reject(new Error("The object is larger than allowed"));
+            res.destroy();
+            return;
+          }
+          chunks.push(c);
+        });
+        res.on("end", () => {
+          if (over) return;
+          const body = Buffer.concat(chunks);
+          if (res.statusCode !== 200) return reject(this.problem("read an object", { status: res.statusCode ?? 0, text: body.toString("utf8").slice(0, 4096) }));
+          resolve(body);
+        });
+        res.on("error", (e) => (over ? undefined : reject(e)));
+      });
+      req.on("error", reject);
+      req.setTimeout(5 * 60_000, () => req.destroy(new Error("the object store didn't answer in time")));
+      req.end();
+    });
   }
 
   async delete(key: string) {
@@ -155,7 +196,22 @@ export class ObjectStorageImageStore implements ImageStore {
 
   // A presigned GET: the signature is in the address, covers this one object and method, and expires. Whoever holds
   // the address can read that object until then and can do nothing else; the access key never leaves Mynt's server.
-  async downloadUrl(key: string, ttlSeconds: number) {
+  // `response`: headers the store answers with (S3's response-content-disposition and response-content-type), which
+  // are signed with the rest, so a document opens under its own name and type.
+  async downloadUrl(key: string, ttlSeconds: number, response: { disposition?: string; contentType?: string } = {}) {
+    return this.presign("GET", key, ttlSeconds, [
+      ...(response.disposition ? ([["response-content-disposition", response.disposition]] as [string, string][]) : []),
+      ...(response.contentType ? ([["response-content-type", response.contentType]] as [string, string][]) : []),
+    ]);
+  }
+
+  // A presigned PUT: whoever holds the address may store this one object (any bytes, any size) until it expires, and
+  // nothing else. What arrived is checked on Mynt's server before anything relies on it (document-store.ts).
+  async uploadUrl(key: string, ttlSeconds: number) {
+    return this.presign("PUT", key, ttlSeconds, []);
+  }
+
+  private presign(method: "GET" | "PUT", key: string, ttlSeconds: number, extra: [string, string][]) {
     const { amzDate, day } = this.stamp();
     const path = this.path(key);
     const expires = Math.max(60, Math.min(MAX_URL_SECONDS, Math.round(ttlSeconds)));
@@ -165,8 +221,9 @@ export class ObjectStorageImageStore implements ImageStore {
       ["X-Amz-Date", amzDate],
       ["X-Amz-Expires", String(expires)],
       ["X-Amz-SignedHeaders", "host"],
+      ...extra,
     ];
-    const s = this.signature("GET", path, query, { host: this.host }, "UNSIGNED-PAYLOAD", amzDate, day);
+    const s = this.signature(method, path, query, { host: this.host }, "UNSIGNED-PAYLOAD", amzDate, day);
     return `${this.base.protocol}//${this.host}${path}?${s.canonicalQuery}&X-Amz-Signature=${s.signature}`;
   }
 }

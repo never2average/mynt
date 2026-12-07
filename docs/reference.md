@@ -1,6 +1,6 @@
 # Mynt technical reference
 
-This is the index to Mynt's technical reference. The reference is 18 files in [`docs/reference/`](reference/), one per area: every tool, the runtime API, hosting, deployment and operations.
+This is the index to Mynt's technical reference. The reference is 19 files in [`docs/reference/`](reference/), one per area: every tool, the runtime API, hosting, deployment and operations.
 
 For what Mynt is, see the [README](../README.md). For how the parts fit together, see [architecture.md](architecture.md). For a map of the whole `docs/` folder, see [docs/README.md](README.md).
 
@@ -18,11 +18,12 @@ A builder composes financial products and builds apps on them. In code the role 
 4. [Workflow commands](reference/workflows.md)
 5. [Runtime API](reference/runtime-api.md)
 6. [Workspaces and sign-in](reference/workspaces-and-sign-in.md)
-7. [Agreements](reference/agreements.md)
-8. [Risk](reference/risk.md)
-9. [Vendors and the marketplace](reference/vendors-and-marketplace.md)
-10. [Mynt Studio](reference/studio.md)
-11. [Solana programs](reference/solana-programs.md), when the app has an on-chain program
+7. [Legal entities: documents and secretarial obligations](reference/entities.md)
+8. [Agreements](reference/agreements.md)
+9. [Risk](reference/risk.md)
+10. [Vendors and the marketplace](reference/vendors-and-marketplace.md)
+11. [Mynt Studio](reference/studio.md)
+12. [Solana programs](reference/solana-programs.md), when the app has an on-chain program
 
 ### Licence provider
 
@@ -102,6 +103,7 @@ A coding agent working in this repository reads [AGENTS.md](../AGENTS.md) first.
 | [vendors-and-marketplace.md](reference/vendors-and-marketplace.md) | Service types, offerings, conformance, subscriptions, the marketplace and standard terms, vendor onboarding, the Mynt Ramp, the wire contract |
 | [services.md](reference/services.md) | Services, the third kind built on Mynt: creating one, the contract a build reads, the endpoint and signing secret, stages and promotion checks, conformance on each new build, reading a service |
 | [platform-admin.md](reference/platform-admin.md) | The platform admin in Studio, invitations, firms and licence review, the regulatory model, take rates, oversight, the governance desk, the connector |
+| [entities.md](reference/entities.md) | The legal entities a workspace acts for: each one's document drive (folders, versions, uploads, short-lived links, sharing with sponsors, storage and malware scanning) and its secretarial calendar, kept apart from product compliance |
 | [licence-providers.md](reference/licence-providers.md) | Legal entities, sponsorship, firm checks, covenants, the partner kit, product health, and a sponsored US product end to end |
 | [agreements.md](reference/agreements.md) | App agreements and their scopes, the program agreements Production needs, e-signature, oversight audits, service levels |
 | [risk.md](reference/risk.md) | Risk registers for apps and products, the seven risk areas, Mynt's risk models |

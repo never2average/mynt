@@ -18,8 +18,17 @@ const CATALOG_TOOLS = ["find_licenses", "get_product", "get_product_regime", "ge
 const INVITATION_TOOLS = ["accept_workspace_invite", "decline_workspace_invite", "list_my_invitations"];
 // ...and keeps their own studio chats on Mynt (chat-sessions.ts).
 const CHAT_SESSION_TOOLS = ["append_chat_events", "create_chat_session", "delete_chat_session", "get_chat_session", "list_chat_sessions"];
+// Legal entities' drives and secretarial calendars (entity-drive.ts, secretarial.ts): every account with more than the
+// consumer role (Mynt says per entity who reads and writes; purging and the type catalogue are an admin's).
+const ENTITY_TOOLS = [
+  "complete_entity_document_upload", "create_entity_folder", "delete_entity_drive_item", "get_entity_document", "get_entity_document_link", "get_entity_overview",
+  "link_workspace_entity", "list_entity_document_types", "list_entity_documents", "list_entity_drive_activity", "list_workspace_entities", "move_entity_drive_item",
+  "rename_entity_drive_item", "request_entity_document_upload", "restore_entity_drive_item", "share_entity_folder", "unlink_workspace_entity", "update_entity_document",
+  "add_secretarial_obligation", "list_secretarial_obligation_types", "list_secretarial_obligations", "mark_secretarial_obligation_done", "update_secretarial_obligation",
+];
 const CONSUMER_TOOLS = ["block_firm_recovery", "cancel_enrollment", "enroll_in_product", "list_firm_notices", "list_my_enrollments", "list_my_product_requests", "list_offers", "request_product", "upgrade_enrollment", ...INVITATION_TOOLS, ...CHAT_SESSION_TOOLS];
 const DEVELOPER_TOOLS = [
+  ...ENTITY_TOOLS,
   "create_app", "list_my_apps", "preview_app", "publish_app", "update_app",
   // services, the third kind built on Mynt, which work like apps until they are listed: creating, archiving and
   // reading one, Mynt's tests of it, the contract a build keeps, asking for a new service type (listing one takes a
@@ -101,6 +110,7 @@ const INNOVATOR_TOOLS = [
 // A vendor (a peer of builders): the public catalogue, its firm, its own offerings and their onboarding, its
 // agreements with apps, and the ramp adapter tools.
 const VENDOR_TOOLS = [
+  ...ENTITY_TOOLS,
   ...INVITATION_TOOLS, ...CHAT_SESSION_TOOLS, "block_firm_recovery", "list_firm_notices",
   // its firm and licences
   "get_my_entity", "register_license",

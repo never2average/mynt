@@ -50,6 +50,14 @@ const SECURITY = [
   "remove_platform_key_refused",
   // an operational setting changed, old value to new (platform-settings.ts)
   "set_platform_setting",
+  // legal entities' drives (entity-drive.ts): which workspaces act for an entity, what is shared with its sponsors, every
+  // download link handed out, uploads refused by Mynt's checks, and documents deleted for good
+  "link_workspace_entity",
+  "unlink_workspace_entity",
+  "share_entity_folder",
+  "entity_document_link",
+  "entity_document_rejected",
+  "purge_entity_document",
   "rotate_partner_ledger_secret",
   // which builds of the confidential service Mynt trusts (confidential/governance.ts)
   "confidential_release_announced",
@@ -328,6 +336,26 @@ const WORKSPACE = [
   "start_benchmark_run",
   "stop_benchmark_run",
   "submit_benchmark_answer",
+  // a legal entity's own records: its drive's folders and documents (entity-drive.ts) and its secretarial calendar, the
+  // corporate housekeeping kept apart from its products' compliance obligations (secretarial.ts)
+  "entity_drive_created",
+  "create_entity_folder",
+  "rename_entity_folder",
+  "move_entity_folder",
+  "delete_entity_folder",
+  "restore_entity_folder",
+  "request_entity_document_upload",
+  "upload_entity_document",
+  "rename_entity_document",
+  "move_entity_document",
+  "update_entity_document",
+  "delete_entity_document",
+  "restore_entity_document",
+  "add_secretarial_obligation_type",
+  "retire_secretarial_obligation_type",
+  "add_secretarial_obligation",
+  "update_secretarial_obligation",
+  "complete_secretarial_obligation",
   "workspace_archive_waiting",
   "workspace_archive_done",
   "workspace_migrated",

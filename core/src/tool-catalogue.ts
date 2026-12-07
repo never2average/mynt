@@ -24,6 +24,7 @@ export const TOOL_AREAS = [
   { id: "treasury", title: "Treasury & Solana", summary: "On-chain treasuries, Solana programs and the mainnet program gate." },
   { id: "licences", title: "Licences & partners", summary: "Firms and licences, sponsorship, money rails, the partner kit and covenants." },
   { id: "vendors", title: "Vendors", summary: "Standard services per region, vendors' offerings, conformance and subscriptions." },
+  { id: "entities", title: "Legal entities: documents & secretarial", summary: "The legal entities a workspace acts for: each one's document drive (folders, versions, short-lived links, sharing with sponsors) and its secretarial calendar, kept apart from its products' compliance." },
   { id: "compliance", title: "Compliance & audits", summary: "Workspace obligations, firm checks and the governance desk's review cases." },
   { id: "admin", title: "Admin & governance", summary: "Regions and the regulatory model, categories, take rates, invitations, oversight and operations." },
 ] as const;
@@ -114,6 +115,8 @@ export const AREA_OF_REGISTRAR: Record<string, ToolAreaId> = {
   registerServiceTypeRequestAdminTools: "vendors",
   registerServiceTypeRequestList: "vendors",
   registerRegulatedFirmOnboardingTools: "licences",
+  registerEntityDriveTools: "entities",
+  registerSecretarialTools: "entities",
   registerWorkspaceComplianceTools: "compliance",
   registerFirmCheckAdminTools: "compliance",
   registerReviewTools: "compliance",
