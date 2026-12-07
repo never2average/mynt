@@ -322,6 +322,7 @@ Everyone in the workspace sees:
 | `agreement_sla_breach` | Medium. A service level under one of its apps' service-level agreement (SLA) agreements was missed and the breach isn't resolved yet |
 | `app_agreement_proposed` | Medium for owners and admins, low for other members. A licence provider proposed an agreement for one of its apps, waiting for an answer. Its link opens Licences, Business Agreements |
 | `repository_approval_pending` | The caller's own repository connection waits for approval |
+| `secretarial_overdue`, `secretarial_due` | High, or medium within 30 days. A secretarial obligation of a legal entity the workspace acts for is overdue or due. Shown only to those who read the entity (its members, and the workspace's owners and admins). It never blocks a promotion. See [Secretarial obligations](entities.md#secretarial-obligations) |
 
 Owners and admins also see:
 

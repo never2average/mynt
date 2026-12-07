@@ -104,7 +104,7 @@ Regulated firms (`/platform/firms`) has two tabs in the page:
 
 **Licences** lists every licence firms registered, opening on the ones waiting for review (`list_license_reviews`), with the count in each review status, filters and Export CSV. The Firm column links to the firm's page. A click on a row opens the licence's details: every field and the review note. Its actions, in the row's actions menu and at the foot of its details, are Verify licence, Reject licence and Suspend licence (`review_license`). A rejection or suspension needs a reason.
 
-A firm's page has Invite member, Set firm status (`set_entity_status`) and Run checks, then the tabs Members, Licences, Offerings, Products, Onboarding and Checks.
+A firm's page has Invite member, Set firm status (`set_entity_status`) and Run checks, then the tabs Members, Licences, Offerings, Products, Onboarding, Checks, Documents and Secretarial.
 
 Its card shows the real-company check: the latest result in words (Passed, Not passed, Not run yet, or Not known when the registers couldn't be reached), when it was last checked, the rule, and what is missing. Run checks runs `run_firm_checks` and says each register's answer, whether the firm now passes, and how many products it sponsors drifted.
 
@@ -120,6 +120,10 @@ Its card shows the real-company check: the latest result in words (Passed, Not p
 **Products** lists the products the firm owns or sponsors (`list_all_products`): line, region, stage, status, whether it is archived, and its sponsors. It is read-only. `/platform/firms/<id>?tab=products` opens on it.
 
 **Onboarding** lists the firm's checklist towards sponsoring (`get_regulated_firm_onboarding` with `entity_id`): each step, its status in words, where it stands and who does it. `/platform/firms/<id>?tab=onboarding` opens on it.
+
+**Documents** is the firm's document drive, read-only: the same folder browser as an entity's page in Settings (breadcrumb, folders, documents with their type, dates, size and version), its search and filters, and a short-lived link to open or download each document (`list_entity_documents`, `get_entity_document_link`). A Mynt admin reads every firm's drive. `/platform/firms/<id>?tab=documents` opens on it. See [Legal entities](entities.md).
+
+**Secretarial** is the firm's secretarial calendar, read-only, with its totals by status (overdue, due, upcoming, done, not applicable) above it (`list_secretarial_obligations`). It is the firm's corporate housekeeping, not its products' compliance. `/platform/firms/<id>?tab=secretarial` opens on it.
 
 **Checks** lists every answer the public registers gave about the firm, newest first: when, the register, the result, any note, and whether an admin ran it or it was Mynt's monthly re-check. `/platform/firms/<id>?tab=checks` opens on it.
 
@@ -765,6 +769,13 @@ The settings that aren't secrets (`core/src/platform-settings.ts`), one row each
 | `IMAGE_KEEP_DAYS` | 14 | A whole number from 1 to 365 |
 | `WORKSPACE_IDLE_PAUSE_MINUTES` | 10 | A whole number from 1 to 240 |
 | `WORKSPACE_IDLE_DELETE_HOURS` | 24 | A whole number from 1 to 720 |
+| `ENTITY_DOCS_BUCKET` | Not set | A bucket name: 3 to 63 lower-case letters, digits, dots and dashes |
+| `ENTITY_DOCS_MAX_MB` | 25 | A whole number from 1 to 200 |
+| `ENTITY_DOCS_TYPES` | `pdf,png,jpg,jpeg,docx,xlsx,csv,txt` | Extensions separated by commas, from those eight |
+| `ENTITY_DOCS_LINK_MINUTES` | 5 | A whole number from 1 to 15 |
+| `ENTITY_DOCS_SCANNER` | Not set | `clamd:` and the daemon's socket path, or `clamd:127.0.0.1:` and its port; or `none` |
+
+The five `ENTITY_DOCS_` settings run [legal entities' document drives](entities.md#storage). With `ENTITY_DOCS_BUCKET` set (and the image store's address and keys), documents can be uploaded; with `ENTITY_DOCS_SCANNER` set, each upload is scanned by ClamAV first, and without it every document is recorded as not scanned.
 
 The five `IMAGE_` settings, with the two image store keys in the key vault, turn on [build once, deploy by digest](apps-and-builds.md#build-once-the-release): with the address, the bucket and both keys set, the next build's images are stored and signed and hosting stops building on machines. Half set up counts as not set up, and `ops_status` names what is missing.
 

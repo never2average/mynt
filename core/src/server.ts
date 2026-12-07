@@ -46,6 +46,8 @@ import { registerFirmTools, registerMarketplaceTools, registerRosterTools } from
 import { registerLicenseProviderTools, registerSponsorshipBuilderTools } from "./sponsorships.js";
 import { missingAgreementText, registerAppAgreementTools, uncoveredSponsors } from "./app-agreements.js";
 import { registerRiskRegisterTools } from "./risk-register.js";
+import { registerEntityDriveTools } from "./entity-drive.js";
+import { registerSecretarialTools } from "./secretarial.js";
 import { registerRiskModelTools } from "./risk-models.js";
 import { registerRiskDetailTools } from "./risk-detail.js";
 import { registerRiskGradingTools } from "./risk-grading.js";
@@ -261,6 +263,13 @@ export function createServer(store: Store, user: User | null = null, ctx: AdminC
   if (user && (has("developer") || has("license_provider") || has("admin"))) registerRiskRegisterTools(server, store, user, { builder: has("developer"), sponsor: has("license_provider"), admin: has("admin") });
   // One risk in full, and what its keeper adds under it: scoring factors, treatment tasks, controls and links (risk-detail.ts).
   if (user && (has("developer") || has("license_provider") || has("admin"))) registerRiskDetailTools(server, store, user, { builder: has("developer"), sponsor: has("license_provider"), admin: has("admin") });
+  // Legal entities' drives and secretarial calendars (entity-drive.ts, secretarial.ts): the workspaces that act for an
+  // entity keep them, its members read them, sponsors read only folders shared with them, Mynt admins read all. Apart
+  // from product compliance, which never reads them. Every account but a consumer-only one gets the tools.
+  if (user && roles.some((r) => r !== "consumer")) {
+    registerEntityDriveTools(server, store, user, { admin: has("admin"), documents: ctx.entityDocuments });
+    registerSecretarialTools(server, store, user, { admin: has("admin") });
+  }
   // How every risk is graded: levels, score bands and the residual method, versioned; Mynt admins only (risk-grading.ts).
   if (user && has("admin")) registerRiskGradingTools(server, store, user);
   // Mynt admins keep the platform's own risk models, per risk area, versioned and validated (risk-models.ts).

@@ -1,0 +1,36 @@
+{
+  "$comment": "Mynt's own list of what a legal entity's document can be (entity-drive.ts), and the folders a new entity's drive starts with. Kept by Mynt, not a regulator's schema: a document type says what a file is, never what the law requires of it. Add a type by adding an entry; never rename an id that files already use.",
+  "version": 1,
+  "document_types": [
+    { "id": "certificate_of_incorporation", "label": "Certificate of incorporation or formation", "folder": "corporate" },
+    { "id": "articles_bylaws", "label": "Articles, charter or bylaws", "folder": "corporate" },
+    { "id": "operating_agreement", "label": "Operating or partnership agreement", "folder": "corporate" },
+    { "id": "good_standing", "label": "Certificate of good standing", "folder": "corporate" },
+    { "id": "registered_agent", "label": "Registered agent appointment or notice", "folder": "corporate" },
+    { "id": "annual_report_filing", "label": "Annual report or statement filed with a state", "folder": "corporate" },
+    { "id": "tax_filing", "label": "Tax or franchise-tax filing", "folder": "corporate" },
+    { "id": "board_resolution", "label": "Board or written resolution", "folder": "governance" },
+    { "id": "minutes", "label": "Meeting minutes", "folder": "governance" },
+    { "id": "shareholder_resolution", "label": "Shareholder or member resolution", "folder": "governance" },
+    { "id": "register_directors_officers", "label": "Register of directors and officers", "folder": "registers" },
+    { "id": "register_shareholders", "label": "Register of shareholders, members or equity holders", "folder": "registers" },
+    { "id": "register_beneficial_owners", "label": "Register or report of beneficial owners", "folder": "registers" },
+    { "id": "licence_certificate", "label": "Licence or registration certificate", "folder": "licences" },
+    { "id": "regulator_correspondence", "label": "Correspondence with a regulator", "folder": "licences" },
+    { "id": "policy", "label": "Policy or procedure", "folder": "policies" },
+    { "id": "audit_report", "label": "Audit or examination report", "folder": "audits" },
+    { "id": "auditor_engagement", "label": "Auditor appointment or engagement letter", "folder": "audits" },
+    { "id": "financial_statements", "label": "Financial statements", "folder": "audits" },
+    { "id": "contract", "label": "Contract or agreement", "folder": "other" },
+    { "id": "other", "label": "Other", "folder": "other" }
+  ],
+  "default_folders": [
+    { "key": "corporate", "name": "Corporate & formation" },
+    { "key": "governance", "name": "Governance (board, minutes, resolutions)" },
+    { "key": "registers", "name": "Statutory registers" },
+    { "key": "licences", "name": "Licences & regulator" },
+    { "key": "policies", "name": "Policies" },
+    { "key": "audits", "name": "Audits" },
+    { "key": "other", "name": "Other" }
+  ]
+}

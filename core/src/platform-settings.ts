@@ -19,6 +19,7 @@ type Check =
   | { type: "text"; pattern: RegExp; words: string; max: number }
   | { type: "list"; item: RegExp; words: string; max: number };
 const IMAGES = "Build verification and hosting (build once, deploy by digest)";
+const ENTITY_DOCS = "Legal entities' document drives";
 export interface PlatformSettingSpec {
   key: string;
   default: string; // "" where Mynt has none: the setting is not set until an admin (or the environment) sets it
@@ -233,6 +234,34 @@ export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
     description: "How long a paused workspace's machine is kept before Mynt deletes it (everything is saved first; the next message rebuilds it)",
     used_by: "App workspaces",
     check: { type: "number", min: 1, max: 720, integer: true },
+  },
+  // Legal entities' document drives (entity-drive.ts, document-store.ts): a bucket of their own on the image store's
+  // object storage (same address, region and access key), never public. Until it is set, nothing can be uploaded.
+  {
+    key: "ENTITY_DOCS_BUCKET",
+    default: "",
+    kind: "text",
+    description: "The bucket legal entities' documents are kept in, on the image store's object storage and reachable with its access key: one used for nothing else, private, without public access. Not set: nothing can be uploaded",
+    used_by: ENTITY_DOCS,
+    check: { type: "text", pattern: /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, words: "a bucket name: 3 to 63 lower-case letters, digits, dots and dashes", max: 63 },
+  },
+  { key: "ENTITY_DOCS_MAX_MB", default: "25", kind: "megabytes", description: "The largest one document (one version) may be", used_by: ENTITY_DOCS, check: { type: "number", min: 1, max: 200, integer: true } },
+  {
+    key: "ENTITY_DOCS_TYPES",
+    default: "pdf,png,jpg,jpeg,docx,xlsx,csv,txt",
+    kind: "list",
+    description: "The file types a document may be, by extension; Mynt checks each upload's first bytes against its type. Only these are known: pdf, png, jpg, jpeg, docx, xlsx, csv, txt",
+    used_by: ENTITY_DOCS,
+    check: { type: "list", item: /^(pdf|png|jpg|jpeg|docx|xlsx|csv|txt)$/, words: "extensions separated by commas, from: pdf, png, jpg, jpeg, docx, xlsx, csv, txt", max: 8 },
+  },
+  { key: "ENTITY_DOCS_LINK_MINUTES", default: "5", kind: "minutes", description: "How long a link to upload or read one document works", used_by: ENTITY_DOCS, check: { type: "number", min: 1, max: 15, integer: true } },
+  {
+    key: "ENTITY_DOCS_SCANNER",
+    default: "",
+    kind: "text",
+    description: "The malware scanner uploads go through: a ClamAV daemon on Mynt's own server, as clamd:<socket path> or clamd:127.0.0.1:<port>. Not set: documents are recorded as not scanned",
+    used_by: ENTITY_DOCS,
+    check: { type: "text", pattern: /^(none|clamd:(\/[A-Za-z0-9/._-]+|(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}))$/, words: "clamd: followed by the daemon's socket path, or 127.0.0.1: and its port; or none", max: 200 },
   },
 ];
 const SPEC = new Map(PLATFORM_SETTINGS.map((s) => [s.key, s]));

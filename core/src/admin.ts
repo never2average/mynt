@@ -56,6 +56,7 @@ import { auditClass } from "./audit-classes.js";
 import type { TreasuryService } from "./treasury.js";
 import type { ConfidentialHost } from "./confidential/host.js";
 import type { ConfidentialReleases } from "./confidential/governance.js";
+import type { DocumentStore } from "./document-store.js";
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 const fail = (error: string) => ({ ...json({ error }), isError: true });
@@ -88,6 +89,7 @@ export interface AdminContext {
   platformKeys?: PlatformKeyVault | null; // the platform key vault (platform-keys.ts); one over the store when not given
   operationalSettings?: OperationalSettings | null; // the operational settings (platform-settings.ts); likewise
   benchmarks?: BenchmarkService | null; // agent benchmarks: runs of the hosted agents' task sets (benchmarks.ts)
+  entityDocuments?: () => DocumentStore | null; // where legal entities' documents are stored (document-store.ts); the server's settings when not given
 }
 
 // Admin: everything is managed through Mynt itself, and every change is written to the audit log.

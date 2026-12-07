@@ -14,6 +14,7 @@ import { RISK_MODEL_TABLES } from "./risk-models-schema.js";
 import { AGREEMENT_ESIGN_TABLES } from "./agreement-esign-schema.js";
 import { AGREEMENT_AUDIT_TABLES } from "./agreement-audits-schema.js";
 import { AGREEMENT_SLA_TABLES } from "./agreement-slas-schema.js";
+import { ENTITY_DRIVE_TABLES } from "./entity-drive-schema.js";
 import { grandfatherLiveApps, PROMOTION_TABLES, seedAppStages } from "./promotion-schema.js";
 import { WORKSPACE_TABLES, migrateAppWorkspaces, personalWorkspace } from "./workspaces.js";
 import { BENCHMARK_MARKER_TABLES, inheritBenchmark, notBenchmark } from "./benchmark-marker.js";
@@ -1880,6 +1881,7 @@ ${RISK_MODEL_TABLES}
 ${AGREEMENT_ESIGN_TABLES}
 ${AGREEMENT_AUDIT_TABLES}
 ${AGREEMENT_SLA_TABLES}
+${ENTITY_DRIVE_TABLES}
 `;
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
