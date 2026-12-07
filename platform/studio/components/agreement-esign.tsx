@@ -11,13 +11,17 @@
 // for the tests.
 import { useCallback, useEffect, useState } from "react"
 import { Download, FilePlus2 } from "lucide-react"
+import { z } from "zod"
 
+import { EmptyState, RowActions } from "@/components/admin-kit"
+import { FileField, FormDrawer, RadioField, SelectField, TextareaField, TextField } from "@/components/form-drawer"
+import { useHighlighted } from "@/lib/highlight"
+import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { AGREEMENT_FILE_MAX_BYTES, agreementFileType, canDownload, type EsignInfo, type TemplateRow } from "@/lib/agreement-esign"
 
-const field = "rounded-md border border-input bg-background px-2 py-1.5 text-sm"
 // One function for the default, so a sheet that fetches when it opens doesn't fetch again on every render.
 const browserFetch: typeof fetch = (...a) => fetch(...a)
 const signedOut = (status: number | undefined) => {
@@ -39,138 +43,70 @@ function readHead(f: Blob): Promise<Uint8Array> {
 export type Licence = { id: string; label: string }
 export type TemplateUpload = { name: string; licence_id: string; signature_placement: "signature_page" | "text_tags"; notes: string; file: File }
 
-export function UploadTemplateView({
-  licences,
-  busy = false,
-  error = null,
-  result = null,
-  onSubmit,
-}: {
-  licences: Licence[]
-  busy?: boolean
-  error?: string | null
-  result?: string | null
-  onSubmit: (u: TemplateUpload) => void
-}) {
-  const [name, setName] = useState("")
-  const [licence, setLicence] = useState("")
-  const [placement, setPlacement] = useState<TemplateUpload["signature_placement"]>("signature_page")
-  const [notes, setNotes] = useState("")
-  const [file, setFile] = useState<File | null>(null)
-  const [fileError, setFileError] = useState<string | null>(null)
-  const pick = async (f: File | null) => {
-    setFile(null)
-    setFileError(null)
-    if (!f) return
-    if (f.size > AGREEMENT_FILE_MAX_BYTES) return setFileError("That file is over 5 MB.")
-    const head = await readHead(f)
-    if (!agreementFileType(f.name, head)) return setFileError("Choose a PDF or a Word document (.docx).")
-    setFile(f)
-  }
-  return (
-    <form
-      className="flex flex-col gap-3"
-      data-upload-template-form
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (file) onSubmit({ name: name.trim(), licence_id: licence, signature_placement: placement, notes: notes.trim(), file })
-      }}
-    >
-      <label className="flex flex-col gap-1 text-sm">
-        Name
-        <input className={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required placeholder="Program agreement" data-template-name />
-        <span className="text-xs text-muted-foreground">The same name again adds the next version; earlier versions stay as they were.</span>
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Licence
-        <select className={field} value={licence} onChange={(e) => setLicence(e.target.value)} data-template-licence>
-          <option value="">Your firm&apos;s default (any licence)</option>
-          {licences.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        File (PDF or Word, at most 5 MB)
-        <input className={field} type="file" accept=".pdf,.docx,application/pdf" onChange={(e) => void pick(e.target.files?.[0] ?? null)} data-template-file />
-        {fileError && <span className="text-xs text-destructive" data-template-file-error>{fileError}</span>}
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Signatures
-        <select className={field} value={placement} onChange={(e) => setPlacement(e.target.value as TemplateUpload["signature_placement"])} data-template-placement>
-          <option value="signature_page">A signature page added at the end</option>
-          <option value="text_tags">Where the file&apos;s signature tags are</option>
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Field placement notes (optional)
-        <textarea className={`${field} min-h-20`} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} data-template-notes />
-        <span className="text-xs text-muted-foreground">Mynt adds a program schedule naming both parties, the app, the products, the states and the dates.</span>
-      </label>
-      {result === null && (
-        <div>
-          <Button type="submit" disabled={busy || name.trim().length < 3 || !file} data-upload-template-submit>
-            {busy ? "Uploading…" : "Upload agreement template"}
-          </Button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive" data-template-error>
-          {error}
-        </p>
-      )}
-      {result && (
-        <p role="status" className="text-sm font-medium" data-template-result>
-          {result}
-        </p>
-      )}
-    </form>
-  )
+/** Why a file can't be an agreement template (over 5 MB, not a PDF or a Word document by its first bytes), or null. */
+export async function templateFileProblem(f: File): Promise<string | null> {
+  if (f.size > AGREEMENT_FILE_MAX_BYTES) return "That file is over 5 MB."
+  if (!agreementFileType(f.name, await readHead(f))) return "Choose a PDF or a Word document (.docx)."
+  return null
 }
 
+const templateSchema = z.object({
+  name: z.string().trim().min(3, "Name the template, in 3 characters or more.").max(120, "120 characters at most."),
+  licence: z.string(),
+  file: z.custom<File | null>().superRefine(async (f, ctx) => {
+    if (typeof File === "undefined" || !(f instanceof File)) return void ctx.addIssue({ code: "custom", message: "Choose the agreement's file." })
+    const problem = await templateFileProblem(f)
+    if (problem) ctx.addIssue({ code: "custom", message: problem })
+  }),
+  placement: z.enum(["signature_page", "text_tags"]),
+  notes: z.string().trim().max(2000, "2,000 characters at most."),
+})
+
+/** Upload agreement template: its name, the licence it's for (or the firm's default), the file (PDF or Word, at most
+ * 5 MB, checked when it's sent), where the signatures go, and notes on its fields. */
 export function UploadTemplateSheet({ licences, open, onClose, onDone, fetcher = (...a) => fetch(...a) }: { licences: Licence[]; open: boolean; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<string | null>(null)
-  const [round, setRound] = useState(0)
-  useEffect(() => {
-    if (!open) return
-    setError(null)
-    setResult(null)
-    setRound((r) => r + 1)
-  }, [open])
-  const submit = async (u: TemplateUpload) => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    const form = new FormData()
-    form.set("name", u.name)
-    form.set("licence_id", u.licence_id)
-    form.set("signature_placement", u.signature_placement)
-    form.set("notes", u.notes)
-    form.set("file", u.file, u.file.name)
-    const res = await fetcher("/api/agreements/templates", { method: "POST", body: form }).catch(() => null)
-    const data = (await res?.json().catch(() => null)) as { message?: string } | null
-    setBusy(false)
-    signedOut(res?.status)
-    if (!res?.ok) return setError(data?.message ?? "Couldn't reach Mynt. Please try again.")
-    setResult(data?.message ?? "Uploaded.")
-    onDone()
-  }
+  if (!open) return null
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-upload-template-sheet>
-        <SheetHeader>
-          <SheetTitle>Upload agreement template</SheetTitle>
-          <SheetDescription>Your firm&apos;s program agreement, which apps sign with you by e-signature once you accept their program agreement. Kept sealed by Mynt and recorded in the audit trail.</SheetDescription>
-        </SheetHeader>
-        <div className="px-4 pb-6">
-          <UploadTemplateView key={round} licences={licences} busy={busy} error={error} result={result} onSubmit={(u) => void submit(u)} />
-        </div>
-      </SheetContent>
-    </Sheet>
+    <FormDrawer
+      id="upload-template"
+      title="Upload agreement template"
+      description="Your firm's program agreement, which apps sign with you by e-signature once you accept their program agreement. Kept sealed by Mynt and recorded in the audit trail."
+      thing="Agreement template"
+      done="uploaded"
+      schema={templateSchema}
+      defaultValues={{ name: "", licence: "", file: null, placement: "signature_page", notes: "" }}
+      fields={{ licence_id: "licence", signature_placement: "placement" }}
+      onSubmit={async (v) => {
+        const file = v.file as File
+        const form = new FormData()
+        form.set("name", v.name)
+        form.set("licence_id", v.licence)
+        form.set("signature_placement", v.placement)
+        form.set("notes", v.notes)
+        form.set("file", file, file.name)
+        const res = await fetcher("/api/agreements/templates", { method: "POST", body: form }).catch(() => null)
+        const data = (await res?.json().catch(() => null)) as { message?: string; field?: string; template?: { id?: unknown } | null; id?: unknown } | null
+        signedOut(res?.status)
+        if (!res?.ok) return { ok: false, message: data?.message ?? "Couldn't reach Mynt. Please try again.", field: data?.field ?? null }
+        const id = data?.template?.id ?? data?.id
+        return { ok: true, message: data?.message ?? "Uploaded.", key: typeof id === "string" ? id : null }
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <TextField name="name" label="Name" description="The same name again adds the next version; earlier versions stay as they were." maxLength={120} />
+      <SelectField name="licence" label="Licence" optional none="Your firm's default (any licence)" options={licences.map((l) => ({ value: l.id, label: l.label }))} />
+      <FileField name="file" label="File" description="PDF or Word, at most 5 MB" accept=".pdf,.docx,application/pdf" />
+      <RadioField
+        name="placement"
+        label="Signatures"
+        options={[
+          { value: "signature_page", label: "A signature page added at the end" },
+          { value: "text_tags", label: "Where the file's signature tags are" },
+        ]}
+      />
+      <TextareaField name="notes" label="Field placement notes" optional description="Mynt adds a program schedule naming both parties, the app, the products, the states and the dates." maxLength={2000} />
+    </FormDrawer>
   )
 }
 
@@ -290,6 +226,12 @@ export function useAgreementTemplates(enabled: boolean): { state: TemplatesState
 export function AgreementTemplatesSection({ data, onChanged, fetcher = (...a) => fetch(...a) }: { data: AgreementTemplates; onChanged?: () => void; fetcher?: typeof fetch }) {
   const [uploading, setUploading] = useState(false)
   const [retireError, setRetireError] = useState<string | null>(null)
+  const highlighted = useHighlighted()
+  const uploadButton = (where: "cta" | "empty") => (
+    <Button onClick={() => setUploading(true)} data-upload-template={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <FilePlus2 /> Upload agreement template
+    </Button>
+  )
   const retire = async (id: string) => {
     setRetireError(null)
     const res = await fetcher(`/api/agreements/templates/${encodeURIComponent(id)}/retire`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null)
@@ -307,9 +249,7 @@ export function AgreementTemplatesSection({ data, onChanged, fetcher = (...a) =>
           </h2>
           <p className="text-sm text-muted-foreground">Your firm&apos;s program agreement, by licence, which apps sign by e-signature. The newest version of each is used.</p>
         </div>
-        <Button size="sm" onClick={() => setUploading(true)} data-upload-template>
-          <FilePlus2 /> Upload agreement template
-        </Button>
+        {uploadButton("cta")}
       </div>
       {!data.configured && (
         <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground" data-esign-not-configured>
@@ -338,12 +278,14 @@ export function AgreementTemplatesSection({ data, onChanged, fetcher = (...a) =>
                 <TableHead>SHA-256</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Uploaded</TableHead>
-                <TableHead>Actions</TableHead>
+                <TableHead className="w-12">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.templates.map((t) => (
-                <TableRow key={t.id} data-template={t.id} data-active={t.active}>
+                <TableRow key={t.id} data-template={t.id} data-row={t.id} data-active={t.active} data-highlighted={highlighted === t.id ? "" : undefined} className={cn("transition-colors duration-700", highlighted === t.id && "bg-primary/10 hover:bg-primary/10")}>
                   <TableCell className="whitespace-normal font-medium">
                     {t.name}
                     {t.notes && <div className="text-xs text-muted-foreground">{t.notes}</div>}
@@ -356,14 +298,8 @@ export function AgreementTemplatesSection({ data, onChanged, fetcher = (...a) =>
                   </TableCell>
                   <TableCell>{t.active ? "In use" : "Retired"}</TableCell>
                   <TableCell className="text-xs tabular-nums">{when(t.createdAt)}</TableCell>
-                  <TableCell>
-                    {t.active ? (
-                      <Button size="sm" variant="outline" className="h-7" onClick={() => void retire(t.id)} data-retire-template={t.id}>
-                        Retire
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
+                  <TableCell className="w-12 py-1 text-right" data-actions-cell>
+                    <RowActions name={t.name} actions={[t.active && { label: "Retire", destructive: true, onSelect: () => void retire(t.id), attrs: { "data-retire-template": t.id } }]} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -371,9 +307,9 @@ export function AgreementTemplatesSection({ data, onChanged, fetcher = (...a) =>
           </Table>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground" data-no-templates>
-          No templates yet. Upload your firm&apos;s program agreement so apps can sign it.
-        </p>
+        <div className="rounded-lg border px-4 py-6" data-no-templates>
+          <EmptyState title="Upload your first agreement template" body="Upload your firm's program agreement so apps can sign it by e-signature." action={uploadButton("empty")} />
+        </div>
       )}
       <UploadTemplateSheet licences={data.licences} open={uploading} onClose={() => setUploading(false)} onDone={() => onChanged?.()} fetcher={fetcher} />
     </section>

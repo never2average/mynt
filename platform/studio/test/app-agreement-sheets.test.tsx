@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { check, choose, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 import type { Session } from "@/lib/session-store";
 import { fromAgreements, fromCustomers } from "@/lib/app-panel";
 
@@ -69,35 +71,48 @@ const post = (route: { POST: (r: Request, p: { params: Promise<{ appId: string }
   route.POST(new Request(`http://localhost:3000/api/apps/${app}/x`, { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ appId: app }) });
 
 describe("Propose agreement", () => {
-  it("picks the counterparty from the sponsors of the app's products, and a program covers only what it sponsors", () => {
+  it("picks the counterparty from the sponsors of the app's products, and a program covers only what it sponsors", async () => {
     const sent: unknown[] = [];
-    render(<sheets.ProposeAgreementView data={AGREEMENTS} onSubmit={(p) => sent.push(p)} />);
-    const options = [...document.querySelectorAll("[data-agreement-counterparty] option")].map((o) => o.textContent);
+    const fetcher = (async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), new Response(JSON.stringify({ ok: true, message: "Agreement proposed." }), { status: 200 }))) as unknown as typeof fetch;
+    render(<sheets.ProposeAgreementSheet appId={APP} data={AGREEMENTS} open onClose={() => undefined} onDone={() => undefined} fetcher={fetcher} />);
+    const options = [...document.querySelectorAll("[data-form-field=target] select option")].map((o) => o.textContent);
     expect(options).toEqual(["Lead Bank (sponsors Card)", "Harbor Bank (sponsors Savings)"]);
-    expect([...document.querySelectorAll("[data-agreement-product]")].map((e) => e.getAttribute("data-agreement-product"))).toEqual(["p1"]);
-    const submit = document.querySelector("[data-propose-agreement-submit]") as HTMLButtonElement;
+    const products = () => [...document.querySelectorAll("[data-form-field=products] [data-option]")].map((e) => e.getAttribute("data-option"));
+    expect(products()).toEqual(["p1"]);
+    // The one Propose agreement drawer: titled as its button, the primary never disabled.
+    expect(document.querySelector("[data-form-drawer=propose-agreement] [data-slot=sheet-title]")!.textContent).toBe("Propose agreement");
+    const submit = document.querySelector("[data-sheet-submit]") as HTMLButtonElement;
     expect(submit.textContent).toBe("Propose agreement");
-    expect(submit.disabled).toBe(true); // no terms yet
-    fireEvent.change(document.querySelector("[data-agreement-terms]")!, { target: { value: "Lead Bank's card program, standard terms" } });
-    fireEvent.change(document.querySelector("[data-agreement-document]")!, { target: { value: "https://docs.example.com/p.pdf" } });
-    fireEvent.change(document.querySelector("[data-agreement-from]")!, { target: { value: "2026-12-01" } });
-    // The scope is required: a labelled checkbox group, at least one ticked.
-    expect([...document.querySelectorAll("[data-propose-scopes] label")].map((l) => l.textContent)).toEqual(["Technology", "Manpower", "Financial regulatory operations"]);
-    expect(submit.disabled).toBe(true);
-    fireEvent.click(document.querySelector('[data-propose-scope="manpower"]')!);
     expect(submit.disabled).toBe(false);
-    fireEvent.click(submit);
+    // Nothing filled in: each error on its field, nothing sent.
+    await submitDrawer();
+    expect(sent).toEqual([]);
+    expect(fieldError("scopes")).toBe("Choose what the agreement covers: at least one.");
+    expect(fieldError("products")).toBe("A program agreement covers at least one product.");
+    expect(fieldError("terms")).toBe("Summarise the terms, in 10 characters or more.");
+    await fill("terms", "Lead Bank's card program, standard terms");
+    await fill("document", "https://docs.example.com/p.pdf");
+    await fill("from", "2026-12-01");
+    // The scope is required: a labelled checkbox group, at least one ticked.
+    expect([...document.querySelectorAll("[data-form-field=scopes] [data-option]")].map((l) => l.textContent)).toEqual(["Technology", "Manpower", "Financial regulatory operations"]);
+    await check("scopes", "manpower");
+    await check("products", "p1");
+    await submitDrawer();
     expect(sent).toEqual([{ counterparty_entity_id: SPONSOR, kind: "program", scopes: ["manpower"], products: ["p1"], terms_summary: "Lead Bank's card program, standard terms", document_url: "https://docs.example.com/p.pdf", effective_from: "2026-12-01" }]);
-    // Another sponsor: its products only.
-    fireEvent.change(document.querySelector("[data-agreement-counterparty]")!, { target: { value: OTHER_SPONSOR } });
-    expect([...document.querySelectorAll("[data-agreement-product]")].map((e) => e.getAttribute("data-agreement-product"))).toEqual(["p2"]);
+  });
+
+  it("another sponsor offers its own products only", async () => {
+    render(<sheets.ProposeAgreementSheet appId={APP} data={AGREEMENTS} open onClose={() => undefined} onDone={() => undefined} />);
+    await choose("target", OTHER_SPONSOR);
+    expect([...document.querySelectorAll("[data-form-field=products] [data-option]")].map((e) => e.getAttribute("data-option"))).toEqual(["p2"]);
   });
 
   it("says so when no product has a sponsor", () => {
-    expect(renderToStaticMarkup(<sheets.ProposeAgreementView data={{ sponsors: [], products: AGREEMENTS.products }} onSubmit={() => undefined} />)).toContain("data-no-sponsors");
+    render(<sheets.ProposeAgreementSheet appId={APP} data={{ sponsors: [], products: AGREEMENTS.products }} open onClose={() => undefined} onDone={() => undefined} />);
+    expect(document.querySelector("[data-no-sponsors]")).not.toBeNull();
   });
 
-  it("the sheet posts to this app's route and shows Mynt's refusal in its words", async () => {
+  it("the drawer posts to this app's route and shows Mynt's refusal in its words", async () => {
     const requests: { url: string; body: unknown }[] = [];
     let reply: { status: number; body: unknown } = { status: 422, body: { error: "mynt_refused", message: "Lead Bank doesn't sponsor 'p2'" } };
     const fetcher = (async (url: string, init: RequestInit) => {
@@ -108,16 +123,16 @@ describe("Propose agreement", () => {
     render(<sheets.ProposeAgreementSheet appId={APP} data={AGREEMENTS} open onClose={() => undefined} onDone={() => done++} fetcher={fetcher} />);
     await act(async () => undefined);
     expect(screen.getByRole("heading", { name: "Propose agreement" })).toBeTruthy();
-    fireEvent.change(document.querySelector("[data-agreement-terms]")!, { target: { value: "Lead Bank's card program" } });
-    fireEvent.click(document.querySelector('[data-propose-scope="technology"]')!);
-    await act(async () => void fireEvent.click(document.querySelector("[data-propose-agreement-submit]")!));
+    await fill("terms", "Lead Bank's card program");
+    await check("scopes", "technology");
+    await check("products", "p1");
+    await submitDrawer();
     expect(requests[0].url).toBe(`/api/apps/${APP}/agreements`);
     expect((requests[0].body as { scopes: string[] }).scopes).toEqual(["technology"]);
-    expect(document.querySelector("[data-agreement-error]")?.textContent).toBe("Lead Bank doesn't sponsor 'p2'");
+    expect(document.querySelector("[data-sheet-error]")?.textContent).toBe("Lead Bank doesn't sponsor 'p2'");
     expect(done).toBe(0);
     reply = { status: 200, body: { ok: true, message: "Agreement proposed." } };
-    await act(async () => void fireEvent.click(document.querySelector("[data-propose-agreement-submit]")!));
-    expect(document.querySelector("[data-agreement-result]")?.textContent).toBe("Agreement proposed.");
+    await submitDrawer();
     expect(done).toBe(1);
   });
 
@@ -232,9 +247,9 @@ describe("Agreements tab: each row's labelled actions", () => {
     const { ProgramCoverage } = sheets;
     render(<ProgramCoverage appId={APP} coverage={coverage} canPropose sheetData={AGREEMENTS} />);
     await act(async () => void fireEvent.click(document.querySelector(`[data-propose-for="p1/${SPONSOR}"]`)!));
-    expect((document.querySelector("[data-agreement-counterparty]") as HTMLSelectElement).value).toBe(SPONSOR);
-    expect((document.querySelector('[data-agreement-product="p1"]') as HTMLInputElement).checked).toBe(true);
-    expect((document.querySelector("[data-agreement-kind]") as HTMLSelectElement).value).toBe("program");
+    expect((document.querySelector("[data-form-field=target] select") as HTMLSelectElement).value).toBe(SPONSOR);
+    expect(document.querySelector('[data-form-field=products] [data-option="p1"] button')!.getAttribute("data-state")).toBe("checked");
+    expect(document.querySelector('[data-form-field=kind] [data-option="program"] button')!.getAttribute("data-state")).toBe("checked");
   });
 
   it("Sign and End agreement each open a sheet that says what it does and posts to this app's agreement route", async () => {

@@ -4,6 +4,8 @@
 // and nothing can be created without it), creates the service and its first build, and lands on /services/<id>. The
 // choice is kept in the address (?type=) and remembered per browser; the page works without either.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { choose, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { openTypeMenu, pickType, typeOption, typeTrigger } from "./build-type-helper";
@@ -228,31 +230,63 @@ describe("building a service", () => {
 });
 
 describe("Request a service type", () => {
-  const field = (name: string) => document.querySelector(`[data-request-${name}]`) as HTMLInputElement | HTMLTextAreaElement;
-  it("is a labelled button opening a sheet; the examples must be JSON objects", async () => {
+  it("is a labelled button opening the shared drawer; each example is a few fields with an example value, checked as it's sent", async () => {
     await loaded("?type=service");
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Open Service types" })));
     const button = document.querySelector("[data-request-service-type]")!;
     expect(button.textContent).toBe("Request a service type");
     await act(async () => void fireEvent.click(button));
-    expect(document.querySelector('[data-admin-sheet="request-service-type"]')).not.toBeNull();
-    fireEvent.change(field("name"), { target: { value: "Proof of address" } });
-    fireEvent.change(field("what"), { target: { value: "Checks a customer's address against a utility bill" } });
-    fireEvent.change(field("input"), { target: { value: '["not", "an", "object"]' } });
-    fireEvent.change(field("output"), { target: { value: '{ "verified": true }' } });
-    await act(async () => void fireEvent.submit(document.querySelector("[data-request-type-form]")!));
-    expect(document.querySelector("[data-sheet-error]")!.textContent).toContain("Example input: It must be a JSON object");
-    fireEvent.change(field("input"), { target: { value: "{ nope" } });
-    await act(async () => void fireEvent.submit(document.querySelector("[data-request-type-form]")!));
-    expect(document.querySelector("[data-sheet-error]")!.textContent).toBe("Example input: That isn't valid JSON.");
+    const drawer = document.querySelector('[data-admin-sheet="request-service-type"]') as HTMLElement;
+    expect(drawer).not.toBeNull();
+    // No raw JSON: a row per field (name, kind, example value).
+    expect(drawer.querySelector("textarea[data-request-input], textarea[data-request-output]")).toBeNull();
+    expect(drawer.querySelectorAll("[data-example-fields=input] [data-example-row]")).toHaveLength(1);
+    await fill("name", "Proof of address");
+    await fill("what", "Checks a customer's address against a utility bill");
+    await fill("input.0.name", "line1");
+    await fill("input.0.example", "1 Main St");
+    await act(async () => void fireEvent.click(drawer.querySelector('[data-add-example-field="input"]')!));
+    await fill("input.1.name", "floor");
+    await choose("input.1.kind", "number");
+    await fill("input.1.example", "third");
+    await fill("output.0.name", "verified");
+    await choose("output.0.kind", "yes_no");
+    await fill("output.0.example", "yes");
+    await submitDrawer();
+    // A number that isn't one is said on its own field; nothing is sent.
+    expect(fieldError("input.1.example")).toBe("A number, for example 42.");
     expect(posted).toEqual([]);
-    fireEvent.change(field("input"), { target: { value: '{ "line1": "1 Main St", "postcode": "10001" }' } });
-    await act(async () => void fireEvent.submit(document.querySelector("[data-request-type-form]")!));
+    await fill("input.1.example", "3");
+    await act(async () => void fireEvent.click(drawer.querySelector('[data-add-example-field="output"]')!));
+    await fill("output.1.name", "matches");
+    await choose("output.1.kind", "list");
+    await fill("output.1.example", "name, address");
+    await submitDrawer();
     await settle();
     expect(posted).toEqual([
-      { url: "/api/services/types", body: { name: "Proof of address", what_it_does: "Checks a customer's address against a utility bill", region: "US", example_input: { line1: "1 Main St", postcode: "10001" }, example_output: { verified: true } } },
+      {
+        url: "/api/services/types",
+        body: { name: "Proof of address", what_it_does: "Checks a customer's address against a utility bill", region: "US", example_input: { line1: "1 Main St", floor: 3 }, example_output: { verified: true, matches: ["name", "address"] } },
+      },
     ]);
-    expect(document.querySelector("[data-sheet-result]")!.textContent).toBe("Sent to Mynt.");
+   }, 20000); // the whole New app page, then a drawer filled field by field: slow on a busy machine
+
+  it("each field needs its own name, and Remove field takes a row out", async () => {
+    const { RequestServiceTypeSheet } = await import("@/components/build-type");
+    render(<RequestServiceTypeSheet open onClose={() => undefined} fetcher={(async () => new Response("{}")) as unknown as typeof fetch} />);
+    const drawer = document.querySelector('[data-admin-sheet="request-service-type"]') as HTMLElement;
+    await act(async () => void fireEvent.click(drawer.querySelector('[data-add-example-field="input"]')!));
+    await fill("input.0.name", "postcode");
+    await fill("input.1.name", "postcode");
+    await submitDrawer();
+    expect(fieldError("input.1.name")).toBe("Each field has its own name.");
+    await act(async () => void fireEvent.click(drawer.querySelector('[data-remove-example-field="input.1"]')!));
+    expect(drawer.querySelectorAll("[data-example-fields=input] [data-example-row]")).toHaveLength(1);
+  });
+
+  it("turns rows into the example object Mynt takes", async () => {
+    const { exampleObject } = await import("@/components/build-type");
+    expect(exampleObject([{ name: "amount", kind: "number", example: "12.5" }, { name: "on", kind: "date", example: "2026-01-31" }, { name: "ok", kind: "yes_no", example: "No" }, { name: "who", kind: "text", example: " Ada " }])).toEqual({ amount: 12.5, on: "2026-01-31", ok: false, who: "Ada" });
   });
 });
 

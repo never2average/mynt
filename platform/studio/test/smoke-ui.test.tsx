@@ -3,6 +3,8 @@
 // workspace step, Settings with no workspace, Ask AI's errors and the signed-out page.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -80,18 +82,19 @@ describe("who sees which page", () => {
 });
 
 describe("the first-run workspace step", () => {
-  it("names a workspace and creates it; Mynt's refusal is shown", async () => {
+  it("names a workspace in the shared Create workspace drawer and creates it; Mynt's refusal is shown on the name", async () => {
     const names: string[] = [];
     render(<CreateWorkspace onCreate={async (n) => (names.push(n), names.length === 1 ? "That name is taken" : null)} />);
-    const input = screen.getByLabelText("Workspace name");
-    const button = screen.getByRole("button", { name: "Create workspace" }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    fireEvent.change(input, { target: { value: "  Acme Labs " } });
-    await act(async () => {
-      fireEvent.click(button);
-    });
+    await act(async () => void fireEvent.click(document.querySelector("[data-create-workspace]")!));
+    expect(document.querySelector("[data-form-drawer=create-workspace] [data-slot=sheet-title]")!.textContent).toBe("Create workspace");
+    // Never disabled: an empty name is said on the field.
+    await submitDrawer();
+    expect(names).toEqual([]);
+    expect(fieldError("name")).toBe("Name the workspace.");
+    await fill("name", "  Acme Labs ");
+    await submitDrawer();
     expect(names).toEqual(["Acme Labs"]);
-    expect(screen.getByRole("alert").textContent).toBe("That name is taken");
+    expect(fieldError("name")).toBe("That name is taken");
   });
 
   it("is a page of its own, centred, in a panel with the dashboard's section heading", () => {
@@ -100,6 +103,7 @@ describe("the first-run workspace step", () => {
     expect(html).toMatch(/class="flex flex-1 flex-col items-center justify-center[^"]*" data-gate="workspace"/);
     expect(html).toContain("data-panel");
     expect(html).toMatch(/<h2 [^>]*class="text-sm font-semibold"[^>]*>Create your workspace<\/h2>/);
+    expect(html).toMatch(/data-create-workspace[^>]*>[\s\S]*?Create workspace<\/button>/);
     expect(renderToStaticMarkup(<DeveloperGate />)).toMatch(/<h2 class="text-sm font-semibold">/);
   });
 });

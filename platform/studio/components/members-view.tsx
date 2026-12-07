@@ -13,13 +13,13 @@ import { ChevronDown, Download, Mail, Trash2, UserPlus } from "lucide-react"
 import { KpiRow } from "@/components/charts"
 import { Panel } from "@/components/dashboard-panels"
 import { FiltersPopover } from "@/components/filter-controls"
+import { EmptyState } from "@/components/admin-kit"
+import { InviteMemberDrawer } from "@/components/invite-member-drawer"
 import { ListLayout, matches, usePaged } from "@/components/list-layout"
 import { downloadCsv } from "@/components/licences-view"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toCsv } from "@/lib/compliance"
 import type { Kpi } from "@/lib/dashboard-visual"
@@ -71,62 +71,32 @@ export function RoleSelect({ value, onChange, label, disabled = false }: { value
   )
 }
 
-/** Invite member: the tab's call to action, and the dialog it opens. Owners and admins only (disabled for everyone else). */
-export function InviteMember({ onInvite, disabled = false }: { workspace?: Workspace; onInvite: MembersActions["invite"]; disabled?: boolean }) {
+const ROLE_HELP: Record<AssignableRole, string> = {
+  admin: "Manages the workspace's members and apps",
+  member: "Builds the workspace's apps",
+}
+export const INVITE_ROLE_OPTIONS = ASSIGNABLE_ROLES.map((r) => ({ value: r, label: roleName(r), description: ROLE_HELP[r] }))
+
+/** Invite member: the tab's call to action, and the shared Invite member drawer it opens (components/invite-member-drawer.tsx,
+ * the same as the platform admin's). Owners and admins only (disabled for everyone else). */
+export function InviteMember({ workspace, onInvite, disabled = false }: { workspace?: Workspace; onInvite: MembersActions["invite"]; disabled?: boolean }) {
   const [open, setOpen] = useState(false)
-  const [email, setEmail] = useState("")
-  const [role, setRole] = useState<AssignableRole>("member")
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
   return (
     <>
-      <Button onClick={() => setOpen(true)} disabled={disabled} data-invite-member>
+      <Button onClick={() => setOpen(true)} disabled={disabled} title={disabled ? "Only the workspace's owners and admins invite members" : undefined} data-invite-member>
         <UserPlus />
         Invite member
       </Button>
-      {!disabled && (
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
-            <DialogHeader>
-              <DialogTitle>Invite member</DialogTitle>
-            </DialogHeader>
-            <form
-              data-invite-form
-              className="flex flex-col gap-3"
-              onSubmit={async (e) => {
-                e.preventDefault()
-                if (busy) return
-                setBusy(true)
-                const failed = await onInvite(email, role)
-                setBusy(false)
-                setError(failed)
-                if (!failed) {
-                  setEmail("")
-                  setOpen(false)
-                }
-              }}
-            >
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" aria-label="Email" required />
-              <div className="flex items-center gap-2 text-sm">
-                <span className="text-muted-foreground">Role</span>
-                <RoleSelect value={role} onChange={setRole} label="Role" />
-              </div>
-              {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-              <DialogFooter>
-                <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={busy || !email.trim()}>
-                  Send invite
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+      {!disabled && open && (
+        <InviteMemberDrawer
+          description={`Invites someone to ${workspace?.name ?? "this workspace"}: they can sign in to Mynt and accept the invitation, which then shows under Invitations until they do.`}
+          roles={{ mode: "one", options: INVITE_ROLE_OPTIONS, initial: "member", label: "Role in this workspace" }}
+          send={async (email, [role]) => {
+            const failed = await onInvite(email, role as AssignableRole)
+            return failed ? { ok: false, message: failed } : { ok: true }
+          }}
+          onClose={() => setOpen(false)}
+        />
       )}
     </>
   )
@@ -254,7 +224,7 @@ export function MembersTab({ workspace, data, actions }: { workspace: Workspace;
             ) : (
               <TableRow>
                 <TableCell colSpan={5} className="py-10 text-center text-muted-foreground">
-                  {data.members.length ? "No member matches the search." : "No members yet."}
+                  {data.members.length ? "No results found" : "No members yet."}
                 </TableCell>
               </TableRow>
             )}
@@ -342,8 +312,8 @@ export function InvitationsTab({ workspace, data, actions }: { workspace: Worksp
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={4} className="py-10 text-center text-muted-foreground">
-                  {data.invites.length ? "No invitation matches the search." : "No pending invitations."}
+                <TableCell colSpan={4} className="py-10 text-center whitespace-normal text-muted-foreground" data-empty-row>
+                  {data.invites.length ? "No results found" : <EmptyState title="Invite your first member" body="Someone you invite can sign in to Mynt and join this workspace; their invitation waits here until they accept it." action={<InviteMember workspace={workspace} onInvite={actions.invite} />} />}
                 </TableCell>
               </TableRow>
             )}

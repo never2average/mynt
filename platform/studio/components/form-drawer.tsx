@@ -22,7 +22,7 @@
 // - Every time the drawer opens, its fields start from their defaults.
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { Loader2 } from "lucide-react"
+import { Loader2, Upload } from "lucide-react"
 import { Controller, FormProvider, useForm, useFormContext, type FieldValues, type Path, type UseFormReturn } from "react-hook-form"
 import { toast } from "sonner"
 import type { z } from "zod"
@@ -151,9 +151,9 @@ export function useLeaveGuard(dirty: boolean) {
 // ---- posting ----
 
 /** What a drawer's submit came to. ok: added (`key` is the new row's key in the list behind; `visible: false` when the
- * list won't show it; `view` opens it). Not ok: Mynt's refusal, on the field it names (`field`) or above the form. */
+ * list won't show it; `view` opens it; `keepOpen` when the drawer has something to show once, such as a secret). Not ok: Mynt's refusal, on the field it names (`field`) or above the form. */
 export type Outcome =
-  | { ok: true; message?: string; key?: string | null; visible?: boolean; view?: { label: string; href?: string; onView?: () => void } | null; data?: Record<string, unknown> | null }
+  | { ok: true; message?: string; key?: string | null; visible?: boolean; keepOpen?: boolean; view?: { label: string; href?: string; onView?: () => void } | null; data?: Record<string, unknown> | null }
   | { ok: false; message: string; field?: string | null; data?: Record<string, unknown> | null }
 
 export const UNREACHABLE = "Couldn't reach Mynt. Please try again."
@@ -269,7 +269,7 @@ export function FormDrawer<S extends z.ZodType<FieldValues, FieldValues>>(props:
     // Whether the new row shows in the list behind: as the caller knows it, or as the refreshed list shows it.
     if (out.ok) {
       onAdded?.(out, values)
-      if (out.visible === undefined && out.key && !another) out = { ...out, visible: await rowAppears(out.key) }
+      if (out.visible === undefined && out.key && !another && !out.keepOpen) out = { ...out, visible: await rowAppears(out.key) }
     }
     busy.current = false
     setSaving(false)
@@ -302,10 +302,10 @@ export function FormDrawer<S extends z.ZodType<FieldValues, FieldValues>>(props:
       setTimeout(focusFirst, 0)
       return
     }
-    if (out.visible === false) {
+    if (out.visible === false || out.keepOpen) {
       form.reset(defaultValues as never)
       const said = out.message ?? `${words}.`
-      setSaved({ message: out.view ? said : `${said} It isn't in the list on this page: a search, a filter or the list's paging hides it.`, view })
+      setSaved({ message: out.view || out.keepOpen ? said : `${said} It isn't in the list on this page: a search, a filter or the list's paging hides it.`, view })
       return
     }
     showToast()
@@ -600,3 +600,54 @@ export function CheckboxGroupField({ options, name, label, optional, description
 
 /** The `send` for a drawer whose list may hide the new row (a search, a filter): visible says whether it shows. */
 export const shown = (out: Outcome, visible: boolean): Outcome => (out.ok ? { ...out, visible } : out)
+
+const bytesWords = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} bytes`)
+
+/** A file, dropped on the zone or chosen: a form field (its value is the File). Checked when the form is sent (its
+ * schema), never by a disabled button. */
+export function FileField({ name, label, accept, description, optional }: { name: string; label: string; accept?: string; description?: React.ReactNode; optional?: boolean }) {
+  const { control } = useFormContext()
+  const input = useRef<HTMLInputElement>(null)
+  const [over, setOver] = useState(false)
+  return (
+    <FormField name={name} label={label} description={description} optional={optional}>
+      {({ id, invalid, describedBy }) => (
+        <Controller
+          control={control}
+          name={name}
+          render={({ field }) => {
+            const file = field.value as File | null
+            const pick = (f: File | null | undefined) => {
+              if (!f) return
+              field.onChange(f)
+              field.onBlur()
+            }
+            return (
+              <div
+                className={cn("flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center text-sm", over && "border-primary bg-muted", invalid && "border-destructive")}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setOver(true)
+                }}
+                onDragLeave={() => setOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setOver(false)
+                  pick(e.dataTransfer.files?.[0])
+                }}
+                data-drop-zone
+              >
+                <Upload className="size-5 text-muted-foreground" aria-hidden />
+                <span data-chosen-file>{file ? `${file.name} · ${bytesWords(file.size)}` : "Drag a file here, or choose one"}</span>
+                <Button id={id} ref={field.ref} type="button" variant="outline" size="sm" onClick={() => input.current?.click()} aria-invalid={invalid || undefined} aria-describedby={describedBy} data-choose-file>
+                  Choose file
+                </Button>
+                <input ref={input} type="file" className="sr-only" tabIndex={-1} accept={accept} onChange={(e) => pick(e.target.files?.[0])} aria-label="File to upload" data-field={name} />
+              </div>
+            )
+          }}
+        />
+      )}
+    </FormField>
+  )
+}

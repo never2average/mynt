@@ -3,7 +3,8 @@
 // What stands in for a page the user can't use yet. DeveloperGate: the studio is for developers
 // (one message and who to ask, nothing else on the page); liquidity providers keep the dashboard's investor view
 // and Earn. CreateWorkspace: a developer with no workspace on Mynt yet (they skipped choosing or
-// creating one when signing in) names one here first, in a panel centred on the page;
+// creating one when signing in) creates one here first: a panel centred on the page whose button opens the shared
+// Create workspace drawer (components/create-workspace-drawer.tsx);
 // create_workspace makes it. DeveloperOnly:
 // header controls only developers get (GitHub, the wallet, New app). Which page is open to whom:
 // pageGateFor.
@@ -11,7 +12,8 @@ import { useState } from "react"
 
 import { Panel, Section } from "@/components/dashboard-panels"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Plus } from "lucide-react"
+import { CreateWorkspaceDrawer } from "@/components/create-workspace-drawer"
 import { useStudioAccess, type StudioAccess } from "@/lib/use-liquidity-access"
 
 export const FOR_DEVELOPERS = "Mynt Studio is for developers"
@@ -54,37 +56,21 @@ export function DeveloperGate() {
 }
 
 export function CreateWorkspace({ onCreate }: { onCreate: (name: string) => Promise<string | null> }) {
-  const [name, setName] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
   return (
     <div className="flex flex-1 flex-col items-center justify-center p-4 lg:p-6" data-gate="workspace">
       <Panel id="create-workspace" className="w-full max-w-sm">
         <Section id="create-workspace" title="Create your workspace">
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={async (e) => {
-              e.preventDefault()
-              if (busy || !name.trim()) return
-              setBusy(true)
-              setError(null)
-              const failed = await onCreate(name.trim())
-              setBusy(false)
-              if (failed) setError(failed)
-            }}
-          >
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Acme Labs" aria-label="Workspace name" maxLength={80} autoFocus />
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-            <Button type="submit" disabled={busy || !name.trim()}>
-              {busy ? "Creating…" : "Create workspace"}
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-sm text-muted-foreground">Your apps, members and products live in a workspace. Name your first one to start building.</p>
+            <Button onClick={() => setOpen(true)} data-create-workspace>
+              <Plus />
+              Create workspace
             </Button>
-          </form>
+          </div>
         </Section>
       </Panel>
+      {open && <CreateWorkspaceDrawer onCreate={onCreate} onClose={() => setOpen(false)} />}
     </div>
   )
 }

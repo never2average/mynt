@@ -15,8 +15,9 @@
 // Add audit requirement (a licence provider, an open program agreement) opens the sheet that
 // sets an oversight audit (components/agreement-audits-view.tsx). Server-renderable for the tests.
 import { useMemo, useState } from "react"
-import { ClipboardList, Download, FilePlus2, FileSearch, Tags } from "lucide-react"
+import { Download, FilePlus2, Tags } from "lucide-react"
 
+import { EmptyState, NO_RESULTS, RowActions, type RowActionList } from "@/components/admin-kit"
 import { SignedCopyLinks, SigningSheet } from "@/components/agreement-esign"
 import { AddRequirementSheet } from "@/components/agreement-audits-view"
 import { ScopeField } from "@/components/agreement-scope-field"
@@ -30,7 +31,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { TemplateRow } from "@/lib/agreement-esign"
-import { AGREEMENT_KIND_LABELS, AGREEMENT_SCOPES, SCOPE_NOT_SET, type AgreementAction, type AgreementScope } from "@/lib/app-panel"
+import { AGREEMENT_ACTION_LABELS, AGREEMENT_KIND_LABELS, AGREEMENT_SCOPES, SCOPE_NOT_SET, type AgreementAction, type AgreementScope } from "@/lib/app-panel"
 import { toCsv } from "@/lib/compliance"
 import { LP_STATUS_FILTERS, rowKey, TAB_KINDS, type LpAgreementRow, type ProposeTarget } from "@/lib/lp-agreements"
 
@@ -250,6 +251,8 @@ export type AgreementsViewProps = {
   // What a tab adds to an agreement's detail (an SLA's Commitments and Breaches) and its actions.
   detailTabs?: (row: LpAgreementRow) => DetailTable[]
   detailActions?: (row: LpAgreementRow) => React.ReactNode
+  // What a tab adds to each row's ⋯ menu (an SLA's Add commitment).
+  rowActions?: (row: LpAgreementRow) => RowActionList
   toolbarExtra?: React.ReactNode
   ctaLabel?: string // the tab's own: Propose agreement, Propose MSA, Propose SLA
 }
@@ -266,6 +269,7 @@ export function LpAgreementsView({
   empty = "No agreements yet. They appear here once either side proposes one: a developer to a firm sponsoring its apps' products, or a licence provider to a workspace building on them.",
   detailTabs,
   detailActions,
+  rowActions,
   toolbarExtra = null,
   ctaLabel = "Propose agreement",
 }: AgreementsViewProps) {
@@ -286,6 +290,12 @@ export function LpAgreementsView({
     setF({ ...f, ...patch })
     setPage(1)
   }
+  const proposeButton = (where: "cta" | "empty") => (
+    <Button onClick={() => setProposing(true)} data-propose-agreement={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <FilePlus2 />
+      {ctaLabel}
+    </Button>
+  )
   const act = (row: LpAgreementRow) => (action: AgreementAction) => {
     setReviewing(null)
     if (action === "sign" && row.esign?.byEsign) setSigning(row.id)
@@ -316,12 +326,7 @@ export function LpAgreementsView({
           Export CSV
         </Button>
         {toolbarExtra}
-        {targets.length > 0 && (
-          <Button onClick={() => setProposing(true)} data-propose-agreement>
-            <FilePlus2 />
-            {ctaLabel}
-          </Button>
-        )}
+        {targets.length > 0 && proposeButton("cta")}
       </div>
       <div className="min-h-64 flex-1 overflow-auto rounded-lg border" data-table-view>
         <Table>
@@ -335,7 +340,9 @@ export function LpAgreementsView({
               <TableHead>Status</TableHead>
               <TableHead>Effective</TableHead>
               <TableHead>Document</TableHead>
-              <TableHead>Actions</TableHead>
+              <TableHead className="w-12">
+                <span className="sr-only">Actions</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -358,36 +365,34 @@ export function LpAgreementsView({
                   </TableCell>
                   <TableCell className="text-xs whitespace-nowrap tabular-nums">{dates(r.from, r.to)}</TableCell>
                   <TableCell onClick={(e) => e.stopPropagation()}>
-                    {r.documentUrl ? (
-                      <a href={r.documentUrl} target="_blank" rel="noopener noreferrer" className="text-xs underline-offset-4 hover:underline" data-lp-document={r.id}>
-                        Document
-                      </a>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">None</span>
-                    )}
-                  </TableCell>
-                  <TableCell onClick={(e) => e.stopPropagation()}>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Button size="sm" variant="outline" className="h-7" onClick={() => setReviewing(r)} data-review={r.id}>
-                        <FileSearch />
-                        Review agreement
-                      </Button>
-                      <AgreementActionButtons id={r.id} actions={r.actions} onAction={act(r)} />
-                      <SignedCopyLinks agreementId={r.id} esign={r.esign} />
-                      {auditRequirements && takesAuditRequirements(r) && (
-                        <Button size="sm" variant="outline" className="h-7" onClick={() => setRequiring(r)} data-add-audit-requirement={r.id}>
-                          <ClipboardList />
-                          Add audit requirement
-                        </Button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {r.documentUrl ? (
+                        <a href={r.documentUrl} target="_blank" rel="noopener noreferrer" className="text-xs underline-offset-4 hover:underline" data-lp-document={r.id}>
+                          Document
+                        </a>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">None</span>
                       )}
+                      <SignedCopyLinks agreementId={r.id} esign={r.esign} />
                     </div>
+                  </TableCell>
+                  <TableCell className="w-12 py-1 text-right" onClick={(e) => e.stopPropagation()} data-actions-cell>
+                    <RowActions
+                      name={`${r.kind} with ${otherParty(r)} for ${r.appName}`}
+                      actions={[
+                        { label: "Review agreement", onSelect: () => setReviewing(r), attrs: { "data-review": r.id } },
+                        ...r.actions.map((a) => ({ label: AGREEMENT_ACTION_LABELS[a], onSelect: () => act(r)(a), destructive: a === "end" || a === "withdraw" || a === "decline", attrs: { "data-agreement-action": a } })),
+                        auditRequirements && takesAuditRequirements(r) && { label: "Add audit requirement", onSelect: () => setRequiring(r), attrs: { "data-add-audit-requirement": r.id } },
+                        ...(rowActions?.(r) ?? []),
+                      ]}
+                    />
                   </TableCell>
                 </TableRow>
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={9} className="py-10 text-center text-muted-foreground">
-                  {mine.length ? "No agreements match these filters." : empty}
+                <TableCell colSpan={9} className="py-10 text-center whitespace-normal text-muted-foreground" data-empty-row>
+                  {mine.length ? NO_RESULTS : targets.length ? <EmptyState title={`${ctaLabel.replace(/^Propose /, "Propose your first ")}`} body={empty} action={proposeButton("empty")} /> : empty}
                 </TableCell>
               </TableRow>
             )}
@@ -429,7 +434,7 @@ export function LpAgreementsView({
         onDone={onChanged}
         fetcher={fetcher}
       />
-      {targets.length > 0 && <ProposeSheet targets={targets} kinds={kinds} templates={templates} open={proposing} onClose={() => setProposing(false)} onDone={onChanged} fetcher={fetcher} />}
+      {targets.length > 0 && <ProposeSheet title={ctaLabel} targets={targets} kinds={kinds} templates={templates} open={proposing} onClose={() => setProposing(false)} onDone={onChanged} fetcher={fetcher} />}
     </div>
   )
 }

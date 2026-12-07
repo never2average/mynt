@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fieldError, fill, pickRadio, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "@/lib/session-store";
 import { filterOfferings, filtersFromSearch, fromOfferings, marketplaceCsv, marketplaceHref, NO_MARKETPLACE_FILTERS } from "@/lib/marketplace";
@@ -326,20 +328,23 @@ describe("A service in testing, by the id its builder gave", () => {
     expect(m.testingHref(TESTING_ID, "app-1")).toBe(`/marketplace?app=app-1&offering=${TESTING_ID}`);
   });
 
-  it("Add a service in testing is a labelled button opening a sheet that takes the offering id", async () => {
+  it("Add a service in testing: another builder's service by the offering id it was given, checked when it's sent", async () => {
     const { AddTestingSheet } = await import("@/components/marketplace-view");
     const went: string[] = [];
-    render(<AddTestingSheet open onClose={() => undefined} navigate={(h) => void went.push(h)} />);
+    const fetcher = (async () => new Response(JSON.stringify({ supported: true, services: [] }), { status: 200 })) as unknown as typeof fetch;
+    render(<AddTestingSheet open onClose={() => undefined} navigate={(h) => void went.push(h)} fetcher={fetcher} />);
     const sheet = document.querySelector('[data-admin-sheet="add-testing"]') as HTMLElement;
     expect(sheet.textContent).toContain("in the sandbox only");
-    const show = sheet.querySelector("[data-testing-show]") as HTMLButtonElement;
+    const show = sheet.querySelector("[data-sheet-submit]") as HTMLButtonElement;
     expect(show.textContent).toBe("Show this service");
-    expect(show.disabled).toBe(true);
-    fireEvent.change(sheet.querySelector("[data-testing-id]")!, { target: { value: "nope" } });
-    expect(sheet.textContent).toContain("That isn't an offering id");
-    fireEvent.change(sheet.querySelector("[data-testing-id]")!, { target: { value: TESTING_ID } });
-    fireEvent.click(sheet.querySelector("[data-testing-show]")!);
-    expect(went).toEqual([`/marketplace?offering=${TESTING_ID}`]);
+    expect(show.disabled).toBe(false);
+    await pickRadio("whose", "other");
+    await fill("id", "nope");
+    await submitDrawer();
+    expect(fieldError("id")).toContain("That isn't an offering id");
+    await fill("id", TESTING_ID);
+    await submitDrawer();
+    await waitFor(() => expect(went).toEqual([`/marketplace?offering=${TESTING_ID}`]));
   });
 
   it("the list marks it In testing: sandbox only, and its details say so", async () => {

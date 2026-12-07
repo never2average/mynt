@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Tab, TabList } from "@/components/ui/tabs";
 import type { SlaList } from "@/lib/agreement-slas";
 import { LICENCES_TAB_LABELS, LICENCES_TABS, licencesHref, type LicencesTab } from "@/lib/licences-tabs";
-import { TAB_KINDS } from "@/lib/lp-agreements";
+import { TAB_KINDS, type LpAgreementRow } from "@/lib/lp-agreements";
 import { useComplianceData, type Loaded } from "@/lib/use-compliance";
 import { useStudioAccess } from "@/lib/use-liquidity-access";
 
@@ -78,6 +78,7 @@ function SlaTab({ state, reload }: { state: Loaded<AgreementsData>; reload: () =
   const { state: slas, reload: reloadSlas } = useComplianceData("/api/agreement-slas", pickSlas);
   const [sheet, setSheet] = useState<SlaSheetMode | null>(null);
   const list = slas.kind === "ready" ? slas.data : { slas: [], canAdd: [] };
+  const addCommitment = (row: LpAgreementRow) => setSheet({ kind: "add", agreementId: row.id, title: `A commitment of the ${row.kind.toLowerCase()} with ${row.side === "app" ? row.counterparty : row.workspace}.` });
   const both = useCallback(() => {
     reload();
     reloadSlas();
@@ -98,12 +99,13 @@ function SlaTab({ state, reload }: { state: Loaded<AgreementsData>; reload: () =
             detailTabs={(row) => slaDetailTabs(list.slas.filter((s) => s.agreementId === row.id), setSheet)}
             detailActions={(row) =>
               list.canAdd.includes(row.id) ? (
-                <Button size="sm" variant="outline" className="h-7" onClick={() => setSheet({ kind: "add", agreementId: row.id, title: `A commitment of the ${row.kind.toLowerCase()} with ${row.side === "app" ? row.counterparty : row.workspace}.` })} data-add-sla={row.id}>
+                <Button size="sm" variant="outline" onClick={() => addCommitment(row)} data-add-sla={row.id}>
                   <FilePlus2 />
                   Add commitment
                 </Button>
               ) : null
             }
+            rowActions={(row) => (list.canAdd.includes(row.id) ? [{ label: "Add commitment", onSelect: () => addCommitment(row), attrs: { "data-add-sla": row.id } }] : [])}
           />
           {slas.kind === "unsupported" && <p className="text-sm text-muted-foreground">SLA commitments and breaches come with Mynt&apos;s next update.</p>}
           <SlaSheet mode={sheet} onClose={() => setSheet(null)} onDone={reloadSlas} />
