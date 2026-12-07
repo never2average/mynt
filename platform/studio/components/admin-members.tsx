@@ -6,9 +6,14 @@
 // a workspace, picked by typing its name) and their role there; it does what that page's Invite member does.
 // Mynt's admin role is never given from here. Server-renderable for the tests.
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useFormContext } from "react-hook-form"
+import { z } from "zod"
 import { UserCog, UserMinus, UserPlus } from "lucide-react"
 
 import { ACTIONS, AdminSheet, AdminTable, Field, fieldClass, RowActions, useAdminAction, useAdminData } from "@/components/admin-kit"
+import { CheckboxGroupField, FormDrawer, RadioField, send, TextField, type Option } from "@/components/form-drawer"
+import { InviteMemberDrawer } from "@/components/invite-member-drawer"
+import { PickerField } from "@/components/search-picker"
 import { StatusDot } from "@/components/promotion-view"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -74,39 +79,20 @@ function WorkspaceRoleSelect({ role, onRole }: { role: WorkspaceMemberRole; onRo
 
 /** Invite member at a firm: an email allowed to sign in with the firm's role(s) picked (keeping any roles they have), then added to it. */
 export function InviteFirmMemberSheet({ firm, open, onClose, onDone, fetcher }: { firm: Pick<Firm, "id" | "name" | "types">; open: boolean; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
-  const { busy, error, result, run, reset } = useAdminAction(fetcher)
+  if (!open) return null
   const options = firmRoleOptions(firm)
-  const [email, setEmail] = useState("")
-  const [roles, setRoles] = useState<string[]>(() => (options.length === 1 ? [options[0].value] : []))
-  useEffect(() => {
-    if (open) reset()
-  }, [open, reset])
-  const clean = email.trim().toLowerCase()
   return (
-    <AdminSheet id="invite-member" open={open} onClose={onClose} title="Invite member" description={`Lets someone sign in to Mynt with the role you pick, and makes them a member of ${firm.name}. Roles they already have are kept. Its members are told.`} error={error} result={result}>
-      <form
-        className="flex flex-col gap-3"
-        data-invite-member-form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (!emailOk(clean) || !roles.length) return
-          const r = await run(firmMembersUrl(firm.id), { action: "invite", email: clean, roles })
-          if (r?.ok) onDone()
-        }}
-      >
-        <Field label="Email" hint={EMAIL_HINT}>
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} required data-member-email />
-        </Field>
-        <RoleChecks options={options} picked={roles} onPicked={setRoles} />
-        <p className="rounded-md bg-muted/50 p-3 text-sm">{SIGN_IN_PREVIEW}</p>
-        <div>
-          <Button type="submit" disabled={busy || !emailOk(clean) || !roles.length} data-invite-member-submit>
-            <UserPlus />
-            {busy ? "Inviting…" : "Invite member"}
-          </Button>
-        </div>
-      </form>
-    </AdminSheet>
+    <InviteMemberDrawer
+      description={`Lets someone sign in to Mynt with the role you pick, and makes them a member of ${firm.name}. Roles they already have are kept. Its members are told.`}
+      roles={{ mode: "many", options, initial: options.length === 1 ? [options[0].value] : [] }}
+      send={async (email, roles) => {
+        const out = await send(firmMembersUrl(firm.id), { action: "invite", email, roles }, { fetcher })
+        return out.ok ? { ...out, key: `invited:${email}` } : out
+      }}
+      note={<p className="rounded-md bg-muted/50 p-3 text-sm">{SIGN_IN_PREVIEW}</p>}
+      onAdded={onDone}
+      onClose={onClose}
+    />
   )
 }
 
@@ -245,39 +231,20 @@ export function FirmMembersTable({ firm, onChanged = () => undefined, fetcher }:
 
 // ---- a workspace's members ----
 
+export const WORKSPACE_ROLE_OPTIONS = WORKSPACE_MEMBER_ROLES.map((r) => ({ value: r, label: WORKSPACE_ROLE_LABELS[r], description: WORKSPACE_ROLE_HELP[r].replace(/^[^(]*\((.*)\)$/, "$1") }))
+
 /** Invite member to a workspace: the same invitation its owners send (and its organization's), with the role picked. */
 export function InviteWorkspaceMemberSheet({ workspace, open, onClose, onDone, fetcher }: { workspace: Pick<AdminWorkspace, "id" | "name">; open: boolean; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
-  const { busy, error, result, run, reset } = useAdminAction(fetcher)
-  const [email, setEmail] = useState("")
-  const [role, setRole] = useState<WorkspaceMemberRole>("member")
-  useEffect(() => {
-    if (open) reset()
-  }, [open, reset])
-  const clean = email.trim().toLowerCase()
+  if (!open) return null
   return (
-    <AdminSheet id="invite-workspace-member" open={open} onClose={onClose} title="Invite member" description={`Invites someone to ${workspace.name}, as its owners do: they can sign in to Mynt and accept the invitation.`} error={error} result={result}>
-      <form
-        className="flex flex-col gap-3"
-        data-invite-workspace-member-form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (!emailOk(clean)) return
-          const r = await run(workspaceMembersUrl(workspace.id), { action: "invite", email: clean, role })
-          if (r?.ok) onDone()
-        }}
-      >
-        <Field label="Email" hint={EMAIL_HINT}>
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} required data-member-email />
-        </Field>
-        <WorkspaceRoleSelect role={role} onRole={setRole} />
-        <div>
-          <Button type="submit" disabled={busy || !emailOk(clean)} data-invite-workspace-member-submit>
-            <UserPlus />
-            {busy ? "Inviting…" : "Invite member"}
-          </Button>
-        </div>
-      </form>
-    </AdminSheet>
+    <InviteMemberDrawer
+      id="invite-workspace-member"
+      description={`Invites someone to ${workspace.name}, as its owners do: they can sign in to Mynt and accept the invitation.`}
+      roles={{ mode: "one", options: WORKSPACE_ROLE_OPTIONS, initial: "member", label: "Role in this workspace" }}
+      send={(email, [role]) => send(workspaceMembersUrl(workspace.id), { action: "invite", email, role }, { fetcher })}
+      onAdded={onDone}
+      onClose={onClose}
+    />
   )
 }
 
@@ -407,101 +374,85 @@ export function WorkspaceMembersTable({ detail, onChanged = () => undefined, fet
 
 type Places = { firms: Firm[]; workspaces: AdminWorkspace[] }
 
-/** Invite person: email, then what they join (a firm or a workspace, found by typing), then their role there. */
+const personSchema = z
+  .object({
+    email: z
+      .string()
+      .trim()
+      .min(1, "Enter their email address.")
+      .refine((v) => emailOk(v), "That isn't an email address.")
+      .transform((v) => v.toLowerCase()),
+    target: z.string().min(1, "Choose the regulated firm or workspace they join."),
+    firmRoles: z.array(z.string()),
+    wsRole: z.string(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.target.startsWith("firm:") && !v.firmRoles.length) ctx.addIssue({ code: "custom", path: ["firmRoles"], message: "Choose at least one role." })
+  })
+
+/** Invite person: email, then what they join (a firm or a workspace, picked from a searchable list), then their role there. */
 export function InvitePersonSheet({ open, onClose, onDone = () => undefined, places, fetcher }: { open: boolean; onClose: () => void; onDone?: () => void; places?: Places | null; fetcher?: typeof fetch }) {
   // The firms and workspaces to pick from: given (tests), or read when the sheet opens.
   const pickFirms = useCallback((b: Record<string, unknown>) => (Array.isArray(b.firms) ? (b.firms as Firm[]) : undefined), [])
   const pickWorkspaces = useCallback((b: Record<string, unknown>) => (Array.isArray(b.workspaces) ? (b.workspaces as AdminWorkspace[]) : undefined), [])
   const firms = useAdminData(open && places === undefined ? "/api/admin/firms" : null, pickFirms)
   const workspaces = useAdminData(open && places === undefined ? "/api/admin/workspaces" : null, pickWorkspaces)
+  if (!open) return null
+  const loading = places === undefined && (firms.state.kind === "loading" || workspaces.state.kind === "loading")
   const known: Places = places ?? { firms: firms.state.kind === "ready" ? firms.state.data : [], workspaces: workspaces.state.kind === "ready" ? workspaces.state.data : [] }
-  const { busy, error, result, run, reset } = useAdminAction(fetcher)
-  const [email, setEmail] = useState("")
-  const [touched, setTouched] = useState(false)
-  const [query, setQuery] = useState("")
-  const [target, setTarget] = useState<JoinTarget | null>(null)
-  const [firmRoles, setFirmRoles] = useState<string[]>([])
-  const [wsRole, setWsRole] = useState<WorkspaceMemberRole>("member")
-  useEffect(() => {
-    if (open) reset()
-  }, [open, reset])
-  const clean = email.trim().toLowerCase()
-  const valid = emailOk(clean)
-  const choices = joinTargets(known.firms, known.workspaces, query).slice(0, 8)
-  const firm = target?.kind === "firm" ? (known.firms.find((f) => f.id === target.id) ?? null) : null
-  const ready = valid && target !== null && (target.kind === "workspace" || firmRoles.length > 0)
-  const choose = (t: JoinTarget) => {
-    setTarget(t)
-    setQuery(t.name)
-    const f = t.kind === "firm" ? known.firms.find((x) => x.id === t.id) : null
-    const opts = f ? firmRoleOptions(f) : []
-    setFirmRoles(opts.length === 1 ? [opts[0].value] : [])
-  }
+  const targets = joinTargets(known.firms, known.workspaces, "")
+  const options: Option[] = targets.map((t) => ({ value: `${t.kind}:${t.id}`, label: t.name, description: t.hint }))
+  const firmOf = (target: string) => (target.startsWith("firm:") ? (known.firms.find((f) => f.id === target.slice(5)) ?? null) : null)
   return (
-    <AdminSheet id="invite-person" open={open} onClose={onClose} title="Invite person" description="Invites someone to a firm or a workspace, as that page's Invite member does. Sign-in is invite-only, so this is what lets them in." error={error} result={result}>
-      <form
-        className="flex flex-col gap-3"
-        data-invite-person-form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          setTouched(true)
-          if (!ready || !target) return
-          const r =
-            target.kind === "firm"
-              ? await run(firmMembersUrl(target.id), { action: "invite", email: clean, roles: firmRoles })
-              : await run(workspaceMembersUrl(target.id), { action: "invite", email: clean, role: wsRole })
-          if (r?.ok) onDone()
-        }}
-      >
-        <Field label="Email" hint={EMAIL_HINT}>
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} onBlur={() => setTouched(true)} maxLength={320} required aria-invalid={touched && !valid} data-person-email />
-        </Field>
-        {touched && !valid && (
-          <p className="text-sm text-destructive" data-email-invalid>
-            That isn&apos;t an email address.
-          </p>
-        )}
-        <Field label="Joins" hint="A regulated firm or a workspace: type part of its name.">
-          <Input
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              setTarget(null)
-            }}
-            maxLength={200}
-            role="combobox"
-            aria-expanded={!target}
-            aria-controls="joins-choices"
-            data-joins-search
-          />
-        </Field>
-        {!target && (
-          <ul id="joins-choices" role="listbox" aria-label="Regulated firms and workspaces" className="flex max-h-56 flex-col overflow-y-auto rounded-md border" data-joins-choices>
-            {choices.length ? (
-              choices.map((t) => (
-                <li key={`${t.kind}:${t.id}`} role="option" aria-selected={false}>
-                  <button type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent" onClick={() => choose(t)} data-join={`${t.kind}:${t.id}`}>
-                    <span className="truncate">{t.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{t.hint}</span>
-                  </button>
-                </li>
-              ))
-            ) : (
-              <li className="px-3 py-2 text-sm text-muted-foreground">No regulated firm or workspace matches.</li>
-            )}
-          </ul>
-        )}
-        {target?.kind === "firm" && firm && <RoleChecks options={firmRoleOptions(firm)} picked={firmRoles} onPicked={setFirmRoles} />}
-        {target?.kind === "workspace" && <WorkspaceRoleSelect role={wsRole} onRole={setWsRole} />}
-        <div>
-          <Button type="submit" disabled={busy || !ready} data-invite-person-submit>
-            <UserPlus />
-            {busy ? "Inviting…" : "Invite person"}
-          </Button>
-        </div>
-      </form>
-    </AdminSheet>
+    <FormDrawer
+      id="invite-person"
+      title="Invite person"
+      description="Invites someone to a firm or a workspace, as that page's Invite member does. Sign-in is invite-only, so this is what lets them in."
+      thing="Person"
+      done="invited"
+      schema={personSchema}
+      defaultValues={{ email: "", target: "", firmRoles: [], wsRole: "member" }}
+      onSubmit={(v) =>
+        v.target.startsWith("firm:")
+          ? send(firmMembersUrl(v.target.slice(5)), { action: "invite", email: v.email, roles: v.firmRoles }, { fetcher })
+          : send(workspaceMembersUrl(v.target.slice(10)), { action: "invite", email: v.email, role: v.wsRole }, { fetcher })
+      }
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      {(form) => {
+        const target = form.watch("target")
+        const firm = firmOf(target)
+        return (
+          <>
+            <TextField name="email" label="Email" type="email" autoComplete="off" description={EMAIL_HINT} maxLength={320} />
+            <JoinsField
+              options={options}
+              loading={loading}
+              onPicked={(t) => {
+                const f = firmOf(t)
+                const opts = f ? firmRoleOptions(f) : []
+                form.setValue("firmRoles", opts.length === 1 ? [opts[0].value] : [])
+              }}
+            />
+            {firm && <CheckboxGroupField name="firmRoles" label="Role for this firm" options={firmRoleOptions(firm)} />}
+            {target.startsWith("workspace:") && <RadioField name="wsRole" label="Role in this workspace" options={WORKSPACE_ROLE_OPTIONS} />}
+          </>
+        )
+      }}
+    </FormDrawer>
   )
+}
+
+/** What they join: a regulated firm or a workspace, from a searchable list. */
+function JoinsField({ options, loading, onPicked }: { options: Option[]; loading: boolean; onPicked: (target: string) => void }) {
+  const { watch } = useFormContext()
+  const target = watch("target") as string
+  useEffect(() => {
+    if (target) onPicked(target)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target])
+  return <PickerField name="target" label="Joins" description="A regulated firm or a workspace: type part of its name." options={options} loading={loading} empty="No regulated firm or workspace matches." searchLabel="Search regulated firms and workspaces" />
 }
 
 /** Invite person as a labelled button with its sheet, for the Overview's header. */

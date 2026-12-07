@@ -19,8 +19,11 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Archive, ClipboardCheck, Link2, Pencil, Plus } from "lucide-react"
+import { z } from "zod"
 
-import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, TABLE_FRAME, useAdminAction, useAdminData, WRAP, type RowAction } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, NO_RESULTS, RowActions, TABLE_FRAME, useAdminAction, useAdminData, WRAP, type RowAction } from "@/components/admin-kit"
+import { FormDrawer, RadioField, SelectField, send, TextareaField, TextField } from "@/components/form-drawer"
+import { PickerField } from "@/components/search-picker"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { RiskAreaTabs, useAreaInAddress } from "@/components/risk-area-tabs"
@@ -147,56 +150,55 @@ function Submit({ busy, disabled, label, name }: { busy: boolean; disabled: bool
   )
 }
 
+const jsonList = (what: string) => z.string().superRefine((t, ctx) => {
+  const r = listOf(t, what)
+  if (!r.ok) ctx.addIssue({ code: "custom", message: r.error.replace(`${what}: `, "").replace(/^./, (c) => c.toUpperCase()) })
+})
+const addModelSchema = z.object({
+  riskArea: z.string().min(1, "Choose the risk area."),
+  name: z.string().trim().min(3, "Name the model, in 3 characters or more.").max(200, "200 characters at most."),
+  purpose: z.string().trim().min(3, "Say what the model is for, in 3 characters or more.").max(4000, "4,000 characters at most."),
+  method: z.string().trim().min(3, "Say how it works, in 3 characters or more.").max(8000, "8,000 characters at most."),
+  inputs: jsonList("Inputs"),
+  outputs: jsonList("Outputs"),
+  thresholds: jsonList("Thresholds"),
+  owner: z.string(),
+  status: z.enum(["draft", "active"]),
+  due: z.string(),
+})
+
+/** Add risk model: what it measures and how, its inputs, outputs and thresholds (JSON lists), owner, status and the
+ * first validation's date. */
 export function AddRiskModelSheet({ area, owners, open, onClose, onDone, fetcher }: { area: RiskArea; owners: Owner[]; open: boolean; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
-  const { busy, error, result, run, reset } = useAdminAction(fetcher)
-  const [d, setD] = useState<DefinitionDraft>(draftOf(null))
-  const [riskArea, setRiskArea] = useState<RiskArea>(area)
-  const [owner, setOwner] = useState("")
-  const [status, setStatus] = useState<"draft" | "active">("draft")
-  const [due, setDue] = useState("")
-  const [invalid, setInvalid] = useState<string | null>(null)
-  useEffect(() => {
-    if (!open) return
-    reset()
-    setInvalid(null)
-    setD(draftOf(null))
-    setRiskArea(area)
-    setOwner("")
-    setStatus("draft")
-    setDue("")
-  }, [open, area, reset])
+  if (!open) return null
   return (
-    <AdminSheet id="add-risk-model" open={open} onClose={onClose} title="Add risk model" description="One of Mynt's own risk models: what it measures and how, its inputs, outputs and thresholds, who owns it and when it's first validated. It starts at version 1; every change is audited." error={invalid ?? error} result={result}>
-      <form
-        className="flex flex-col gap-3"
-        data-add-risk-model-form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          const def = definitionOf(d)
-          if (!def.ok) return setInvalid(def.error)
-          setInvalid(null)
-          const r = await run(routeOf(), { risk_area: riskArea, ...def.value, status, ...(owner ? { owner_user_id: owner } : {}), ...(due ? { next_validation_due: due } : {}) })
-          if (r?.ok) onDone()
-        }}
-      >
-        <Field label="Risk area">
-          <select className={fieldClass} value={riskArea} onChange={(e) => setRiskArea(e.target.value as RiskArea)} data-model-field="risk_area">
-            {RISK_AREAS.map((a) => (
-              <option key={a} value={a}>
-                {RISK_AREA_LABELS[a]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <DefinitionFields d={d} set={(p) => setD((x) => ({ ...x, ...p }))} />
-        <OwnerField owners={owners} value={owner} onChange={setOwner} keep="You" />
-        <StatusField value={status} onChange={setStatus} />
-        <Field label="First validation due (optional)">
-          <Input type="date" value={due} onChange={(e) => setDue(e.target.value)} data-model-field="next_validation_due" />
-        </Field>
-        {result === null && <Submit busy={busy} disabled={d.name.trim().length < 3 || d.purpose.trim().length < 3 || d.method.trim().length < 3} label="Add risk model" name="add" />}
-      </form>
-    </AdminSheet>
+    <FormDrawer
+      id="add-risk-model"
+      title="Add risk model"
+      description="One of Mynt's own risk models: what it measures and how, its inputs, outputs and thresholds, who owns it and when it's first validated. It starts at version 1; every change is audited."
+      thing="Risk model"
+      schema={addModelSchema}
+      defaultValues={{ riskArea: area, name: "", purpose: "", method: "", inputs: "", outputs: "", thresholds: "", owner: "", status: "draft", due: "" }}
+      fields={{ risk_area: "riskArea", owner_user_id: "owner", next_validation_due: "due" }}
+      onSubmit={(v) => {
+        const def = definitionOf({ name: v.name, purpose: v.purpose, method: v.method, inputs: v.inputs, outputs: v.outputs, thresholds: v.thresholds })
+        if (!def.ok) return Promise.resolve({ ok: false as const, message: def.error })
+        return send(routeOf(), { risk_area: v.riskArea, ...def.value, status: v.status, ...(v.owner ? { owner_user_id: v.owner } : {}), ...(v.due ? { next_validation_due: v.due } : {}) }, { fetcher })
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <SelectField name="riskArea" label="Risk area" options={RISK_AREAS.map((a) => ({ value: a, label: RISK_AREA_LABELS[a] }))} />
+      <TextField name="name" label="Name" maxLength={200} />
+      <TextareaField name="purpose" label="Purpose" description="What the model is for." maxLength={4000} />
+      <TextareaField name="method" label="Method" description="The formula or approach, in words." rows={4} maxLength={8000} />
+      <TextareaField name="inputs" label="Inputs" optional description={INPUTS_HINT} mono rows={4} />
+      <TextareaField name="outputs" label="Outputs (scores or measures)" optional description={OUTPUTS_HINT} mono rows={4} />
+      <TextareaField name="thresholds" label="Thresholds" optional description={THRESHOLDS_HINT} mono rows={4} />
+      {owners.length > 0 && <SelectField name="owner" label="Owner" optional none="You" options={owners.map((o) => ({ value: o.userId, label: o.name }))} />}
+      <RadioField name="status" label="Status" options={[{ value: "draft", label: MODEL_STATUS_LABELS.draft }, { value: "active", label: MODEL_STATUS_LABELS.active }]} />
+      <TextField name="due" label="First validation due" optional type="date" />
+    </FormDrawer>
   )
 }
 
@@ -338,41 +340,37 @@ export function RetireRiskModelSheet({ model, open, onClose, onDone, fetcher }: 
   )
 }
 
+const linkRiskSchema = z.object({ risk: z.string().min(1, "Choose the risk to link."), note: z.string().trim().max(1000, "1,000 characters at most.") })
+
+/** Link risk: one of Mynt's own risks, from a searchable list, with an optional note. */
 export function LinkRiskSheet({ model, choices, open, onClose, onDone, fetcher }: { model: RiskModel; choices: { id: string; title: string }[]; open: boolean; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
-  const [risk, setRisk] = useState("")
-  const [note, setNote] = useState("")
-  const action = useAdminAction(fetcher)
-  useEffect(() => {
-    if (open) action.reset()
-  }, [open])
+  if (!open) return null
   return (
-    <AdminSheet open={open} title="Link risk" description="Link one of Mynt's own risks to this model: the risk it measures, or one about the model itself. The link shows on both, and in the risk's history." onClose={onClose} error={action.error} result={action.result} id="link-risk">
-      {action.result === null && (
-        <form
-          className="flex flex-col gap-3"
-          data-link-risk-form={model.id}
-          onSubmit={(e) => {
-            e.preventDefault()
-            void action.run(routeOf(model.id), { action: "link_risk", risk_id: risk, note: note.trim() }).then((res) => res?.ok === true && onDone())
-          }}
-        >
-          <Field label="Risk" hint={choices.length ? "Mynt's own register. An app's or a product's risk is linked by its keeper." : "Every risk on Mynt's own register is already linked, or it has none yet."}>
-            <select className={fieldClass} value={risk} onChange={(e) => setRisk(e.target.value)} required data-model-field="risk">
-              <option value="">Pick a risk</option>
-              {choices.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.title}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Note (optional)">
-            <textarea className={`${fieldClass} min-h-16`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} data-model-field="link-note" />
-          </Field>
-          <Submit busy={action.busy} disabled={!risk} label="Link risk" name="link-risk" />
-        </form>
-      )}
-    </AdminSheet>
+    <FormDrawer
+      id="link-risk"
+      title="Link risk"
+      description="Link one of Mynt's own risks to this model: the risk it measures, or one about the model itself. The link shows on both, and in the risk's history."
+      thing="Risk"
+      done="linked"
+      schema={linkRiskSchema}
+      defaultValues={{ risk: "", note: "" }}
+      fields={{ risk_id: "risk" }}
+      onSubmit={async (v) => {
+        const out = await send(routeOf(model.id), { action: "link_risk", risk_id: v.risk, note: v.note }, { fetcher })
+        return out.ok ? { ...out, key: v.risk } : out
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <PickerField
+        name="risk"
+        label="Risk"
+        description={choices.length ? "Mynt's own register. An app's or a product's risk is linked by its keeper." : "Every risk on Mynt's own register is already linked, or it has none yet."}
+        options={choices.map((c) => ({ value: c.id, label: c.title }))}
+        searchLabel="Search Mynt's risks"
+      />
+      <TextareaField name="note" label="Note" optional maxLength={1000} />
+    </FormDrawer>
   )
 }
 
@@ -487,6 +485,12 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
     health: <Clip key="h" text={r.health} data-model-health={r.model?.health} />,
     action: <RowActions key="o" name={r.missing ? r.sourceWords : r.name} actions={r.model ? actionsOf(r) : [details(r), ...actionsOf(r)]} />,
   })
+  const addButton = (where: "cta" | "empty") => (
+    <Button onClick={() => setAdding(true)} data-add-risk-model={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <Plus />
+      Add risk model
+    </Button>
+  )
   return (
     <div className="flex min-w-0 flex-1 flex-col" data-risk-models-area={data.area}>
       <AdminList
@@ -510,14 +514,7 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
         }
         exportDisabled={!rows.some((r) => !r.missing)}
         note={[overdue ? `${overdue === 1 ? "1 model is" : `${overdue} models are`} overdue for validation.` : null, unhealthy ? `${unhealthy === 1 ? "1 model isn't" : `${unhealthy} models aren't`} healthy.` : null, withProducts ? "Product models are the ones financial products declare in their own definitions. Read-only: each product's firm keeps them." : null].filter(Boolean).join(" ") || null}
-        cta={
-          data.models.available ? (
-            <Button onClick={() => setAdding(true)} data-add-risk-model>
-              <Plus />
-              Add risk model
-            </Button>
-          ) : undefined
-        }
+        cta={data.models.available ? addButton("cta") : undefined}
         page={paged.page}
         pages={paged.pages}
         total={rows.length}
@@ -532,7 +529,7 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
             const c = cell(r)
             return [c.name, ...(withProducts ? [c.source] : []), c.status, c.health, r.owner, c.due, c.action]
           })}
-          empty={all.length ? "No models match this search and these filters." : `No ${label} models yet. Add the first one.`}
+          empty={all.length ? NO_RESULTS : data.models.available ? { title: "Add your first risk model", body: `No ${label} models yet: a model says what it measures and how, and when it's next validated.`, action: addButton("empty") } : `No ${label} models yet.`}
         />
       </AdminList>
       <AdminPeek
@@ -558,7 +555,7 @@ export function RiskModelsAreaView({ data, onOpen = () => undefined, onChanged =
         actions={peek ? actionsOf(peek) : []}
         onClose={() => setPeek(null)}
       />
-      <AddRiskModelSheet area={data.area} owners={data.owners} open={adding} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
+      <AddRiskModelSheet area={data.area} owners={data.owners} open={adding} onClose={close} onDone={onChanged} fetcher={fetcher} />
     </div>
   )
 }
@@ -727,7 +724,7 @@ export function RiskModelDetailView({
           <EditRiskModelSheet model={model} owners={data.owners} open={open === "edit"} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
           <RecordValidationSheet model={model} open={open === "validate"} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
           <RetireRiskModelSheet model={model} open={open === "retire"} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
-          <LinkRiskSheet model={model} choices={data.riskChoices ?? []} open={open === "link"} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
+          <LinkRiskSheet model={model} choices={data.riskChoices ?? []} open={open === "link"} onClose={close} onDone={onChanged} fetcher={fetcher} />
         </>
       )}
     </>

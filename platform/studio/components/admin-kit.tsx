@@ -19,7 +19,7 @@
 // - A row's actions are ONE "more" menu at its end (RowActions), each item a label naming what it does, the
 //   destructive ones last and apart. The toolbar's buttons stay labelled buttons.
 // Server-renderable for the tests.
-import { Fragment, useCallback, useEffect, useState } from "react"
+import { Fragment, useCallback, useEffect, useRef, useState } from "react"
 import { ArrowLeft, Download, MoreHorizontal, Search, Upload } from "lucide-react"
 import { DropdownMenu as MenuPrimitive } from "radix-ui"
 
@@ -29,9 +29,11 @@ import { NotReady } from "@/components/not-available"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { Drawer } from "@/components/form-drawer"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Tab, TabList } from "@/components/ui/tabs"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { registerList, rowSelector, useHighlighted } from "@/lib/highlight"
 import type { Loaded } from "@/lib/use-compliance"
 import { cn } from "@/lib/utils"
 
@@ -42,10 +44,14 @@ export function useAdminData<T>(path: string | null, pick: (body: Record<string,
   const [state, setState] = useState<Loaded<T>>({ kind: "loading" })
   const [tick, setTick] = useState(0)
   const reload = useCallback(() => setTick((t) => t + 1), [])
+  // A reload (after a drawer added something) keeps what's shown until the new answer is in, so the list and the
+  // drawer over it stay on the page; another address starts from loading.
+  const shownPath = useRef<string | null>(null)
   useEffect(() => {
     if (!path) return
     let live = true
-    setState({ kind: "loading" })
+    if (shownPath.current !== path) setState({ kind: "loading" })
+    shownPath.current = path
     ;(async () => {
       const res = await fetch(path, { cache: "no-store" }).catch(() => null)
       if (res?.status === 401) {
@@ -135,6 +141,8 @@ export function AdminList({
   total: number
   onPage: (p: number) => void
 }) {
+  // A drawer's "Show it in the list" clears this list's search and filters and goes to its first page.
+  useEffect(() => registerList(() => (onSearch(""), onClearFilters?.(), onPage(1))), [onSearch, onClearFilters, onPage])
   return (
     <div className={`@container/main ${FILLS} gap-3`} data-admin-list={id}>
       <div className={TOOLBAR_ROW} data-toolbar>
@@ -199,9 +207,16 @@ export function Clip({ text, className, children, ...rest }: { text: string; chi
  * With cols (one entry per column: its width and when it hides, e.g. "w-[30%]" or HIDE.wide, or null), the table is
  * laid out to fit its page: fixed layout, every cell one line and cut short (a text cell's full text is its title).
  * A column headed ACTIONS is the rows' actions menus. */
-export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailable, cols }: { head: readonly string[]; rows: React.ReactNode[][]; empty: string; rowKeys?: string[]; onRow?: (i: number) => void; opens?: boolean[]; unavailable?: string | null; cols?: readonly (string | null)[] }) {
+export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailable, cols }: { head: readonly string[]; rows: React.ReactNode[][]; empty: string | EmptyStateProps; rowKeys?: string[]; onRow?: (i: number) => void; opens?: boolean[]; unavailable?: string | null; cols?: readonly (string | null)[] }) {
   // opens: which rows a click opens, when not all of them do (a table of rows from several sources).
   const open = (i: number) => Boolean(onRow) && (opens?.[i] ?? true)
+  // The row a drawer just added (lib/highlight.ts): shaded for a moment, and scrolled into view.
+  const highlighted = useHighlighted()
+  const hiIndex = highlighted && rowKeys ? rowKeys.indexOf(highlighted) : -1
+  useEffect(() => {
+    if (hiIndex < 0 || typeof document === "undefined") return
+    document.querySelector<HTMLElement>(rowSelector(highlighted!))?.scrollIntoView?.({ block: "nearest" })
+  }, [hiIndex, highlighted])
   const isActions = (j: number) => Boolean(cols) && head[j] === ACTIONS
   return (
     <Table className={cols ? "table-fixed" : undefined} data-fitted={cols ? "" : undefined}>
@@ -231,7 +246,7 @@ export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailab
           </TableRow>
         ) : rows.length ? (
           rows.map((cells, i) => (
-            <TableRow key={rowKeys?.[i] ?? i} data-row={rowKeys?.[i]} className={open(i) ? "cursor-pointer" : undefined} onClick={open(i) ? () => onRow!(i) : undefined}>
+            <TableRow key={rowKeys?.[i] ?? i} data-row={rowKeys?.[i]} data-highlighted={i === hiIndex ? "" : undefined} className={cn(open(i) && "cursor-pointer", "transition-colors duration-700", i === hiIndex && "bg-primary/10 hover:bg-primary/10")} onClick={open(i) ? () => onRow!(i) : undefined}>
               {cells.map((c, j) =>
                 isActions(j) ? (
                   <TableCell key={j} className="w-12 py-1 text-right" data-actions-cell>
@@ -246,9 +261,9 @@ export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailab
             </TableRow>
           ))
         ) : (
-          <TableRow data-empty-row>
+          <TableRow data-empty-row className="hover:bg-transparent">
             <TableCell colSpan={head.length} className={cn("py-10 text-center text-muted-foreground", cols && "whitespace-normal")}>
-              {empty}
+              {typeof empty === "string" ? empty : <EmptyState {...empty} />}
             </TableCell>
           </TableRow>
         )}
@@ -256,6 +271,37 @@ export function AdminTable({ head, rows, empty, rowKeys, onRow, opens, unavailab
     </Table>
   )
 }
+
+export type EmptyStateProps = {
+  /** What to do, starting with a verb, five words or fewer, no full stop ("Add your first obligation"). */
+  title: string
+  /** One sentence on what the list holds and what the button does. */
+  body: string
+  /** The same button as the list's call to action (one primary action, Pajamas' empty states). */
+  action?: React.ReactNode
+}
+
+/** A list with nothing in it yet (Pajamas, "Empty states"): a title that says
+ * what to do, one sentence, and the same create button the toolbar has. A search or filter that hides every row says
+ * "No results found" instead, with no button (pass a string). */
+export function EmptyState({ title, body, action }: EmptyStateProps) {
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center gap-2 py-4 text-center whitespace-normal" data-empty-state>
+      <p className="text-sm font-semibold text-foreground" data-empty-title>
+        {title}
+      </p>
+      <p className="text-sm text-muted-foreground">{body}</p>
+      {action && (
+        <div className="pt-2" data-empty-action>
+          {action}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The empty text of a list that a search or filter emptied (Pajamas: no call to action). */
+export const NO_RESULTS = "No results found"
 
 /** One thing a row can do: its label says what ("Replace key", "Stop run"), and choosing it opens that action's sheet. */
 export type RowAction = {
@@ -494,30 +540,27 @@ export function useAdminAction(fetcher: typeof fetch = (...a) => fetch(...a)) {
   return { busy, error, result, run, reset }
 }
 
-/** An action's sheet: its title, what it does, then its form; Mynt's answer under it. */
+/** An action's sheet (a change that isn't adding something: unlink, replace a key, decide): the shared drawer
+ * (components/form-drawer.tsx) with its title, what it does, then its form; Mynt's answer under it. Adding things
+ * uses FormDrawer. */
 export function AdminSheet({ open, title, description, onClose, error, result, children, id }: { open: boolean; title: string; description: string; onClose: () => void; error?: string | null; result?: string | null; children: React.ReactNode; id: string }) {
+  if (!open) return null
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && !rowMenuOpen() && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-admin-sheet={id}>
-        <SheetHeader>
-          <SheetTitle>{title}</SheetTitle>
-          <SheetDescription>{description}</SheetDescription>
-        </SheetHeader>
-        <div className="flex flex-col gap-3 px-4 pb-4">
-          {children}
-          {error && (
-            <p role="alert" className="text-sm text-destructive" data-sheet-error>
-              {error}
-            </p>
-          )}
-          {result && (
-            <p role="status" className="text-sm font-medium" data-sheet-result>
-              {result}
-            </p>
-          )}
-        </div>
-      </SheetContent>
-    </Sheet>
+    <Drawer id={id} title={title} description={description} onRequestClose={onClose}>
+      <div className="flex flex-col gap-3">
+        {children}
+        {error && (
+          <p role="alert" className="text-sm text-destructive" data-sheet-error>
+            {error}
+          </p>
+        )}
+        {result && (
+          <p role="status" className="text-sm font-medium" data-sheet-result>
+            {result}
+          </p>
+        )}
+      </div>
+    </Drawer>
   )
 }
 

@@ -22,11 +22,13 @@
 // itself (its encrypted health books, its signatures) isn't here: admins can't read or co-sign them. Server-renderable.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Building2, SearchCheck, ShieldAlert, UserPlus } from "lucide-react"
+import { z } from "zod"
 
 import { LicenceActions, LicencePeek, LicencesTab, LicenceStatus, ReviewLicenceSheet, type Decision } from "@/components/admin-licences"
 import { FirmMembersTable, InviteFirmMemberSheet } from "@/components/admin-members"
 import { FirmDocumentsTab, FirmSecretarialTab } from "@/components/firm-entity-tabs"
-import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, NO_RESULTS, RowActions, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
+import { FormDrawer, SelectField, send, TextField } from "@/components/form-drawer"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { StageMark, StatusDot } from "@/components/promotion-view"
@@ -55,64 +57,59 @@ export function FirmStatus({ status }: { status: string }) {
   return <StatusDot tone={status === "active" ? "green" : status === "suspended" ? "amber" : "red"} label={words(status)} data-firm-status={status} />
 }
 
+const registerFirmSchema = z.object({
+  name: z.string().trim().min(1, "Give the firm's legal name.").max(200, "200 characters at most."),
+  legalForm: z.string(),
+  country: z
+    .string()
+    .trim()
+    .refine((c) => c === "" || /^[a-zA-Z]{2}$/.test(c), "Two letters, for example us."),
+  regions: z
+    .string()
+    .trim()
+    .min(1, "Name at least one region, or global.")
+    .refine((r) => r.split(/[\s,]+/).filter(Boolean).every((x) => /^([a-zA-Z]{2}|global)$/i.test(x)), "Country codes of two letters, or global, separated by commas."),
+  lei: z
+    .string()
+    .trim()
+    .refine((l) => l === "" || /^[A-Z0-9]{18}[0-9]{2}$/i.test(l), "An LEI is 20 letters and digits, ending in two digits."),
+})
+
 /** Register regulated firm: a legal entity added by hand, with no members yet. */
 export function RegisterFirmSheet({ open, onClose, onDone, fetcher }: { open: boolean; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
-  const { busy, error, result, run, reset } = useAdminAction(fetcher)
-  const [name, setName] = useState("")
-  const [legalForm, setLegalForm] = useState("")
-  const [country, setCountry] = useState("us")
-  const [regions, setRegions] = useState("US")
-  const [lei, setLei] = useState("")
-  useEffect(() => {
-    if (open) reset()
-  }, [open, reset])
+  if (!open) return null
   return (
-    <AdminSheet id="register-firm" open={open} onClose={onClose} title="Register regulated firm" description="Adds a firm to Mynt by hand, with no members yet. Invite its people next, from the firm's page." error={error} result={result}>
-      <form
-        className="flex flex-col gap-3"
-        data-register-firm-form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          const body = {
-            name: name.trim(),
-            ...(legalForm ? { legal_form: legalForm } : {}),
-            ...(country.trim() ? { incorporation: { country: country.trim().toLowerCase() } } : {}),
-            regions: regions.split(/[\s,]+/).map((r) => r.trim()).filter(Boolean).map((r) => (r.toLowerCase() === "global" ? "global" : r.toUpperCase())),
-            ...(lei.trim() ? { identifiers: [{ scheme: "lei", value: lei.trim() }] } : {}),
-          }
-          const r = await run("/api/admin/firms", body)
-          if (r?.ok) onDone()
-        }}
-      >
-        <Field label="Legal name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required data-firm-name />
-        </Field>
-        <Field label="Legal form">
-          <select className={fieldClass} value={legalForm} onChange={(e) => setLegalForm(e.target.value)} data-firm-legal-form>
-            <option value="">Not recorded</option>
-            {LEGAL_FORMS.map((f) => (
-              <option key={f} value={f}>
-                {words(f)}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Country of incorporation" hint="Two letters, e.g. us">
-          <Input value={country} onChange={(e) => setCountry(e.target.value)} maxLength={2} data-firm-country />
-        </Field>
-        <Field label="Regions it operates in" hint="Country codes or global, separated by commas">
-          <Input value={regions} onChange={(e) => setRegions(e.target.value)} maxLength={200} data-firm-regions />
-        </Field>
-        <Field label="LEI (optional)" hint="Mynt checks it against GLEIF's public record">
-          <Input value={lei} onChange={(e) => setLei(e.target.value)} maxLength={100} data-firm-lei />
-        </Field>
-        <div>
-          <Button type="submit" disabled={busy || !name.trim()} data-register-firm-submit>
-            {busy ? "Registering…" : "Register regulated firm"}
-          </Button>
-        </div>
-      </form>
-    </AdminSheet>
+    <FormDrawer
+      id="register-firm"
+      title="Register regulated firm"
+      description="Adds a firm to Mynt by hand, with no members yet. Invite its people next, from the firm's page."
+      thing="Regulated firm"
+      done="registered"
+      schema={registerFirmSchema}
+      defaultValues={{ name: "", legalForm: "", country: "us", regions: "US", lei: "" }}
+      fields={{ legal_form: "legalForm", incorporation: "country", identifiers: "lei" }}
+      onSubmit={(v) =>
+        send(
+          "/api/admin/firms",
+          {
+            name: v.name,
+            ...(v.legalForm ? { legal_form: v.legalForm } : {}),
+            ...(v.country ? { incorporation: { country: v.country.toLowerCase() } } : {}),
+            regions: v.regions.split(/[\s,]+/).filter(Boolean).map((r) => (r.toLowerCase() === "global" ? "global" : r.toUpperCase())),
+            ...(v.lei ? { identifiers: [{ scheme: "lei", value: v.lei.toUpperCase() }] } : {}),
+          },
+          { fetcher, okWhen: (d) => Boolean(d.ok) },
+        )
+      }
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <TextField name="name" label="Legal name" maxLength={200} autoComplete="organization" />
+      <SelectField name="legalForm" label="Legal form" optional none="Not recorded" options={LEGAL_FORMS.map((f) => ({ value: f, label: words(f) }))} />
+      <TextField name="country" label="Country of incorporation" optional description="Two letters, for example us" maxLength={2} />
+      <TextField name="regions" label="Regions it operates in" description="Country codes or global, separated by commas" maxLength={200} />
+      <TextField name="lei" label="LEI" optional description="Mynt checks it against GLEIF's public record" maxLength={20} />
+    </FormDrawer>
   )
 }
 
@@ -164,8 +161,6 @@ export function FirmsListView({ firms, onOpen, onChanged = () => undefined, shee
   const [type, setType] = useState<string[]>([])
   const [status, setStatus] = useState<string[]>([])
   const [registering, setRegistering] = useState(sheetOpen)
-  // The list is read again once the sheet closes, so its answer stays on screen until then.
-  const [dirty, setDirty] = useState(false)
   const shown = useMemo(
     () =>
       firms.filter(
@@ -177,6 +172,12 @@ export function FirmsListView({ firms, onOpen, onChanged = () => undefined, shee
     [firms, query, type, status],
   )
   const { page, pages, shown: onPage, setPage } = usePaged(shown)
+  const registerButton = (where: "cta" | "empty") => (
+    <Button onClick={() => setRegistering(true)} data-register-firm={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <Building2 />
+      Register regulated firm
+    </Button>
+  )
   const exportCsv = () =>
     downloadCsv("regulated-firms.csv", csvOf(["Firm", "Type", "Status", "Onboarding", "Members", "Licences", "Awaiting review", "Country", "Created", "Id"], shown.map((f) => [f.name, typesOf(f), f.status, firmOnboardingWords(f), f.members.length, f.licences.length, awaitingReviewWords(f), f.country ?? "", dateOf(f.createdAt), f.id])))
   return (
@@ -193,12 +194,7 @@ export function FirmsListView({ firms, onOpen, onChanged = () => undefined, shee
         onClearFilters={() => (setType([]), setStatus([]))}
         onExport={exportCsv}
         exportDisabled={!shown.length}
-        cta={
-          <Button onClick={() => setRegistering(true)} data-register-firm>
-            <Building2 />
-            Register regulated firm
-          </Button>
-        }
+        cta={registerButton("cta")}
         page={page}
         pages={pages}
         total={shown.length}
@@ -225,17 +221,10 @@ export function FirmsListView({ firms, onOpen, onChanged = () => undefined, shee
             dateOf(f.createdAt),
             <RowActions key="a" name={f.name} actions={[{ label: "Open", onSelect: () => onOpen(f.id), attrs: { "data-open-firm": f.id } }]} />,
           ])}
-          empty={firms.length ? "No regulated firms match these filters." : "No regulated firms yet. Register the first one."}
+          empty={firms.length ? NO_RESULTS : { title: "Register your first regulated firm", body: "Mynt's admins add each regulated firm by hand; its people are invited from the firm's page.", action: registerButton("empty") }}
         />
       </AdminList>
-      <RegisterFirmSheet
-        open={registering}
-        onClose={() => {
-          setRegistering(false)
-          if (dirty) onChanged()
-        }}
-        onDone={() => setDirty(true)}
-      />
+      <RegisterFirmSheet open={registering} onClose={() => setRegistering(false)} onDone={onChanged} />
     </>
   )
 }
@@ -477,7 +466,7 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
       </AdminDetail>
       <LicencePeek licence={peek} onClose={() => setPeek(null)} onAct={(licence, decision) => setReviewing({ licence, decision })} />
       <RunChecksSheet firm={f} check={check} open={open === "checks"} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
-      <InviteFirmMemberSheet firm={f} open={open === "invite"} onClose={close} onDone={() => setDirty(true)} />
+      <InviteFirmMemberSheet firm={f} open={open === "invite"} onClose={close} onDone={onChanged} />
       <FirmStatusSheet firm={f} open={open === "status"} onClose={close} onDone={() => setDirty(true)} />
       <ReviewLicenceSheet licence={reviewing?.licence ?? null} decision={reviewing?.decision ?? null} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
     </>

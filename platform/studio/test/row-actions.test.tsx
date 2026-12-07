@@ -245,9 +245,10 @@ describe("a table laid out to fit its page", () => {
     );
     const sheet = document.querySelector('[data-admin-sheet="s"]')!;
     expect(sheet.querySelector("[data-table-scroll]")).toBeNull();
-    // The sheet's own body is what scrolls.
-    expect(sheet.className.split(" ")).toContain("overflow-y-auto");
-    for (const el of sheet.querySelectorAll("*")) expect(String(el.getAttribute("class") ?? "")).not.toMatch(/(^|\s)overflow(-y)?-(auto|scroll)(\s|$)/);
+    // The drawer's body (between its header and its footer, components/form-drawer.tsx) is what scrolls; nothing in it does.
+    const body = sheet.querySelector("[data-drawer-body]")!;
+    expect(body.className.split(" ")).toContain("overflow-y-auto");
+    for (const el of body.querySelectorAll("*")) expect(String(el.getAttribute("class") ?? "")).not.toMatch(/(^|\s)overflow(-y)?-(auto|scroll)(\s|$)/);
   });
 });
 

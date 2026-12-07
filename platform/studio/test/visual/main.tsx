@@ -47,6 +47,7 @@ import FirmPage from "@/app/(studio)/firm/page";
 import VendorPage from "@/app/(studio)/vendor/page";
 
 import { PLATFORM_SCREENS, platformApi } from "./platform";
+import { ENTITY_SCREENS, entitiesApi } from "./entities";
 
 const q = new URLSearchParams(window.location.search);
 const screenId = q.get("screen") ?? "dashboard";
@@ -329,6 +330,8 @@ function api(url: string): Response {
   const tab = new URL(url, "http://h").searchParams.get("tab");
   const admin = platformApi(path, url);
   if (admin !== undefined) return json(admin);
+  const entity = entitiesApi(path);
+  if (entity !== undefined) return json(entity);
   if (path === "/api/liquidity/access") return json({ developer: true, access: { builder: true, liquidityProvider: true }, owner: "o" });
   if (path === "/api/workspaces") return json({ supported: true, workspaces: [{ id: "w1", name: "Acme", role: "owner" }, { id: "w2", name: "Beta Labs", role: "member" }] });
   if (/^\/api\/workspaces\/w\d$/.test(path)) return json(info);
@@ -496,6 +499,8 @@ const SCREENS: Record<string, { path: string; render: () => React.ReactNode }> =
   // My firm and My services: the studio's own pages on the platform admin's list (components/admin-kit.tsx AdminList).
   "my-firm": { path: "/firm", render: () => <FirmPage /> },
   "my-services": { path: "/vendor", render: () => <VendorPage /> },
+  // Settings → Entities and an entity's page (./entities.tsx).
+  ...ENTITY_SCREENS,
 };
 
 // A platform admin screen (./platform.tsx) is in the platform admin's own shell, not the studio's.

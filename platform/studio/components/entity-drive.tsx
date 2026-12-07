@@ -11,11 +11,14 @@
 //
 // The same browser, read-only, is a regulated firm's Documents tab in the platform admin (base = the admin route).
 // A figure Mynt doesn't give says "Not measured", never 0. Server-renderable for the tests.
-import { Fragment, useCallback, useEffect, useRef, useState } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Controller, useFormContext } from "react-hook-form"
+import { z } from "zod"
 import { ChevronRight, FileText, Folder, FolderPlus, Share2, Upload } from "lucide-react"
 
 import { ACTIONS, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, FILLS, HIDE, RowActions, TABLE_AREA, useAdminAction, type RowActionList } from "@/components/admin-kit"
 import { FiltersPopover } from "@/components/filter-controls"
+import { FormDrawer, FormField, SelectField, send, TextField } from "@/components/form-drawer"
 import { TOOLBAR_ROW, TOOLBAR_SEARCH } from "@/components/list-layout"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -403,52 +406,23 @@ export function DriveSheet({
   const [reason, setReason] = useState("")
   const [target, setTarget] = useState<string>("")
   const [targets, setTargets] = useState<{ id: string; path: string }[] | null>(null)
-  const [file, setFile] = useState<File | null>(null)
-  const [over, setOver] = useState(false)
   const [docType, setDocType] = useState(sheet.kind === "details" ? sheet.file.type : types.some((t) => t.id === "other") || !types.length ? "other" : types[0].id)
   const [effective, setEffective] = useState(sheet.kind === "details" ? (sheet.file.effective ?? "") : "")
   const [expiry, setExpiry] = useState(sheet.kind === "details" ? (sheet.file.expiry ?? "") : "")
   const [obligation, setObligation] = useState(sheet.kind === "details" ? (sheet.file.obligation?.id ?? "") : "")
   const [obligations, setObligations] = useState<{ id: string; title: string }[]>([])
-  const [uploading, setUploading] = useState(false)
-  const [upload, setUpload] = useState<{ error: string | null; result: string | null }>({ error: null, result: null })
-  const input = useRef<HTMLInputElement>(null)
   const done = async (body: unknown) => {
     const r = await act.run(base, body)
     if (r && (r as { ok?: unknown }).ok) onDone()
   }
   useEffect(() => {
     if (sheet.kind === "move") void allFolders(base).then((all) => setTargets(sheet.item.kind === "folder" ? all.filter((f) => f.id !== sheet.item.id && !f.path.split(" / ").includes(sheet.item.name)) : all))
-    if ((sheet.kind === "details" || sheet.kind === "upload") && obligationsUrl)
+    if (sheet.kind === "details" && obligationsUrl)
       void fetch(obligationsUrl, { cache: "no-store" })
         .then((r) => r.json())
         .then((b: { calendar?: { obligations?: { id: string; title: string }[] } }) => setObligations(b.calendar?.obligations ?? []))
         .catch(() => undefined)
   }, [sheet, base, obligationsUrl])
-
-  const maxMb = limits?.maxBytes ? limits.maxBytes / 1048576 : null
-  const tooBig = Boolean(file && limits?.maxBytes && file.size > limits.maxBytes)
-  const ext = file?.name.split(".").pop()?.toLowerCase() ?? ""
-  const wrongType = Boolean(file && limits?.fileTypes.length && !limits.fileTypes.includes(ext))
-  const send = async () => {
-    if (!file || !folder) return
-    setUploading(true)
-    setUpload({ error: null, result: null })
-    const form = new FormData()
-    form.set("file", file)
-    form.set("folder_id", folder)
-    form.set("document_type", docType)
-    if (effective) form.set("effective_date", effective)
-    if (expiry) form.set("expiry_date", expiry)
-    if (obligation) form.set("obligation_id", obligation)
-    const res = await (fetcher ?? fetch)(`${base}/upload`, { method: "POST", body: form }).catch(() => null)
-    const body = (await res?.json().catch(() => null)) as { message?: string } | null
-    setUploading(false)
-    if (!res?.ok) return setUpload({ error: body?.message ?? "Couldn't upload. Please try again.", result: null })
-    setUpload({ error: null, result: body?.message ?? "Uploaded." })
-    setFile(null)
-    onDone()
-  }
 
   const footer = (label: string, disabled: boolean, onClick: () => void, destructive = false) => (
     <div className="flex gap-2 pt-2">
@@ -496,51 +470,9 @@ export function DriveSheet({
 
   switch (sheet.kind) {
     case "upload":
-      return (
-        <AdminSheet open id="upload" title="Upload" description={`Into this folder. A file named like one already here becomes its next version; the old versions are kept.${maxMb ? ` Up to ${maxMb} MB` : ""}${limits?.fileTypes.length ? `; ${limits.fileTypes.map((t) => `.${t}`).join(", ")}.` : "."}`} onClose={onClose} error={upload.error} result={upload.result}>
-          <div
-            role="button"
-            tabIndex={0}
-            className={cn("flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center text-sm", over && "border-primary bg-muted")}
-            onDragOver={(e) => {
-              e.preventDefault()
-              setOver(true)
-            }}
-            onDragLeave={() => setOver(false)}
-            onDrop={(e) => {
-              e.preventDefault()
-              setOver(false)
-              const f = e.dataTransfer.files?.[0]
-              if (f) setFile(f)
-            }}
-            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
-            data-drop-zone
-          >
-            <Upload className="size-5 text-muted-foreground" aria-hidden />
-            <span>{file ? `${file.name} · ${sizeOf(file.size)}` : "Drag a file here"}</span>
-            <Button type="button" variant="outline" size="sm" onClick={() => input.current?.click()} data-choose-file>
-              Choose file
-            </Button>
-            <input ref={input} type="file" className="sr-only" accept={limits?.fileTypes.map((t) => `.${t}`).join(",")} onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label="File to upload" />
-          </div>
-          {tooBig && <p className="text-sm text-destructive">That file is over the {maxMb} MB limit.</p>}
-          {wrongType && <p className="text-sm text-destructive">This Mynt takes {limits!.fileTypes.map((t) => `.${t}`).join(", ")} files.</p>}
-          {typeSelect}
-          {dates}
-          {obligationSelect}
-          <p className="text-xs text-muted-foreground">{limits?.scanWords ?? ""}</p>
-          {footer(uploading ? "Uploading…" : "Upload", !file || tooBig || wrongType || uploading || !folder, () => void send())}
-        </AdminSheet>
-      )
+      return <UploadDrawer base={base} folder={folder} types={types} limits={limits} obligationsUrl={obligationsUrl} onClose={onClose} onDone={onDone} fetcher={fetcher} />
     case "folder":
-      return (
-        <AdminSheet open id="new-folder" title="New folder" description={folder ? "Inside the folder you're in." : "At the top of the drive."} onClose={onClose} error={act.error} result={act.result}>
-          <Field label="Name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} aria-label="Folder name" />
-          </Field>
-          {footer("Add folder", !name.trim() || /[\\/]/.test(name), () => void done({ action: "create_folder", name: name.trim(), ...(folder ? { parent_id: folder } : {}) }))}
-        </AdminSheet>
-      )
+      return <NewFolderDrawer base={base} folder={folder} onClose={onClose} onDone={onDone} fetcher={fetcher} />
     case "rename":
       return (
         <AdminSheet open id="rename" title={`Rename ${sheet.item.kind === "file" ? "document" : "folder"}`} description={sheet.item.kind === "file" ? "A document keeps its file type: keep its extension." : "A name not already used in the same folder."} onClose={onClose} error={act.error} result={act.result}>
@@ -631,3 +563,151 @@ export function DriveSheet({
   }
 }
 
+const folderSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Name the folder.")
+    .max(120, "120 characters at most.")
+    .refine((n) => !/[\\/]/.test(n), "A folder's name has no slashes."),
+})
+
+/** New folder: one field; Enter adds it. */
+export function NewFolderDrawer({ base, folder, onClose, onDone, fetcher }: { base: string; folder: string | null; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
+  return (
+    <FormDrawer
+      id="new-folder"
+      title="New folder"
+      description={folder ? "Inside the folder you're in." : "At the top of the drive."}
+      thing="Folder"
+      schema={folderSchema}
+      defaultValues={{ name: "" }}
+      onSubmit={async (v) => {
+        const out = await send(base, { action: "create_folder", name: v.name, ...(folder ? { parent_id: folder } : {}) }, { fetcher, okWhen: (d) => Boolean(d.ok) })
+        return out.ok && out.key ? { ...out, key: `folder:${out.key}` } : out
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <TextField name="name" label="Folder name" maxLength={120} />
+    </FormDrawer>
+  )
+}
+
+/** Upload: a file (dropped, or chosen), its type and dates, and the obligation it evidences. Checked against this
+ * Mynt's size and file-type limits when it's submitted, never by a disabled button. */
+export function UploadDrawer({ base, folder, types, limits, obligationsUrl, onClose, onDone, fetcher }: { base: string; folder: string | null; types: DocumentType[]; limits: DriveLimits | null; obligationsUrl?: string; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
+  const [obligations, setObligations] = useState<{ id: string; title: string }[]>([])
+  useEffect(() => {
+    if (!obligationsUrl) return
+    void fetch(obligationsUrl, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((b: { calendar?: { obligations?: { id: string; title: string }[] } }) => setObligations(b.calendar?.obligations ?? []))
+      .catch(() => undefined)
+  }, [obligationsUrl])
+  const maxBytes = limits?.maxBytes ?? null
+  const maxMb = maxBytes ? maxBytes / 1048576 : null
+  const allowedKey = (limits?.fileTypes ?? []).join(",")
+  const schema = useMemo(() => {
+    const allowed = allowedKey ? allowedKey.split(",") : []
+    return z
+      .object({
+        file: z.custom<File | null>().refine((f) => typeof File !== "undefined" && f instanceof File, "Choose a file to upload."),
+        documentType: z.string().min(1, "Choose the document's type."),
+        effective: z.string(),
+        expiry: z.string(),
+        obligation: z.string(),
+      })
+      .superRefine((v, ctx) => {
+        const f = v.file
+        if (f && maxBytes && f.size > maxBytes) ctx.addIssue({ code: "custom", path: ["file"], message: `That file is over the ${maxBytes / 1048576} MB limit.` })
+        const ext = f?.name.split(".").pop()?.toLowerCase() ?? ""
+        if (f && allowed.length && !allowed.includes(ext)) ctx.addIssue({ code: "custom", path: ["file"], message: `This Mynt takes ${allowed.map((t) => `.${t}`).join(", ")} files.` })
+        if (v.effective && v.expiry && v.expiry < v.effective) ctx.addIssue({ code: "custom", path: ["expiry"], message: "The expiry date is after the effective date." })
+      })
+  }, [maxBytes, allowedKey])
+  const allowed = allowedKey ? allowedKey.split(",") : []
+  return (
+    <FormDrawer
+      id="upload"
+      title="Upload"
+      description={`Into this folder. A file named like one already here becomes its next version; the old versions are kept.${maxMb ? ` Up to ${maxMb} MB` : ""}${allowed.length ? `; ${allowed.map((t) => `.${t}`).join(", ")}.` : "."}`}
+      thing="Document"
+      done="uploaded"
+      schema={schema}
+      defaultValues={{ file: null, documentType: types.some((t) => t.id === "other") || !types.length ? "other" : types[0].id, effective: "", expiry: "", obligation: "" }}
+      fields={{ document_type: "documentType", effective_date: "effective", expiry_date: "expiry", obligation_id: "obligation" }}
+      onSubmit={async (v) => {
+        if (!folder) return { ok: false, message: "Open a folder to upload into it." }
+        const form = new FormData()
+        form.set("file", v.file as File)
+        form.set("folder_id", folder)
+        form.set("document_type", v.documentType)
+        if (v.effective) form.set("effective_date", v.effective)
+        if (v.expiry) form.set("expiry_date", v.expiry)
+        if (v.obligation) form.set("obligation_id", v.obligation)
+        const res = await (fetcher ?? fetch)(`${base}/upload`, { method: "POST", body: form }).catch(() => null)
+        const body = (await res?.json().catch(() => null)) as { message?: string; field?: string; document?: { id?: string } | null } | null
+        if (!res?.ok) return { ok: false, message: body?.message ?? "Couldn't upload. Please try again.", field: body?.field ?? null }
+        return { ok: true, message: body?.message ?? "Uploaded.", key: body?.document?.id ? `file:${body.document.id}` : null }
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <FileField name="file" label="File" accept={allowed.map((t) => `.${t}`).join(",")} />
+      <SelectField name="documentType" label="Document type" options={types.map((t) => ({ value: t.id, label: t.label }))} />
+      <TextField name="effective" label="Effective date" optional type="date" />
+      <TextField name="expiry" label="Expiry date" optional type="date" description="Leave empty if it doesn't expire" />
+      {obligationsUrl && <SelectField name="obligation" label="Evidence for a secretarial obligation" optional none="None" description="The obligation on the entity's calendar this document evidences" options={obligations.map((o) => ({ value: o.id, label: o.title }))} />}
+      {limits?.scanWords && <p className="text-xs text-muted-foreground">{limits.scanWords}</p>}
+    </FormDrawer>
+  )
+}
+
+/** A file, dropped on the zone or chosen: a form field (its value is the File). */
+function FileField({ name, label, accept }: { name: string; label: string; accept?: string }) {
+  const { control } = useFormContext()
+  const input = useRef<HTMLInputElement>(null)
+  const [over, setOver] = useState(false)
+  return (
+    <FormField name={name} label={label}>
+      {({ id, invalid, describedBy }) => (
+        <Controller
+          control={control}
+          name={name}
+          render={({ field }) => {
+            const file = field.value as File | null
+            const pick = (f: File | null | undefined) => {
+              if (!f) return
+              field.onChange(f)
+              field.onBlur()
+            }
+            return (
+              <div
+                className={cn("flex flex-col items-center gap-2 rounded-lg border-2 border-dashed p-6 text-center text-sm", over && "border-primary bg-muted", invalid && "border-destructive")}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setOver(true)
+                }}
+                onDragLeave={() => setOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  setOver(false)
+                  pick(e.dataTransfer.files?.[0])
+                }}
+                data-drop-zone
+              >
+                <Upload className="size-5 text-muted-foreground" aria-hidden />
+                <span data-chosen-file>{file ? `${file.name} · ${sizeOf(file.size)}` : "Drag a file here, or choose one"}</span>
+                <Button id={id} ref={field.ref} type="button" variant="outline" size="sm" onClick={() => input.current?.click()} aria-invalid={invalid || undefined} aria-describedby={describedBy} data-choose-file>
+                  Choose file
+                </Button>
+                <input ref={input} type="file" className="sr-only" tabIndex={-1} accept={accept} onChange={(e) => pick(e.target.files?.[0])} aria-label="File to upload" data-field={name} />
+              </div>
+            )
+          }}
+        />
+      )}
+    </FormField>
+  )
+}

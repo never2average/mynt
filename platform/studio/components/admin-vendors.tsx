@@ -13,8 +13,10 @@
 // Server-renderable.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Ban, Plus } from "lucide-react"
+import { z } from "zod"
 
-import { ACTIONS, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, type RowAction } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminNotReady, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, NO_RESULTS, RowActions, useAdminAction, useAdminData, type RowAction } from "@/components/admin-kit"
+import { CheckboxField, FormDrawer, SelectField, send, TextareaField, TextField } from "@/components/form-drawer"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { StatusDot } from "@/components/promotion-view"
@@ -58,116 +60,89 @@ export const typeFormFromRequest = (r: ServiceTypeRequest): typeof BLANK_TYPE =>
   output: JSON.stringify(schemaFromExample(r.exampleOutput), null, 2),
 })
 
+const SNAKE = /^[a-z][a-z0-9_]*$/
+const jsonSchema = z.string().superRefine((t, ctx) => {
+  const r = schemaOf(t)
+  if (!r.ok) ctx.addIssue({ code: "custom", message: r.error })
+})
+const serviceTypeSchema = z.object({
+  region: z
+    .string()
+    .trim()
+    .refine((r) => /^[a-zA-Z]{2}$/.test(r), "Two letters, for example US."),
+  category: z.string().min(1, "Choose a category."),
+  key: z.string().trim().min(1, "Give it a key.").max(60, "60 characters at most.").refine((k) => SNAKE.test(k), "Lower case letters, digits and underscores, starting with a letter."),
+  name: z.string().trim().min(1, "Name the service type.").max(200, "200 characters at most."),
+  description: z.string().trim().max(2000, "2,000 characters at most."),
+  consent: z.string().trim().min(1, "Name the consent it needs.").max(60, "60 characters at most.").refine((k) => SNAKE.test(k), "Lower case letters, digits and underscores, for example identity_verification."),
+  fills: z.string(),
+  innovatorLicences: z.string(),
+  vendorLicences: z.string(),
+  movesMoney: z.boolean(),
+  input: jsonSchema,
+  output: jsonSchema,
+})
+
 // `from`: the request this service type answers (Define from request). It is sent with the new type, so Mynt marks the
 // request defined.
 export function AddServiceTypeSheet({ open, onClose, onDone, fetcher, from = null }: { open: boolean; onClose: () => void; onDone: () => void; fetcher?: typeof fetch; from?: ServiceTypeRequest | null }) {
-  const { busy, error, result, run, reset } = useAdminAction(fetcher)
-  const [f, setF] = useState(() => (from ? typeFormFromRequest(from) : BLANK_TYPE))
-  const [invalid, setInvalid] = useState<string | null>(null)
-  useEffect(() => {
-    if (open) {
-      reset()
-      setInvalid(null)
-      if (from) setF(typeFormFromRequest(from))
-    }
-  }, [open, reset, from])
-  const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }))
+  if (!open) return null
   return (
-    <AdminSheet
+    <FormDrawer
       id="add-service-type"
-      open={open}
-      onClose={onClose}
       title={from ? "Define from request" : "Add service type"}
+      submitLabel="Add service type"
       description={
         from
           ? `${from.requestedBy ?? "A builder"}${from.firm ? ` at ${from.firm}` : ""} asked for this. The schemas below are the least their examples say: edit them into the contract every vendor implements.`
           : "A new standard service vendors can offer in a region: the contract every vendor implements, and the consent it needs."
       }
-      error={invalid ?? error}
-      result={result}
-    >
-      <form
-        className="flex flex-col gap-3"
-        data-service-type-form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          const input = schemaOf(f.input)
-          const output = schemaOf(f.output)
-          if (!input.ok) return setInvalid(`Input schema: ${input.error}`)
-          if (!output.ok) return setInvalid(`Output schema: ${output.error}`)
-          setInvalid(null)
-          const r = await run("/api/admin/vendors/service-types", {
+      thing="Service type"
+      schema={serviceTypeSchema}
+      defaultValues={from ? typeFormFromRequest(from) : BLANK_TYPE}
+      addAnother={!from}
+      fields={{ consent_purpose: "consent", input_schema: "input", output_schema: "output", innovator_licences: "innovatorLicences", vendor_licences: "vendorLicences", moves_money: "movesMoney" }}
+      onSubmit={async (f) => {
+        const region = f.region.toUpperCase()
+        const out = await send(
+          "/api/admin/vendors/service-types",
+          {
             service_type: {
-              region: f.region.trim().toUpperCase(),
-              key: f.key.trim(),
-              name: f.name.trim(),
+              region,
+              key: f.key,
+              name: f.name,
               category: f.category,
-              ...(f.description.trim() ? { description: f.description.trim() } : {}),
-              input_schema: input.value,
-              output_schema: output.value,
-              consent_purpose: f.consent.trim(),
+              ...(f.description ? { description: f.description } : {}),
+              input_schema: JSON.parse(f.input),
+              output_schema: JSON.parse(f.output),
+              consent_purpose: f.consent,
               fills: list(f.fills),
               innovator_licences: list(f.innovatorLicences),
               vendor_licences: list(f.vendorLicences),
               moves_money: f.movesMoney,
             },
             ...(from ? { from_request: from.id } : {}),
-          })
-          if (r?.ok) onDone()
-        }}
-      >
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Region" hint="Two letters, e.g. US">
-            <Input value={f.region} onChange={(e) => set({ region: e.target.value })} maxLength={2} required data-type-region />
-          </Field>
-          <Field label="Category">
-            <select className={fieldClass} value={f.category} onChange={(e) => set({ category: e.target.value })} data-type-category>
-              {SERVICE_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {categoryLabel(c)}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <Field label="Key" hint="Lower case with underscores; vendors serve it at /v1/<key>">
-          <Input value={f.key} onChange={(e) => set({ key: e.target.value })} maxLength={60} pattern="[a-z][a-z0-9_]*" required data-type-key />
-        </Field>
-        <Field label="Name">
-          <Input value={f.name} onChange={(e) => set({ name: e.target.value })} maxLength={200} required data-type-name />
-        </Field>
-        <Field label="Description">
-          <textarea className={`${fieldClass} min-h-16`} value={f.description} onChange={(e) => set({ description: e.target.value })} maxLength={2000} />
-        </Field>
-        <Field label="Consent purpose" hint="The consent the customer gives first, e.g. identity_verification">
-          <Input value={f.consent} onChange={(e) => set({ consent: e.target.value })} maxLength={60} pattern="[a-z][a-z0-9_]*" required data-type-consent />
-        </Field>
-        <Field label="Fields its output fills" hint="Data dictionary fields, separated by commas">
-          <Input value={f.fills} onChange={(e) => set({ fills: e.target.value })} />
-        </Field>
-        <Field label="Licences the subscribing firm must hold one of" hint="Licence type ids from the region's regulatory model; empty for none">
-          <Input value={f.innovatorLicences} onChange={(e) => set({ innovatorLicences: e.target.value })} />
-        </Field>
-        <Field label="Licences the vendor must hold one of" hint="Empty for none">
-          <Input value={f.vendorLicences} onChange={(e) => set({ vendorLicences: e.target.value })} />
-        </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={f.movesMoney} onChange={(e) => set({ movesMoney: e.target.checked })} data-type-moves-money />
-          It instructs a money movement (then it runs only through an approved money rail)
-        </label>
-        <Field label="Input schema (JSON)">
-          <textarea className={`${fieldClass} min-h-32 font-mono text-xs`} value={f.input} onChange={(e) => set({ input: e.target.value })} spellCheck={false} data-type-input />
-        </Field>
-        <Field label="Output schema (JSON)">
-          <textarea className={`${fieldClass} min-h-32 font-mono text-xs`} value={f.output} onChange={(e) => set({ output: e.target.value })} spellCheck={false} data-type-output />
-        </Field>
-        <div>
-          <Button type="submit" disabled={busy || !f.key.trim() || !f.name.trim() || !f.consent.trim() || result !== null} data-add-service-type-submit>
-            {busy ? "Adding…" : "Add service type"}
-          </Button>
-        </div>
-      </form>
-    </AdminSheet>
+          },
+          { fetcher },
+        )
+        return out.ok ? { ...out, key: `${region}/${f.key}` } : out
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <TextField name="region" label="Region" description="Two letters, for example US" maxLength={2} />
+      <SelectField name="category" label="Category" options={SERVICE_CATEGORIES.map((c) => ({ value: c, label: categoryLabel(c) }))} />
+      <TextField name="key" label="Key" description="Lower case with underscores; vendors serve it at /v1/<key>" maxLength={60} />
+      <TextField name="name" label="Name" maxLength={200} />
+      <TextareaField name="description" label="Description" optional maxLength={2000} />
+      <TextField name="consent" label="Consent purpose" description="The consent the customer gives first, for example identity_verification" maxLength={60} />
+      <TextField name="fills" label="Fields its output fills" optional description="Data dictionary fields, separated by commas" />
+      <TextField name="innovatorLicences" label="Licences the subscribing firm must hold one of" optional description="Licence type ids from the region's regulatory model" />
+      <TextField name="vendorLicences" label="Licences the vendor must hold one of" optional />
+      <CheckboxField name="movesMoney" label="It instructs a money movement" description="Then it runs only through an approved money rail." />
+      <TextareaField name="input" label="Input schema (JSON)" mono rows={6} />
+      <TextareaField name="output" label="Output schema (JSON)" mono rows={6} />
+    </FormDrawer>
   )
 }
 
@@ -392,7 +367,7 @@ export function RequestedTypes({ requests, onChanged = () => undefined, fetcher 
           setDeclining(r)
         }}
       />
-      <AddServiceTypeSheet open={defining !== null} from={defining} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
+      <AddServiceTypeSheet open={defining !== null} from={defining} onClose={close} onDone={onChanged} fetcher={fetcher} />
       <DeclineRequestSheet request={declining} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
     </>
   )
@@ -421,6 +396,12 @@ export function VendorsView({ data, initialView = "types", onChanged = () => und
       : { label: "Suspend offering", onSelect: () => setActing(o), destructive: true, attrs: { "data-offering-action": "suspend" } },
   ]
   const [dirty, setDirty] = useState(false)
+  const addButton = (where: "cta" | "empty") => (
+    <Button onClick={() => setAdding(true)} data-add-service-type={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <Plus />
+      Add service type
+    </Button>
+  )
   const closeSheet = () => {
     setAdding(false)
     setActing(null)
@@ -482,14 +463,7 @@ export function VendorsView({ data, initialView = "types", onChanged = () => und
         onClearFilters={() => (setRegion([]), setCategory([]), setStatus([]))}
         onExport={exportCsv}
         exportDisabled={view === "types" ? !types.length : view === "offerings" ? !offerings.length : !firms.length}
-        cta={
-          view === "types" ? (
-            <Button onClick={() => setAdding(true)} data-add-service-type>
-              <Plus />
-              Add service type
-            </Button>
-          ) : null
-        }
+        cta={view === "types" ? addButton("cta") : null}
         page={paged.page}
         pages={paged.pages}
         total={view === "types" ? types.length : view === "offerings" ? offerings.length : firms.length}
@@ -510,7 +484,7 @@ export function VendorsView({ data, initialView = "types", onChanged = () => und
               dateOf(t.updatedAt),
               <RowActions key="a" name={t.name} actions={[{ label: "View details", onSelect: () => setPeekType(t), attrs: { "data-view-service-type": `${t.region}/${t.key}` } }]} />,
             ])}
-            empty={data.serviceTypes.length ? "No service types match these filters." : "No service types yet. Add the first one."}
+            empty={data.serviceTypes.length ? NO_RESULTS : { title: "Add your first service type", body: "A service type is a standard service vendors offer in a region: the contract each one implements and the consent it needs.", action: addButton("empty") }}
           />
         ) : view === "firms" ? (
           <AdminTable
@@ -610,7 +584,7 @@ export function VendorsView({ data, initialView = "types", onChanged = () => und
         notes={peekFirm ? [["Next step", nextWords(peekFirm)]] : []}
         onClose={() => setPeekFirm(null)}
       />
-      <AddServiceTypeSheet open={adding} onClose={closeSheet} onDone={() => setDirty(true)} />
+      <AddServiceTypeSheet open={adding} onClose={closeSheet} onDone={onChanged} />
       <SuspendOfferingSheet offering={acting} onClose={closeSheet} onDone={() => setDirty(true)} />
     </div>
   )

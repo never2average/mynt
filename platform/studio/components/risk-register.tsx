@@ -10,7 +10,10 @@
 // Whatever Mynt can't answer says "Not available." with why. Mynt checks every change again and may refuse; its
 // reason is shown in its own words. The views are server-renderable for the tests.
 import { useEffect, useState } from "react"
-import { ClipboardCheck, ExternalLink, ShieldPlus } from "lucide-react"
+import { ShieldPlus } from "lucide-react"
+import { z } from "zod"
+import { EmptyState, RowActions } from "@/components/admin-kit"
+import { FormDrawer, SelectField, send, TextareaField, TextField } from "@/components/form-drawer"
 
 import { RiskDetailSheet } from "@/components/risk-detail"
 import { Button } from "@/components/ui/button"
@@ -98,6 +101,11 @@ export function RiskRegisterSection({
   const [reviewing, setReviewing] = useState<RiskRow | null>(null)
   const [opened, setOpened] = useState<string | null>(null)
   const manage = data.available && data.canManage
+  const addButton = (where: "cta" | "empty") => (
+    <Button onClick={() => setAdding(true)} data-add-risk={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <ShieldPlus /> Add risk
+    </Button>
+  )
   // A copied link (?risk=<id>) opens that risk's detail.
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get("risk")
@@ -109,11 +117,7 @@ export function RiskRegisterSection({
         <h2 id={`risk-register-${subject.type}`} className="text-sm font-semibold">
           {title}
         </h2>
-        {manage && (
-          <Button size="sm" variant="outline" onClick={() => setAdding(true)} data-add-risk>
-            <ShieldPlus /> Add risk
-          </Button>
-        )}
+        {manage && addButton("cta")}
       </div>
       {filters}
       {!data.available ? (
@@ -135,11 +139,15 @@ export function RiskRegisterSection({
               <Table>
                 <TableHeader>
                   <TableRow>
-                    {REGISTER_TABLE_HEAD.map((h) => (
-                      <TableHead key={h} className={h === "Action" ? "text-right" : undefined}>
-                        {h}
-                      </TableHead>
-                    ))}
+                    {REGISTER_TABLE_HEAD.map((h) =>
+                      h === "Action" ? (
+                        <TableHead key={h} className="w-12">
+                          <span className="sr-only">Actions</span>
+                        </TableHead>
+                      ) : (
+                        <TableHead key={h}>{h}</TableHead>
+                      ),
+                    )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -164,19 +172,14 @@ export function RiskRegisterSection({
                       <TableCell className="text-xs whitespace-nowrap tabular-nums" data-overdue={r.overdue ? "true" : undefined}>
                         {reviewText(r)}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <span className="flex justify-end gap-2">
-                          {subject.type !== "platform" && (
-                            <Button size="sm" variant="outline" onClick={(e) => (e.stopPropagation(), setOpened(r.id))} data-open-risk={r.id}>
-                              <ExternalLink /> Open
-                            </Button>
-                          )}
-                          {manage && (
-                            <Button size="sm" variant="outline" onClick={(e) => (e.stopPropagation(), setReviewing(r))} data-review-risk={r.id}>
-                              <ClipboardCheck /> Review risk
-                            </Button>
-                          )}
-                        </span>
+                      <TableCell className="w-12 py-1 text-right" data-actions-cell>
+                        <RowActions
+                          name={r.title}
+                          actions={[
+                            subject.type !== "platform" && { label: "Open", onSelect: () => setOpened(r.id), attrs: { "data-open-risk": r.id } },
+                            manage && { label: "Review risk", onSelect: () => setReviewing(r), attrs: { "data-review-risk": r.id } },
+                          ]}
+                        />
                       </TableCell>
                     </TableRow>
                   ))}
@@ -184,9 +187,9 @@ export function RiskRegisterSection({
               </Table>
             </div>
           ) : (
-            <p className="rounded-lg border px-4 py-4 text-sm text-muted-foreground" data-none>
-              No risks on the register yet.{manage ? " Add one: what could go wrong, how likely and how bad." : ""}
-            </p>
+            <div className="rounded-lg border px-4 py-4" data-none>
+              {manage ? <EmptyState title="Add your first risk" body="Say what could go wrong, how likely it is and how bad it would be; the register keeps who owns it and when it's next reviewed." action={addButton("empty")} /> : <p className="text-center text-sm text-muted-foreground">No risks on the register yet.</p>}
+            </div>
           )}
         </>
       )}
@@ -323,90 +326,6 @@ function AreaSelect({ value, onChange, unassigned }: { value: RiskArea | ""; onC
 
 // The first category that falls under an area, so Add risk on a tab starts on a category that belongs there.
 const categoryFor = (area: RiskArea | undefined): RiskCategory => (area ? (RISK_CATEGORIES.find((c) => RISK_AREA_OF_CATEGORY[c] === area) ?? "other") : "security")
-
-export function AddRiskView({
-  owners,
-  busy = false,
-  error = null,
-  result = null,
-  onSubmit,
-  area,
-}: {
-  owners: { userId: string; name: string }[]
-  busy?: boolean
-  error?: string | null
-  result?: string | null
-  onSubmit: (c: Extract<RiskChange, { action: "add" }>) => void
-  area?: RiskArea // Mynt's own register: the risk's area, starting on the tab's
-}) {
-  const [title, setTitle] = useState("")
-  const [riskArea, setRiskArea] = useState<RiskArea | undefined>(area)
-  const [category, setCategory] = useState<RiskCategory>(categoryFor(area))
-  const [description, setDescription] = useState("")
-  const [likelihood, setLikelihood] = useState(3)
-  const [impact, setImpact] = useState(3)
-  const [mitigation, setMitigation] = useState("")
-  const [owner, setOwner] = useState("")
-  const [reviewBy, setReviewBy] = useState("")
-  return (
-    <form
-      className="flex flex-col gap-3"
-      data-add-risk-form
-      onSubmit={(e) => {
-        e.preventDefault()
-        onSubmit({
-          action: "add",
-          title: title.trim(),
-          category,
-          ...(riskArea ? { risk_area: riskArea } : {}),
-          likelihood,
-          impact,
-          ...(description.trim() ? { description: description.trim() } : {}),
-          ...(mitigation.trim() ? { mitigation: mitigation.trim() } : {}),
-          ...(owner ? { owner_user_id: owner } : {}),
-          ...(reviewBy ? { review_by: reviewBy } : {}),
-        })
-      }}
-    >
-      <label className="flex flex-col gap-1 text-sm">
-        What could go wrong
-        <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required data-risk-field="title" />
-      </label>
-      {area !== undefined && <AreaSelect value={riskArea ?? ""} onChange={setRiskArea} />}
-      <label className="flex flex-col gap-1 text-sm">
-        Category
-        <select className={field} value={category} onChange={(e) => setCategory(e.target.value as RiskCategory)} data-risk-field="category">
-          {RISK_CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {RISK_CATEGORY_LABELS[c]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Description (optional)
-        <textarea className={`${field} min-h-20`} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} data-risk-field="description" />
-      </label>
-      <div className="grid grid-cols-2 gap-3">
-        <ScoreSelect label="Likelihood" value={likelihood} onChange={setLikelihood} words={LIKELIHOOD_WORDS} name="likelihood" />
-        <ScoreSelect label="Impact" value={impact} onChange={setImpact} words={IMPACT_WORDS} name="impact" />
-      </div>
-      <p className="text-xs text-muted-foreground" data-risk-score-preview>
-        Score: {scoreText(likelihood, impact)}
-      </p>
-      <label className="flex flex-col gap-1 text-sm">
-        Mitigation (optional)
-        <textarea className={`${field} min-h-20`} value={mitigation} onChange={(e) => setMitigation(e.target.value)} maxLength={4000} data-risk-field="mitigation" />
-      </label>
-      <OwnerSelect owners={owners} value={owner} onChange={setOwner} keep="You" />
-      <label className="flex flex-col gap-1 text-sm">
-        Review by (optional)
-        <input className={field} type="date" value={reviewBy} onChange={(e) => setReviewBy(e.target.value)} data-risk-field="review_by" />
-      </label>
-      <Outcome busy={busy} error={error} result={result} submitLabel="Add risk" busyLabel="Adding…" disabled={title.trim().length < 3} name="add" />
-    </form>
-  )
-}
 
 export function ReviewRiskView({
   risk,
@@ -566,6 +485,22 @@ function useSubmit(subject: RiskSubject, open: boolean, onDone: () => void, fetc
   return { busy, error, result, round, submit }
 }
 
+const riskSchema = z.object({
+  title: z.string().trim().min(3, "Say what could go wrong, in 3 characters or more.").max(200, "200 characters at most."),
+  riskArea: z.string(),
+  category: z.string().min(1, "Choose a category."),
+  description: z.string().trim().max(4000, "4,000 characters at most."),
+  likelihood: z.string(),
+  impact: z.string(),
+  mitigation: z.string().trim().max(4000, "4,000 characters at most."),
+  owner: z.string(),
+  reviewBy: z.string(),
+})
+
+const scoreOptions = (words: string[]) => SCORES.map((n) => ({ value: String(n), label: `${n}: ${words[n]}` }))
+
+/** Add risk: what could go wrong, how likely and how bad (1 to 5 each, with the score as it's picked), who owns it
+ * and when it's next reviewed. "Add another" for a register entered in one sitting. */
 export function AddRiskSheet({
   subject,
   owners,
@@ -581,23 +516,57 @@ export function AddRiskSheet({
   onClose: () => void
   onDone: () => void
   fetcher?: typeof fetch
-  area?: RiskArea
+  area?: RiskArea // Mynt's own register: the risk's area, starting on the tab's
 }) {
-  const s = useSubmit(subject, open, onDone, fetcher)
+  if (!open) return null
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-add-risk-sheet>
-        <SheetHeader>
-          <SheetTitle>Add risk</SheetTitle>
-          <SheetDescription>
-            A risk on {subject.type === "app" ? "this app's" : subject.type === "platform" ? "Mynt's own" : "this product's"} register: what could go wrong, how likely it is and how bad it would be (1 to 5 each), who owns it and when it&apos;s next reviewed. Recorded in the audit trail.
-          </SheetDescription>
-        </SheetHeader>
-        <div className="px-4 pb-6">
-          <AddRiskView key={`${area ?? ""}:${s.round}`} owners={owners} busy={s.busy} error={s.error} result={s.result} onSubmit={(c) => void s.submit(c)} area={area} />
-        </div>
-      </SheetContent>
-    </Sheet>
+    <FormDrawer
+      id="add-risk"
+      title="Add risk"
+      description={`A risk on ${subject.type === "app" ? "this app's" : subject.type === "platform" ? "Mynt's own" : "this product's"} register: what could go wrong, how likely it is and how bad it would be (1 to 5 each), who owns it and when it's next reviewed. Recorded in the audit trail.`}
+      thing="Risk"
+      schema={riskSchema}
+      defaultValues={{ title: "", riskArea: area ?? "", category: categoryFor(area), description: "", likelihood: "3", impact: "3", mitigation: "", owner: "", reviewBy: "" }}
+      addAnother
+      fields={{ risk_area: "riskArea", owner_user_id: "owner", review_by: "reviewBy" }}
+      onSubmit={(v) =>
+        send(
+          routeOf(subject),
+          {
+            action: "add",
+            title: v.title,
+            category: v.category,
+            ...(v.riskArea ? { risk_area: v.riskArea } : {}),
+            likelihood: Number(v.likelihood),
+            impact: Number(v.impact),
+            ...(v.description ? { description: v.description } : {}),
+            ...(v.mitigation ? { mitigation: v.mitigation } : {}),
+            ...(v.owner ? { owner_user_id: v.owner } : {}),
+            ...(v.reviewBy ? { review_by: v.reviewBy } : {}),
+          },
+          { fetcher },
+        )
+      }
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      {(form) => (
+        <>
+          <TextField name="title" label="What could go wrong" maxLength={200} />
+          {area !== undefined && <SelectField name="riskArea" label="Risk area" options={RISK_AREAS.map((a) => ({ value: a, label: RISK_AREA_LABELS[a] }))} />}
+          <SelectField name="category" label="Category" options={RISK_CATEGORIES.map((c) => ({ value: c, label: RISK_CATEGORY_LABELS[c] }))} />
+          <TextareaField name="description" label="Description" optional maxLength={4000} />
+          <SelectField name="likelihood" label="Likelihood" options={scoreOptions(LIKELIHOOD_WORDS)} />
+          <SelectField name="impact" label="Impact" options={scoreOptions(IMPACT_WORDS)} />
+          <p className="-mt-2 text-xs text-muted-foreground" data-risk-score-preview>
+            Score: {scoreText(Number(form.watch("likelihood")), Number(form.watch("impact")))}
+          </p>
+          <TextareaField name="mitigation" label="Mitigation" optional maxLength={4000} />
+          {owners.length > 0 && <SelectField name="owner" label="Owner" optional none="You" options={owners.map((o) => ({ value: o.userId, label: o.name }))} />}
+          <TextField name="reviewBy" label="Review by" optional type="date" />
+        </>
+      )}
+    </FormDrawer>
   )
 }
 

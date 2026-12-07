@@ -109,7 +109,6 @@ const DETAIL_TABS: { id: DetailTab; label: string }[] = [
 export function WorkspaceDetailView({ detail, onBack, onChanged = () => undefined, initialTab = "members", sheetOpen = false }: { detail: WorkspaceDetail; onBack: () => void; onChanged?: () => void; initialTab?: DetailTab; sheetOpen?: boolean }) {
   const [tab, setTab] = useState<DetailTab>(initialTab)
   const [inviting, setInviting] = useState(sheetOpen)
-  const [dirty, setDirty] = useState(false)
   const w = detail.workspace
   return (
     <>
@@ -158,14 +157,8 @@ export function WorkspaceDetailView({ detail, onBack, onChanged = () => undefine
       <InviteWorkspaceMemberSheet
         workspace={w}
         open={inviting}
-        onClose={() => {
-          setInviting(false)
-          if (dirty) {
-            setDirty(false)
-            onChanged()
-          }
-        }}
-        onDone={() => setDirty(true)}
+        onClose={() => setInviting(false)}
+        onDone={onChanged}
       />
     </>
   )

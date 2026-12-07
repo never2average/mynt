@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { rowMenuItems } from "./row-menu";
+import { choose, field, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
 
 // Settings → Entities and an entity's page: the table of linked entities (row actions in a ⋯ menu, Link entity as the
 // labelled call to action), the entity's metadata card and its four tabs, the drive browser (breadcrumb, folders then
@@ -20,6 +21,7 @@ const { FirmSecretarialTab } = await import("@/components/firm-entity-tabs");
 const lib = await import("@/lib/entities");
 
 beforeAll(() => {
+  stubBrowser();
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -187,19 +189,23 @@ describe("an entity's page", () => {
     const done = vi.fn();
     const r = render(<DriveSheet sheet={{ kind: "upload" }} base={`/api/entities/${ENT}/documents`} folder={FOLDER} types={LISTING.types} limits={overview.limits} onClose={() => undefined} onDone={done} fetcher={fetcher} />)
     const zone = document.querySelector("[data-drop-zone]")!
-    fireEvent.drop(zone, { dataTransfer: { files: [new File(["x"], "run.exe")] } });
-    expect(document.body.textContent).toContain("This Mynt takes .pdf, .png files.");
-    fireEvent.drop(zone, { dataTransfer: { files: [new File(["%PDF"], "board.pdf", { type: "application/pdf" })] } });
-    fireEvent.change(document.querySelector("[data-field=effective_date]")!, { target: { value: "2026-03-31" } });
-    await act(async () => {
-      fireEvent.click(document.querySelector("[data-sheet-submit]")!);
-    });
+    // Nothing chosen: submitting says so on the field, never a disabled Upload.
+    expect(document.querySelector<HTMLButtonElement>("[data-sheet-submit]")!.disabled).toBe(false);
+    await submitDrawer();
+    expect(fieldError("file")).toBe("Choose a file to upload.");
+    await act(async () => void fireEvent.drop(zone, { dataTransfer: { files: [new File(["x"], "run.exe")] } }));
+    await waitFor(() => expect(fieldError("file")).toBe("This Mynt takes .pdf, .png files."));
+    await act(async () => void fireEvent.drop(zone, { dataTransfer: { files: [new File(["%PDF"], "board.pdf", { type: "application/pdf" })] } }));
+    await waitFor(() => expect(fieldError("file")).toBeNull());
+    await fill("effective", "2026-03-31");
+    await choose("documentType", "minutes");
+    await submitDrawer();
     await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(posts).toHaveLength(1);
     expect(posts[0].get("folder_id")).toBe(FOLDER);
     expect(posts[0].get("document_type")).toBe("minutes");
     expect(posts[0].get("effective_date")).toBe("2026-03-31");
     expect((posts[0].get("file") as File).name).toBe("board.pdf");
-    expect(document.body.textContent).toContain("Not scanned");
     r.unmount();
   });
 
@@ -240,12 +246,31 @@ describe("the secretarial calendar", () => {
     const types = lib.fromObligationTypes({ types: [{ id: "annual_report_state", name: "Annual report to the state of incorporation", description: "Where that state requires one.", default_frequency: "annual", authority_hint: "Entity to fill" }] });
     render(<ObligationSheet sheet={{ kind: "add" }} base={`/api/entities/${ENT}/secretarial`} docsBase={`/api/entities/${ENT}/documents`} types={types} members={[{ userId: "u1", name: "Olga" }]} onClose={() => undefined} onDone={() => undefined} fetcher={fetcher} />);
     expect(document.body.textContent).toContain("Mynt states no law");
-    fireEvent.change(document.querySelector("[data-field=next_due]")!, { target: { value: "2027-03-01" } });
-    fireEvent.change(document.querySelector("[data-field=responsible_user_id]")!, { target: { value: "u1" } });
-    await act(async () => {
-      fireEvent.click(document.querySelector("[data-sheet-submit]")!);
-    });
+    // The type is required; everything else says "(optional)".
+    expect(document.querySelector("[data-form-field=typeId] label")!.textContent).toBe("Type");
+    expect(document.querySelector("[data-form-field=authority] label")!.textContent).toBe("Authority(optional)");
+    expect(field("notes")!.tagName).toBe("TEXTAREA");
+    await fill("nextDue", "2027-03-01");
+    await choose("responsible", "u1");
+    await submitDrawer();
     expect(bodies).toEqual([{ action: "add", type_id: "annual_report_state", next_due: "2027-03-01", responsible_user_id: "u1" }]);
+  });
+
+  it("Add obligation checks a title on blur and on submit, and offers Add another", async () => {
+    const bodies: unknown[] = [];
+    const fetcher = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ ok: true, message: "Added." }), { status: 200 });
+    }) as typeof fetch;
+    const types = lib.fromObligationTypes({ types: [{ id: "annual_report_state", name: "Annual report", description: "d", default_frequency: "annual" }] });
+    render(<ObligationSheet sheet={{ kind: "add" }} base={`/api/entities/${ENT}/secretarial`} docsBase={`/api/entities/${ENT}/documents`} types={types} members={[]} onClose={() => undefined} onDone={() => undefined} fetcher={fetcher} />);
+    expect(document.querySelector("[data-add-another]")).not.toBeNull();
+    await fill("title", "ab");
+    await act(async () => void fireEvent.blur(field("title")!));
+    expect(fieldError("title")).toBe("A title is 3 characters or more (or leave it empty).");
+    await submitDrawer();
+    expect(bodies).toEqual([]);
+    expect(document.activeElement).toBe(field("title"));
   });
 
   it("Mark done picks evidence from the entity's own documents", async () => {

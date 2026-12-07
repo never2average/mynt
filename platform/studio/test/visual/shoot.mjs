@@ -147,14 +147,15 @@ const checkTables = async (page, pageMayScroll) =>
       if (!/auto|scroll/.test(cs.overflowY) || el.scrollHeight <= el.clientHeight + 1 || !el.getBoundingClientRect().height) continue;
       scrollers.push(`${tag(el)} ${el.scrollHeight}>${el.clientHeight}`);
       const isBox = boxes.includes(el);
-      const isSheet = el.matches("[role=dialog]");
+      // A sheet, or a drawer's body between its header and its sticky footer (components/form-drawer.tsx).
+      const isSheet = el.matches("[role=dialog], [role=dialog] [data-drawer-body]");
       const isPage = boxes.length ? boxes.every((box) => el.contains(box)) : el.contains(document.querySelector("[data-admin-overview]"));
       if (!(isBox || isSheet || (isPage && (pageMayScroll || atMinimum)))) fails.push(`(b) ${tag(el)} scrolls down too: ${el.scrollHeight}>${el.clientHeight}`);
     }
     const sheetOpen = document.querySelector("[role=dialog]") !== null;
     const measured = [];
     for (const box of inSheet) {
-      const sheet = box.closest("[role=dialog]");
+      const sheet = box.closest("[data-drawer-body]") ?? box.closest("[role=dialog]");
       const rows = box.querySelectorAll("tbody tr").length;
       const own = box.scrollHeight > box.clientHeight + 1;
       if (own) fails.push(`(b) a table in a sheet scrolls on its own: ${box.scrollHeight}>${box.clientHeight}`);
