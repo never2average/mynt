@@ -14,6 +14,7 @@ import { ChatWorkspaceShell } from "@/components/chat-workspace-shell";
 
 import { AppInfoTab } from "@/components/app-panel-tabs";
 import { APP_TABS, APP_TAB_LABELS, isAppTab, PANEL_TAB_EVENT, type AppTab } from "@/lib/app-panel";
+import { WORKSPACE_STATE_EVENT } from "@/components/workspace-controls";
 
 // The builder's right-hand tabs: the live preview (the default; its controls are in the top bar),
 // then the app's Products, Agreements, Customers, Security & risk, P&L, SDK and Activity, each live and for
@@ -159,9 +160,23 @@ export function ProjectWorkspaceShell({
     selectedProject?.conversations.find(
       (build) => build.id === selectedConversationId,
     ) ?? null;
-  const previewUrl = selectedConversationId
-    ? (selectedBuild?.previewUrl ?? null)
-    : (selectedProject?.previewUrl ?? null);
+  // The app's workspace (on a Mynt that has them) serves the preview from its own dev server: that's the app as it is
+  // now, so it's shown over a build's; a build's stays for pages from before workspaces.
+  const [workspacePreview, setWorkspacePreview] = useState<{ projectId: string; url: string | null } | null>(null);
+  useEffect(() => {
+    const onState = (e: Event) => {
+      const d = (e as CustomEvent<{ projectId?: string; previewUrl?: string | null }>).detail;
+      if (d?.projectId && d.projectId === projectId) setWorkspacePreview({ projectId: d.projectId, url: d.previewUrl ?? null });
+    };
+    window.addEventListener(WORKSPACE_STATE_EVENT, onState);
+    return () => window.removeEventListener(WORKSPACE_STATE_EVENT, onState);
+  }, [projectId]);
+  const workspaceUrl = workspacePreview?.projectId === projectId ? workspacePreview.url : null;
+  const previewUrl =
+    workspaceUrl ??
+    (selectedConversationId
+      ? (selectedBuild?.previewUrl ?? null)
+      : (selectedProject?.previewUrl ?? null));
   const showWorkspacePanel = Boolean(projectId);
   const isMobile = useIsMobile();
   const [mobileView, setMobileView] = useState<"chat" | "preview">("chat");

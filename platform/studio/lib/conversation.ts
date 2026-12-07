@@ -5,6 +5,7 @@ import { currentSession } from "./session";
 import { sessionStore } from "./session-store";
 import { workspaceProductFrom } from "./product-panel";
 import { callStudioTool, logLine } from "./studio-server";
+import { workspaceFollowFrom, workspaceToMessages } from "./workspace-chat";
 
 // History messages in the AI SDK's shape, as the chat panel draws them.
 export function toUIMessages(history: HistoryMessage[]): UIMessage[] {
@@ -26,13 +27,20 @@ export function toUIMessages(history: HistoryMessage[]): UIMessage[] {
 export async function loadConversation(
   appId: string,
   buildId: string,
-): Promise<{ messages: UIMessage[]; follow: { after: number } | null; build: BuildState | null }> {
+): Promise<{ messages: UIMessage[]; follow: { after: number } | null; build: BuildState | null; workspace?: boolean }> {
   const none = { messages: [], follow: null, build: null };
   const session = await currentSession();
   if (!session?.tokens) return none;
   try {
     const mynt = await connectMynt(session);
     try {
+      // A conversation in the app's workspace (Mynt's app workspaces), when the id is one: its messages and the
+      // agent's, and where to follow on from while a turn is open.
+      const conversation = (await callStudioTool(mynt, "get_workspace_activity", { conversation_id: buildId, limit: 200 }).catch(() => null)) as { app_id?: unknown } | null;
+      if (conversation) {
+        if (conversation.app_id !== appId) return none;
+        return { messages: toUIMessages(workspaceToMessages(buildId, conversation)), follow: workspaceFollowFrom(conversation), build: null, workspace: true };
+      }
       const build = (await callStudioTool(mynt, "get_build", { build_id: buildId })) as { app_id?: unknown } | null;
       if (build?.app_id !== appId) return none;
       const activity = await callStudioTool(mynt, "get_build_activity", { build_id: buildId, limit: 200 });
@@ -101,4 +109,28 @@ export function appNameIn(appsReply: unknown, appId: string): string {
     : undefined;
   const name = typeof app?.name === "string" ? app.name.trim() : "";
   return name ? name.slice(0, 80) : "App";
+}
+
+// The conversation reopening the app resumes: its workspace's current one, on a Mynt with app workspaces. Null when
+// there's none yet (or no workspaces, or Mynt can't be read): the page then opens empty.
+export async function currentWorkspaceConversation(appId: string): Promise<string | null> {
+  const session = await currentSession();
+  if (!session?.tokens) return null;
+  try {
+    const mynt = await connectMynt(session);
+    try {
+      const w = (await callStudioTool(mynt, "get_app_workspace", { app_id: appId }).catch(() => null)) as { conversation?: { id?: unknown } | null } | null;
+      const id = w?.conversation?.id;
+      return typeof id === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(id) ? id : null;
+    } finally {
+      await mynt.close().catch(() => undefined);
+    }
+  } catch (err) {
+    console.error(logLine("opening the app's conversation", err));
+    return null;
+  } finally {
+    await sessionStore()
+      .save(session)
+      .catch(() => undefined);
+  }
 }

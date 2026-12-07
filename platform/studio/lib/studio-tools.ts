@@ -606,6 +606,19 @@ export const STUDIO_TOOLS = {
   steer_build: z.object({ build_id: id, message: z.string().trim().min(3).max(4000) }).strict(),
   // The builder chat's Ship (and /ship): ends the session build; the agent ships it and Mynt verifies it.
   finish_build: z.object({ build_id: id }).strict(),
+  // The app's long-running workspace (Mynt's app workspaces): the builder chat's conversation with the coding agent
+  // there. A message is the next turn; Ship sends the tree to Mynt's verification; Stop, /clear and /resume.
+  get_app_workspace: z.object({ app_id: id }).strict(),
+  send_workspace_message: z.object({ app_id: id, message: z.string().trim().min(1).max(8000), conversation_id: id.optional() }).strict(),
+  get_workspace_activity: z
+    .object({ conversation_id: id, limit: z.number().int().min(1).max(200).optional(), after: z.number().int().min(0).optional(), text_deltas: z.boolean().optional(), reasoning: z.boolean().optional() })
+    .strict(),
+  stop_workspace_turn: z.object({ app_id: id }).strict(),
+  ship_workspace: z.object({ app_id: id }).strict(),
+  pause_app_workspace: z.object({ app_id: id }).strict(),
+  list_workspace_conversations: z.object({ app_id: id, limit: z.number().int().min(1).max(200).optional() }).strict(),
+  new_workspace_conversation: z.object({ app_id: id }).strict(),
+  resume_workspace_conversation: z.object({ app_id: id, conversation_id: id }).strict(),
   // sandbox (reading only)
   sandbox_files: z.object({ build_id: id, path: z.string().max(1000).optional() }).strict(),
   sandbox_diff: z.object({ build_id: id }).strict(),

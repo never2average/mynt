@@ -11,16 +11,18 @@ export async function generateMetadata({ params }: { params: Promise<{ serviceId
   return { title: name === "App" ? "Service" : name };
 }
 
-// One build of a service, as a conversation with Mynt's coding agent, beside the service's tabs.
+// A conversation with Mynt's coding agent in the service's workspace (or, from before workspaces, one build), beside
+// the service's tabs.
 export default async function ServiceBuildPage({ params }: { params: Promise<{ serviceId: string; conversationId: string }> }) {
   const { serviceId, conversationId } = await params;
-  const { messages: initialMessages, follow, build } = await loadConversation(serviceId, conversationId);
+  const { messages: initialMessages, follow, build, workspace } = await loadConversation(serviceId, conversationId);
   return (
     <Assistant
       kind="service"
       initialMessages={initialMessages}
       follow={follow}
       build={build}
+      workspace={workspace === true}
       selectedProjectId={serviceId}
       selectedConversationId={conversationId}
       welcome={<ProjectWelcome kind="service" />}

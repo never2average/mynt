@@ -326,7 +326,7 @@ describe("slash commands in the builder chat", () => {
   it("lists the panel tabs by their ids, /ship and the agent prompts; no /new", async () => {
     render(<BuilderChat sent={[]} />);
     await type("/");
-    expect(names()).toEqual(["preview", "products", "agreements", "customers", "security", "risk", "pnl", "sdk", "activity", "ship", "fix", "add"]);
+    expect(names()).toEqual(["preview", "products", "agreements", "customers", "security", "risk", "pnl", "sdk", "activity", "ship", "clear", "resume", "fix", "add"]);
     await type("/fi");
     await press("Enter");
     await settle();

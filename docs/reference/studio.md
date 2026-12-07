@@ -208,6 +208,19 @@ Opening an app (`/<app id>`) shows the chat with Mynt's coding agent on the left
 
 ### The chat
 
+On a Mynt with app workspaces, the chat is a continuing conversation with the coding agent in the app's long-running workspace ([App workspaces](apps-and-builds.md#app-workspaces)):
+
+- Each message is the next turn of the conversation: the agent carries on with everything said before, in the same working tree, on the same machine. A message sent while the agent is mid-turn steers it.
+- The conversation's address is `/<app id>/<conversation id>`. Opening the app (`/<app id>`) reopens its current conversation, the next day too, with its history; a turn still running is followed live.
+- Above the composer, **Workspace: Warm**, **Paused**, **Restoring**, **Rebuilt from saved state**, **Starting** or **Saved**, with what happens next (when it pauses, that a message resumes it, when it's deleted).
+- **Stop** shows while the agent is at work and interrupts its turn; the work so far stays.
+- **Ship** (and `/ship`) waits for the turn under way, then the agent wraps up and Mynt verifies the work in a clean sandbox; the chat follows that verification. Messages sent meanwhile wait until it ends. The conversation carries on afterwards.
+- `/clear` starts a new conversation on the same workspace (the agent's context fresh); `/resume` lists the workspace's conversations and reopens one, the agent's context restored.
+- The preview on the right is the workspace's own dev server, whenever the workspace has a machine.
+- Pages of builds from before workspaces still open as their conversations; a message sent there goes to the workspace's current conversation.
+
+On a Mynt without app workspaces:
+
 - A message steers the app's running build, or starts a new build with the message as its goal.
 - The reply streams what the agent does: its words as it writes them, its commands and file edits as cards, and its reasoning as a collapsible block.
 - While a session build is open, the composer has **Ship**, which finishes the build so Mynt can verify it.
@@ -215,7 +228,7 @@ Opening an app (`/<app id>`) shows the chat with Mynt's coding agent on the left
 - Opening a past build rebuilds its conversation: its goal, the messages steered into it, its activity and how it ended.
 - Only one build starts at a time per app, whoever starts it.
 
-Typing `/` in the composer lists commands: one per tab (`/preview`, `/products`, `/agreements`, `/customers`, `/security`, `/pnl`, `/sdk`, `/activity`), `/risk` (the risk register, on Security & risk), `/ship`, `/fix` and `/add`.
+Typing `/` in the composer lists commands: one per tab (`/preview`, `/products`, `/agreements`, `/customers`, `/security`, `/pnl`, `/sdk`, `/activity`), `/risk` (the risk register, on Security & risk), `/ship`, `/clear`, `/resume`, `/fix` and `/add`.
 
 How builds work is in [Coding-agent builds](apps-and-builds.md#coding-agent-builds).
 
