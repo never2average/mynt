@@ -10,6 +10,8 @@ Mynt admins own Mynt's reference data and its list of who may sign in. Every adm
 
 Mynt Studio has a platform admin at `/platform` for Mynt's own staff. It covers all workspaces and firms, and nothing in it is scoped to a workspace.
 
+Mynt admins have no access to end customers' data. Mynt is the platform, not the regulated firm or the app that holds the customer relationship, so the platform admin has no Customers section, page or tab, and no admin tool lists or reads an end customer's records or events. The customer tools (`list_customers`, `list_customer_activity`, `get_customer`) and the money ledger (`list_money_movements`) refuse an admin like any outsider unless the admin is, in their own right, a party to those customers (see [Who reads it](runtime-api.md#who-reads-it)). Only counts with no customer in them reach the platform admin, such as `ops_status`'s readings and the "live customer data" that refuses [removing an app](#when-removal-is-refused).
+
 ### Who sees it
 
 - Only accounts Mynt says hold the `admin` role get a Platform admin badge above their name at the foot of Studio's sidebar. The role is read from `whoami`, never from a list in Studio's settings.
@@ -315,6 +317,8 @@ The reads the platform admin added to Mynt (`core/src/platform-admin.ts`) are ad
 Studio doesn't use `list_all_apps`, `admin_get_app`, `remove_app` or `revoke_user`. They stay MCP admin tools.
 
 Everything else Mynt admins do is done with the MCP tools: the regulatory model, mainnet program approvals, rails, the connector, ideas, take rates, opening public sign-up and removing a test app.
+
+None of these reads an end customer. Mynt admins have no access to end customers' data (see [The platform admin in Studio](#the-platform-admin-in-studio)).
 
 ## Invitations
 

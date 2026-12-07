@@ -8537,7 +8537,7 @@
     {
       "name": "get_customer",
       "title": "One customer",
-      "description": "One end customer of an app or a product: when first and last seen, in which environments, and the latest state of what the trail holds for them: products, consents (by product and purpose, with the evidence), disclosures shown, hand-offs, vendors' services, money movements and enrolments. Their full trail is list_customer_activity with customer. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers, and Mynt admins across all, see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it).",
+      "description": "One end customer of an app or a product: when first and last seen, in which environments, and the latest state of what the trail holds for them: products, consents (by product and purpose, with the evidence), disclosures shown, hand-offs, vendors' services, money movements and enrolments. Their full trail is list_customer_activity with customer. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it). Mynt admins have no access to end customers' data: the admin role grants nothing here, and an admin who isn't one of these parties in their own right is refused.",
       "area": "apps",
       "roles": [
         "developer",
@@ -10056,7 +10056,7 @@
     {
       "name": "link_ramp_partner_customer",
       "title": "Link a customer to the ramp partner",
-      "description": "Mynt Ramp firm or admin: complete a link a customer asked for from their own session (ramp_link.requested gives its link_reference), once the partner has onboarded them. Mynt reads the partner's identity for partner_customer_id through the adapter and links only if it matches the name (and date of birth, when both have one) the customer gave Mynt; otherwise the request is refused. Transfers, and the payout account, are used only for a verified link. You never see the developer's customer reference.",
+      "description": "Mynt Ramp firm: complete a link a customer asked for from their own session (ramp_link.requested gives its link_reference), once the partner has onboarded them. Mynt reads the partner's identity for partner_customer_id through the adapter and links only if it matches the name (and date of birth, when both have one) the customer gave Mynt; otherwise the request is refused. Transfers, and the payout account, are used only for a verified link. You never see the developer's customer reference. Mynt admins can't call it: they have no access to end customers' data.",
       "area": "vendors",
       "roles": [
         "vendor",
@@ -10941,7 +10941,7 @@
     {
       "name": "list_customer_activity",
       "title": "Customers' audit trail",
-      "description": "What happened to an app's or a product's end customers, newest first, as Mynt recorded it in the same transaction as the action: client sessions, disclosures, consent given and withdrawn, data stored and erased (field names only, never values), hand-offs and how they ended, vendors' services (identity checks, quotes, transfers) and their results, partners' identity verifications, ramp links, money movements requested to settled, and consumers' enrolments. Each event: when, what, who or which system (app key, the customer's session, a vendor or partner, a developer, the product's firm, a Mynt admin, Mynt), the environment, the customer, and the record that evidences it. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers, and Mynt admins across all, see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it). Filter by customer, kind or category, actor, environment and dates. Page with next_cursor.",
+      "description": "What happened to an app's or a product's end customers, newest first, as Mynt recorded it in the same transaction as the action: client sessions, disclosures, consent given and withdrawn, data stored and erased (field names only, never values), hand-offs and how they ended, vendors' services (identity checks, quotes, transfers) and their results, partners' identity verifications, ramp links, money movements requested to settled, and consumers' enrolments. Each event: when, what, who or which system (app key, the customer's session, a vendor or partner, a developer, the product's firm, a Mynt admin, Mynt), the environment, the customer, and the record that evidences it. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it). Mynt admins have no access to end customers' data: the admin role grants nothing here, and an admin who isn't one of these parties in their own right is refused. Filter by customer, kind or category, actor, environment and dates. Page with next_cursor.",
       "area": "apps",
       "roles": [
         "developer",
@@ -11081,7 +11081,7 @@
     {
       "name": "list_customers",
       "title": "Customers",
-      "description": "The end customers of an app or a product, newest activity first: one row per customer with the environments they're in, the products they used, when they were first and last seen, their latest event and how many sessions, hand-offs and money movements the trail holds for them. A consumer enrolled directly is a customer of the product. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers, and Mynt admins across all, see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it). q searches by pseudonym (and reference, for those shown it). Page with next_cursor.",
+      "description": "The end customers of an app or a product, newest activity first: one row per customer with the environments they're in, the products they used, when they were first and last seen, their latest event and how many sessions, hand-offs and money movements the trail holds for them. A consumer enrolled directly is a customer of the product. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it). Mynt admins have no access to end customers' data: the admin role grants nothing here, and an admin who isn't one of these parties in their own right is refused. q searches by pseudonym (and reference, for those shown it). Page with next_cursor.",
       "area": "apps",
       "roles": [
         "developer",
@@ -11459,7 +11459,7 @@
     {
       "name": "list_money_movements",
       "title": "Money movements",
-      "description": "The ledger of money movements, newest first: product, sponsor, rail, direction, amount in integer US cents, customer's state, status (requested, submitted, settled, failed, reversed), external reference and timestamps. Scoped: an admin sees all; a licence provider what it sponsors; a builder its own products. Customers appear only as a pseudonymous key. Sandbox movements only with include_sandbox: their would_refuse says what live would have refused.",
+      "description": "The ledger of money movements, newest first: product, sponsor, rail, direction, amount in integer US cents, customer's state, status (requested, submitted, settled, failed, reversed), external reference and timestamps. Scoped: a licence provider what it sponsors; a builder its own firm's products. Customers appear only as a pseudonymous key. Mynt admins have no access to end customers' data: the admin role adds nothing here, so an admin sees only what its own firm would. Sandbox movements only with include_sandbox: their would_refuse says what live would have refused.",
       "area": "licences",
       "roles": [
         "developer",

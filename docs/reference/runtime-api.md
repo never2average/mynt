@@ -391,11 +391,12 @@ Mynt has no complaint intake for end customers yet, so complaints aren't in the 
 ### Who reads it
 
 - **The app's workspace owners and admins** see the app's customers by the app's own `customer_ref`, and their pseudonym.
-- **The product's own firm, its licence providers and Mynt admins** see customers by pseudonym only. The pseudonym is the money ledger's keyed customer key (the one `list_money_movements` shows), so a sponsor can follow one customer from the trail to the ledger. It needs `MYNT_VAULT_KEY` (or else `MYNT_PSEUDONYM_SECRET`); without either, events still appear but customers can't be named, and the list says why.
+- **The product's own firm and its licence providers** see customers by pseudonym only. The pseudonym is the money ledger's keyed customer key (the one `list_money_movements` shows), so a sponsor can follow one customer from the trail to the ledger. It needs `MYNT_VAULT_KEY` (or else `MYNT_PSEUDONYM_SECRET`); without either, events still appear but customers can't be named, and the list says why.
 - **A licence provider** reading an app sees only the products it sponsors there.
-- Reading by product shows the events about that product. Events about the customer alone (data stored or erased, an identity provider's verification) are read by app, by its owners and admins and by Mynt admins. A product's firm and its sponsors still see the identity check itself, as the vendor service run for their product.
+- Reading by product shows the events about that product. Events about the customer alone (data stored or erased, an identity provider's verification) are read by app, by its owners and admins only. A product's firm and its sponsors still see the identity check itself, as the vendor service run for their product.
 - **A plain workspace member**, another workspace or a firm that doesn't sponsor the product is refused.
-- People are named as actors only to Mynt admins and the app's owners and admins. Firms are named to everyone.
+- **Mynt admins have no access to end customers' data.** Mynt is the platform, not the regulated firm or the app that holds the customer relationship. The admin role widens nothing: an admin is refused like any outsider, by app, by product or with neither, unless they are one of the parties above in their own right (an owner or admin of the app's workspace, a member of the product's firm, or a licence-provider member of a sponsoring firm), and then they see exactly what that party sees. There is no reading of every customer, and no Customers page in the platform admin.
+- People are named as actors only to the app's owners and admins. Firms are named to everyone.
 
 ### Customer tools
 

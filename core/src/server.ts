@@ -128,8 +128,13 @@ export function createServer(store: Store, user: User | null = null, ctx: AdminC
   const server = new McpServer({ name: SERVER_NAME, title: "Mynt: financial products", version: "0.6.0" });
   // Licence-provider powers need standing at the firm (store.ts, rolesWithStanding): a user read from the store already
   // has license_provider dropped while it's pending acceptance; one flagged pending is held to that here too.
-  const roles = effectiveRoles((user?.licence_provider_pending ? user.roles.filter((r) => r !== "license_provider") : user?.roles) ?? []);
+  const held = (user?.licence_provider_pending ? user.roles.filter((r) => r !== "license_provider") : user?.roles) ?? [];
+  const roles = effectiveRoles(held);
   const has = (role: Role) => roles.includes(role);
+  // The roles held in the account's own right, as if it weren't an admin. Mynt admins have no access to end customers'
+  // data, so what reads it by firm goes by these: an admin's implied licence-provider role reads no sponsor's customers
+  // (customer-events.ts, and list_money_movements in money-rails.ts).
+  const ownHas = (role: Role) => effectiveRoles(held.filter((r) => r !== "admin")).includes(role);
 
   registerCatalogTools(server, store, user);
   // A connector agent run: the public catalogue plus its own tools, nothing a person's role would give.
@@ -201,10 +206,14 @@ export function createServer(store: Store, user: User | null = null, ctx: AdminC
     registerLicenseProviderTools(server, store, user!);
   }
   // The customers' audit trail (customer-events.ts): an app's workspace owners and admins read their app's customers by
-  // reference; a product's firm, its licence providers and Mynt admins read them by pseudonym.
-  if (has("developer") || has("license_provider") || has("admin"))
-    registerCustomerTools(server, store, user!, { admin: has("admin"), licenceProvider: has("license_provider"), builder: has("innovator"), developer: has("developer") });
-  if (has("license_provider") || has("admin") || has("innovator")) registerMoneyRailTools(server, store, user!, { admin: has("admin"), licenceProvider: has("license_provider"), builder: has("innovator") });
+  // reference; a product's own firm and its licence providers read them by pseudonym. Mynt admins have no access to end
+  // customers' data: an admin gets these tools as the builder it also is, and reads only what it would without the admin
+  // role (the app's workspace it owns or administers, its own firm's products, or its firm's sponsorships if it holds
+  // the licence-provider role in its own right); anything else is refused as for any outsider.
+  if (has("developer") || has("license_provider"))
+    registerCustomerTools(server, store, user!, { licenceProvider: ownHas("license_provider"), builder: has("innovator"), developer: has("developer") });
+  if (has("license_provider") || has("admin") || has("innovator"))
+    registerMoneyRailTools(server, store, user!, { admin: has("admin"), licenceProvider: has("license_provider"), sponsorReads: ownHas("license_provider"), builder: has("innovator") });
   if (has("vendor")) {
     registerVendorTools(server, store, user!, { ...ctx.vendors, admin: has("admin") });
     registerRampAdapterTools(server, store, user!, { admin: has("admin"), vendors: ctx.vendors });

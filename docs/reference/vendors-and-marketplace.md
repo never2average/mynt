@@ -478,7 +478,7 @@ The customer starts the link, from their own session and after giving the ramp's
 
 1. `POST /v1/client/ramp_links { product_id }` answers a `link_reference`.
 2. The ramp firm gets `ramp_link.requested` with only that reference, never the builder's customer reference.
-3. Once the partner has onboarded the customer, the ramp firm completes it with `link_ramp_partner_customer { link_reference, partner_customer_id, partner_payout_account_id? }`.
+3. Once the partner has onboarded the customer, the ramp firm completes it with `link_ramp_partner_customer { link_reference, partner_customer_id, partner_payout_account_id? }`. Only the ramp firm can: Mynt admins have no access to end customers' data.
 
 Mynt reads the partner's identity for that customer through the adapter and links only if:
 
