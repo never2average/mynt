@@ -23,7 +23,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ChatWelcome } from "@/components/chat-welcome"
 import { ChatWorkspaceShell } from "@/components/chat-workspace-shell"
 import { DocsButton } from "@/components/connect-agent"
-import { CreateProductSheet } from "@/components/create-product-sheet"
 import { CustomerEvents, CustomersList } from "@/components/customer-trail"
 import { Section } from "@/components/dashboard-panels"
 import { productTransport } from "@/components/new-app-workspace"
@@ -45,8 +44,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { LIVE_INTERVAL_MS, updatedAgo } from "@/lib/app-panel"
 import { ChatSaver, chatForProduct, LIST_LIMIT_MAX, listChats, loadChat, newThreadId, SAVE_REFUSED } from "@/lib/chat-sessions"
 import { PRODUCT_TAB_EVENT, PRODUCT_TAB_LABELS, PRODUCT_TABS, isProductTab, type NotYet, type ProductTab, type ProductTabData, type TabSection, type WorkspaceProduct } from "@/lib/product-panel"
-import type { ProductDraft } from "@/lib/product-chat"
-import { canArchive, MOVE_LABEL, type StudioProduct } from "@/lib/products"
+import { canArchive, createProduct, MOVE_LABEL, type StudioProduct } from "@/lib/products"
 import type { SlashCommand } from "@/lib/slash-commands"
 import { announceThreads, productHref } from "@/lib/threads"
 import { STAGE_LABELS, type Stage } from "@/lib/workspaces"
@@ -443,15 +441,18 @@ export function ProductWorkspace({ productId, transport, isMobile: forcedMobile 
     }
   }, [])
 
-  // A draft card's Review and create: the Create product sheet, filled; once created, that product's workspace.
-  const [draft, setDraft] = useState<ProductDraft | null>(null)
-  const cards: DraftCards = { created, review: (d) => !created[d.id] && setDraft(d) }
-  const onCreated = async (p: StudioProduct) => {
-    const d = draft
-    setDraft(null)
-    announceThreads({ products: true })
-    if (d) await noteCreated(d.id, p.id)
-    router.push(productHref(p.id))
+  // A draft card's Create product: created with the user's own click (never a form); then that product's workspace.
+  const cards: DraftCards = {
+    created,
+    create: async (d) => {
+      if (created[d.id]) return null
+      const result = await createProduct(d.request)
+      if (!result.ok) return result.message
+      announceThreads({ products: true })
+      await noteCreated(d.id, result.data.product.id)
+      router.push(productHref(result.data.product.id))
+      return null
+    },
   }
 
   const commands = useMemo(() => productTabCommands(showTab), [showTab])
@@ -514,7 +515,6 @@ export function ProductWorkspace({ productId, transport, isMobile: forcedMobile 
         onClose={() => setArchiving(null)}
         onDone={(_, mode, stage) => changed({ archived: mode === "archive", stage })}
       />
-      <CreateProductSheet open={draft !== null} onOpenChange={(o) => !o && setDraft(null)} products={null} onCreated={(p) => void onCreated(p)} initial={draft ? { key: draft.id, request: draft.request } : null} />
     </>
   )
 }

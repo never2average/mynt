@@ -179,7 +179,7 @@ On your own products, the row has the labelled actions for its stage:
 
 | Action | What it does |
 |---|---|
-| **Create product** | Opens one sheet with the product's fields. The new product is listed as an Idea |
+| **Create product** | Opens the product chat (Financial product mode), with the tab's product lines in its composer. The product is created from the chat's draft card; there is no product form. The new product is listed as an Idea |
 | **Move to staging**, **Move to production** | Opens the approval sheet with Mynt's checks for the next stage. For Production, "Production code review passed" is one of them: its row says where the review stands, and its **Request production review** button goes to the Security & risk tab |
 | **Move back** | Moves the product to an earlier stage |
 | **Archive**, **Unarchive** | Opens the archive sheet. The **Archived** filter lists your archived products |
@@ -191,8 +191,10 @@ Mynt's refusals, such as a licence or sponsorship that is needed, are shown in M
 In Financial product mode the chat is an assistant that drafts a product with you:
 
 - It asks for what is missing, choosing only from Mynt's regions, regulators, categories and published products.
-- Its draft shows in the chat as a card. **Review and create** opens the Create product sheet filled with the draft, every field editable. Confirming creates the product once.
-- The Templates tab and the chips show product ideas here. A chip starts the chat with the idea; a row's **Use** opens the sheet filled with it.
+- Its draft shows in the chat as a card with the product's fields. The card's **Create product** creates it once, with your own click; a second click while it's being created does nothing. To change a field, tell the assistant and it drafts again. If Mynt refuses, its words stay on the card.
+- Creating a product is always this chat, never a form. Every **Create product** button opens it: the composer's product picker, the Products tab (with its product-line filter in the composer), and an app template with no product to build on (with the template's problem in the composer).
+- The Templates tab and the chips show product ideas here. A chip, or a row's **Use**, starts the chat with the idea.
+- With no model configured, the chat says so: a product can't be created in Studio then, and your coding agent can create one with Mynt's `create_product` tool.
 
 `/create-product` in the composer switches to this mode, and `/build-app` switches back. `/create-product <description>` sent from App mode goes there with its description. A message in App mode that clearly asks for a product only offers **Create product instead**: what is sent in App mode is always a build.
 
@@ -663,6 +665,7 @@ Every add, create, link, register, invite and upload in Studio works the same wa
 - **Pick, never paste.** Choosing a firm, a risk, or what someone joins is a list you can search, never an id to paste.
 - **An empty list** has a short title, one sentence and the same button as its toolbar. A search that hides every row says "No results found", with no button.
 - **Invite member** is the same drawer everywhere it's offered: an email, then the role.
+- **Creating a product is a chat, never a form.** Every **Create product** button opens the product chat, with what the button knew in its composer. See [Creating a financial product by chatting](#creating-a-financial-product-by-chatting).
 
 ## Type and icon sizes
 

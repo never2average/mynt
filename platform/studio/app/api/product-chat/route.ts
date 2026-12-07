@@ -43,7 +43,7 @@ async function readOr(mynt: Client, tool: string, fallback: unknown): Promise<un
   }
 }
 
-// What the assistant may choose from, as Mynt answers this user now: the Create product sheet's regions
+// What the assistant may choose from, as Mynt answers this user now: Create product's regions
 // and categories, the published products it can build on, and the user's own products' ids.
 async function loadChoices(mynt: Client): Promise<ProductChoices> {
   const [regions, categories, buildable, mine] = await Promise.all([
@@ -72,8 +72,8 @@ function withoutCommand(messages: { role: string; parts?: { type: string; text?:
 // draft_product (lib/product-chat.ts), streamed as AI SDK UI message parts. It calls none of Mynt's
 // tools itself: the regions, categories and products it chooses from are read once per message as
 // the signed-in developer and given as context. A draft comes back as draft_product's result (the
-// chat draws it as a card) and creates nothing: only the user's own click in the Create product sheet
-// does, through POST /api/products. What's asked and answered is never logged.
+// chat draws it as a card) and creates nothing: only the user's own click on the card's Create
+// product does, through POST /api/products. What's asked and answered is never logged.
 export async function POST(req: Request) {
   if (!fromOwnOrigin(req)) return json({ error: "forbidden" }, 403);
   const session = await currentSession();
@@ -124,7 +124,7 @@ export async function POST(req: Request) {
     await release().catch(() => undefined);
     await done();
     return NextResponse.json(
-      { error: "rate_limited", message: `You've sent ${PRODUCT_CHAT_PER_HOUR} messages in the last hour. The assistant will answer again shortly; the Create product form still works.` },
+      { error: "rate_limited", message: `You've sent ${PRODUCT_CHAT_PER_HOUR} messages in the last hour. The assistant will answer again shortly.` },
       { status: 429, headers: { ...noStore, "Retry-After": String(PRODUCT_CHAT_WINDOW_SECONDS) } },
     );
   }
@@ -148,7 +148,7 @@ export async function POST(req: Request) {
             [DRAFT_PRODUCT]: async (input) => {
               const out = validateProductDraft(input, choices, randomUUID());
               if ("error" in out) return { content: `Draft refused: ${out.error}`, isError: true, output: { error: out.error } };
-              return { content: "The draft is shown in the chat as a card. Nothing has been created: only the user's own click in the Create product form does that.", output: { draft: out.draft } };
+              return { content: "The draft is shown in the chat as a card. Nothing has been created: only the user's own click on its Create product does that.", output: { draft: out.draft } };
             },
           },
           signal: req.signal,

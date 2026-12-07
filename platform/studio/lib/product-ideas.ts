@@ -6,7 +6,7 @@ import { seeded } from "./new-app";
 // a line of what it is, its product line, category and region, and its key features. They are chips under the
 // product chat's welcome, named by the short chip label (at most 34 characters) with the product name and the
 // problem as the tooltip (a chip starts the chat with the idea as the first message), and the Templates tab's rows
-// in that mode (Use opens the Create product sheet filled with the idea). App ideas (lib/new-app.ts) stay in App
+// in that mode (Use, like a chip, starts the product chat with the idea: a product is never created from a form). App ideas (lib/new-app.ts) stay in App
 // mode. Pure, so the route, the page and the tests share it.
 
 export type ProductIdea = {
@@ -103,23 +103,3 @@ export function productIdeaMessage(idea: ProductIdea): string {
   return `Help me define ${idea.productName}.${summary}\nThe problem it answers: ${problem}.\nWhere: ${where}.${features}`;
 }
 
-// What Use fills the Create product sheet with: the idea's name, line, category, region, summary as the
-// description, key features and classifications. The regulator is left for the firm to pick; issuance by default.
-export type ProductPrefill = Partial<NewProductRequest>;
-export function productIdeaPrefill(idea: ProductIdea): ProductPrefill {
-  return {
-    id: slugFromName(idea.productName),
-    name: idea.productName,
-    product_line: idea.productLine as NewProductRequest["product_line"],
-    category: idea.category,
-    region: idea.region,
-    action: "issuance",
-    underlying_product_ids: [],
-    description: idea.summary,
-    key_features: idea.keyFeatures,
-    ...(idea.riskLevel ? { risk_level: idea.riskLevel as NewProductRequest["risk_level"] } : {}),
-    ...(idea.liquidity ? { liquidity: idea.liquidity as NewProductRequest["liquidity"] } : {}),
-    ...(idea.typicalHorizon ? { typical_horizon: idea.typicalHorizon as NewProductRequest["typical_horizon"] } : {}),
-    ...(idea.returnType ? { return_type: idea.returnType as NewProductRequest["return_type"] } : {}),
-  };
-}

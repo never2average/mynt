@@ -9,9 +9,10 @@
 // is the disabled Send's tooltip, never a line under the composer.
 // An idea's chip picks its products (lib/new-app.ts picksForKind); one with no published product isn't a chip.
 // Each product shows the flags of the countries it's offered in, and its stage as apps show theirs (Idea,
-// Staging, Production). Create product (the picker's last item and the Products tab's button) opens one
-// sheet; the new product is listed as an Idea, with Move to staging on its row, and can't be picked until
-// it's in Staging (sandbox builds) or Production. The user's own products move between stages from their
+// Staging, Production). Create product (the picker's last item, the Products tab's button, and a template with no
+// product to build on) opens the product chat, never a form: Create product mode, its composer filled with what
+// the button knew (the Products tab's product lines, the template's problem). The new product is listed as an
+// Idea, with Move to staging on its row, and can't be picked until it's in Staging (sandbox builds) or Production. The user's own products move between stages from their
 // rows (Move to staging, Move to production, Move back), each through the approval sheet
 // (components/product-stage-sheet.tsx), as apps move.
 // The composer's Type dropdown ("Type: App"; components/build-type.tsx) picks what's built: an app, a financial product
@@ -24,9 +25,9 @@
 // It switches between Build app and Create product (so does /create-product, and
 // "/create-product <description>" sent from Build app goes there with its description). In Create
 // product the chat drafts a product with the assistant (components/product-chat.tsx, lib/product-chat.ts);
-// its draft card opens the same sheet, filled in. Its chips and Templates rows are product ideas
-// (lib/product-ideas.ts) instead of app ideas: a chip starts the chat with the idea as the first message, a
-// row's Use opens the sheet filled with the idea. A Build app message that clearly asks for a product
+// its draft card's Create product creates it with the user's own click. Its chips and Templates rows are product
+// ideas (lib/product-ideas.ts) instead of app ideas: a chip, and a row's Use, start the chat with the idea as the
+// first message. A Build app message that clearly asks for a product
 // only offers the switch: what's sent in Build app is always a build.
 // A product chat reopened from a link (?thread=; lib/threads.ts) comes back here in Create product with its
 // messages and drafts. A product created here opens its own workspace (/products/<id>, onOpenProduct).
@@ -39,7 +40,6 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { Thread } from "@/components/assistant-ui/thread"
 import { ChatWelcome } from "@/components/chat-welcome"
 import { ChatWorkspaceShell } from "@/components/chat-workspace-shell"
-import { CreateProductSheet } from "@/components/create-product-sheet"
 import { ChatSaver, chatForProduct, LIST_LIMIT_MAX, listChats, loadChat, migrateLocalChats, newThreadId, OPEN_FAILED, SAVE_REFUSED, sessionIdFor } from "@/lib/chat-sessions"
 import { announceThreads, type AppThreadSource, type MyProduct, type OpenThreadDetail, type ProductChatRecord } from "@/lib/threads"
 import { EmptyRow, pagerOf } from "@/components/earn-view"
@@ -56,11 +56,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { chipIdeas, CHIPS_MAX, chipText, ideaProducts, kindAsIdea, kindIdeas, NewAppRequest, picksForKind, sendBlockedReason, type AppIdea, type AppKind } from "@/lib/new-app"
-import { chipProductIdeas, productIdeaMessage, productIdeaPrefill, type ProductIdea } from "@/lib/product-ideas"
+import { chipProductIdeas, productIdeaMessage, type ProductIdea } from "@/lib/product-ideas"
 import { ProductStageSheet, demoteMove, promoteMove, type ProductMove } from "@/components/product-stage-sheet"
 import { ProductArchiveSheet, type ArchiveMode } from "@/components/product-archive-sheet"
 import { StageMark } from "@/components/promotion-view"
-import { canArchive, flagsFor, isPickable, MOVE_LABEL, NOT_PUBLISHED, productStageOf, STAGE_STATUS, type StudioProduct } from "@/lib/products"
+import { canArchive, createProduct, flagsFor, isPickable, MOVE_LABEL, NOT_PUBLISHED, productStageOf, STAGE_STATUS, type StudioProduct } from "@/lib/products"
 import type { Stage } from "@/lib/workspaces"
 import type { SlashCommand } from "@/lib/slash-commands"
 import { cn } from "@/lib/utils"
@@ -147,7 +147,7 @@ export function serviceModeCommands(go: { tab: (t: NewAppTab) => void; buildApp:
 }
 
 export const productTransport = () => new DefaultChatTransport<UIMessage>({ api: "/api/product-chat", fetch: askFetch, prepareSendMessagesRequest: withoutReasoning })
-export const AI_OFF = "AI is not configured on this studio. Use Create product in the Products tab instead."
+export const AI_OFF = "The product assistant isn't configured on this studio, so a product can't be created here. Your coding agent can create one with Mynt's create_product tool."
 
 const pickedCount = (n: number) => (n ? `${n} picked` : "Pick at least one")
 
@@ -272,7 +272,7 @@ export function TemplatesTab({
   kinds: AppKind[] | null
   onUse: (k: AppKind, idea: AppIdea) => void
   products?: NewAppProduct[] | null
-  onCreate?: () => void
+  onCreate?: (idea: AppIdea) => void
 }) {
   const [query, setQuery] = useState("")
   const shown = kindIdeas(kinds ?? []).filter(({ kind, idea }) => matches(query, idea.problem, idea.pitch, kind.title, ...idea.productLines.map(lineLabel)))
@@ -345,7 +345,7 @@ export function TemplatesTab({
                   <TableCell className={COL.actions}>
                     <span className="flex justify-end gap-2">
                       {products !== null && !ideaProducts(idea, products).length && onCreate && (
-                        <Button size="sm" variant="outline" onClick={onCreate} data-template-create={idea.id}>
+                        <Button size="sm" variant="outline" onClick={() => onCreate(idea)} data-template-create={idea.id}>
                           Create product
                         </Button>
                       )}
@@ -367,7 +367,7 @@ export function TemplatesTab({
 }
 
 // Financial product mode's Templates: ideas for new financial products (lib/product-ideas.ts), one row each: the
-// draft product's name, then the problem it answers. Use opens the Create product sheet filled with the idea.
+// draft product's name, then the problem it answers. Use starts the product chat with the idea.
 const PRODUCT_IDEA_COLUMNS = [
   { label: "Product", className: COL.name },
   { label: "For", className: COL.wide },
@@ -569,7 +569,7 @@ export function ProductsTab({
             {pickedCount(picked.length)}
           </span>
           {onCreate && (
-            <Button size="sm" className="h-9" onClick={onCreate} data-create-product>
+            <Button onClick={onCreate} data-create-product>
               <Plus />
               Create product
             </Button>
@@ -752,36 +752,16 @@ export function NewAppWorkspace({
   // Opens a financial product's own workspace: where a product created here goes.
   onOpenProduct?: (productId: string) => void
 }) {
-  // ---- Create product: the sheet, and the chat that drafts for it ----
-  const [creating, setCreating] = useState(false)
-  // The chat's draft the sheet is open on (null: the plain form).
-  const [sheetDraft, setSheetDraft] = useState<ProductDraft | null>(null)
+  // ---- Create product: the chat that drafts it, and the draft card's own Create product ----
   // Drafts already created, by draft id: their cards can't be sent again.
   const [createdDrafts, setCreatedDrafts] = useState<Record<string, string>>({})
-  // Or the product idea whose Use opened it (n: a new fill each time).
-  const [sheetIdea, setSheetIdea] = useState<{ idea: ProductIdea; n: number } | null>(null)
-  const openSheet = () => {
-    setSheetDraft(null)
-    setSheetIdea(null)
-    setCreating(true)
-  }
-  const openProductIdea = (idea: ProductIdea) => {
-    setSheetDraft(null)
-    setSheetIdea((s) => ({ idea, n: (s?.n ?? 0) + 1 }))
-    setCreating(true)
-  }
-  const onCreated = (p: NewAppProduct) => {
+  const onCreated = (p: NewAppProduct, draftId: string) => {
     onProductsChange?.((list) => [...list.filter((x) => x.id !== p.id), p])
     noteMine({ id: p.id, name: p.name, status: p.status ?? "draft", updatedAt: new Date().toISOString() })
-    // The new product's own workspace: from a draft, once this chat is saved as the one that made it
-    // (so the workspace opens on it); from the form or an idea, at once.
+    const created = { ...createdDrafts, [draftId]: p.id }
+    setCreatedDrafts(created)
+    // The new product's own workspace, once this chat is saved as the one that made it (so the workspace opens on it).
     if (onOpenProduct) {
-      const draftId = sheetDraft?.id
-      setSheetDraft(null)
-      setSheetIdea(null)
-      if (!draftId) return onOpenProduct(p.id)
-      const created = { ...createdDrafts, [draftId]: p.id }
-      setCreatedDrafts(created)
       saver.save(
         threadId,
         { messages: productChat.messages, outcomes: Object.fromEntries(Object.entries(created).map(([d, x]) => [d, { product_id: x }])), metadata: { product_ids: Object.values(created) } },
@@ -790,26 +770,18 @@ export function NewAppWorkspace({
       void saver.flush().then(() => onOpenProduct(p.id))
       return
     }
-    if (sheetDraft) {
-      const id = sheetDraft.id
-      setCreatedDrafts((c) => ({ ...c, [id]: p.id }))
-      setSheetDraft(null)
-      // The new Idea, with its Move to staging, in view.
-      setTab("products")
-      setOpened(true)
-    } else if (sheetIdea) {
-      setSheetIdea(null)
-      setTab("products")
-      setOpened(true)
-    }
+    // The new Idea, with its Move to staging, in view.
+    setTab("products")
+    setOpened(true)
   }
   const cards: DraftCards = {
     created: createdDrafts,
-    review: (d) => {
-      if (createdDrafts[d.id]) return
-      setSheetIdea(null)
-      setSheetDraft(d)
-      setCreating(true)
+    create: async (d) => {
+      if (createdDrafts[d.id]) return null
+      const result = await createProduct(d.request, fetcher)
+      if (!result.ok) return result.message
+      onCreated(result.data.product, d.id)
+      return null
     },
   }
   const [chatTransport] = useState(() => transport ?? productTransport())
@@ -1016,6 +988,10 @@ export function NewAppWorkspace({
     runtime.thread.composer.setText("")
     pickType("service")
   }
+  // Create product, from any button: the product chat, with what the button knew in its composer to start from.
+  const startProductChat = (context = "") => switchMode("product", { text: context })
+  const createFromProducts = () => startProductChat(lines.length ? `A new ${lines.map(lineLabel).join(" or ")} product: ` : "")
+  const createForIdea = (idea: AppIdea) => startProductChat(`A product for an app that answers this: ${idea.problem}. `)
   const commands = newAppCommands({ tab: open, applyKind, createProduct: () => switchMode("product", { text: "" }), buildService }, kinds ?? [])
   const productCommands = productModeCommands({ tab: open, buildApp: () => switchMode("build", { text: "" }), buildService: () => pickType("service") })
   const serviceCommands = serviceModeCommands({ tab: open, buildApp: () => switchMode("build", { text: "" }), createProduct: () => switchMode("product", { text: "" }), requestType: () => setRequesting(true) })
@@ -1248,12 +1224,12 @@ export function NewAppWorkspace({
       )
     ) : t === "templates" ? (
       mode === "product" ? (
-        <ProductIdeasTab ideas={productIdeas} onUse={openProductIdea} />
+        <ProductIdeasTab ideas={productIdeas} onUse={startProductIdea} />
       ) : (
-        <TemplatesTab kinds={kinds} onUse={applyIdea} products={products} onCreate={openSheet} />
+        <TemplatesTab kinds={kinds} onUse={applyIdea} products={products} onCreate={createForIdea} />
       )
     ) : (
-      <ProductsTab products={products} picked={picked} onToggle={toggle} lines={lines} onLines={setLines} onCreate={openSheet} onMoved={onMoved} onArchived={onArchived} onUnarchived={onUnarchived} fetcher={fetcher} focus={focus} />
+      <ProductsTab products={products} picked={picked} onToggle={toggle} lines={lines} onLines={setLines} onCreate={createFromProducts} onMoved={onMoved} onArchived={onArchived} onUnarchived={onUnarchived} fetcher={fetcher} focus={focus} />
     )
 
   return (
@@ -1277,7 +1253,7 @@ export function NewAppWorkspace({
                       // In place of the products: the service's type and region, from Mynt's admin-defined service types.
                       <ServiceTypePicker types={serviceTypes} picked={serviceType} onPick={setServiceType} onRequest={askForType} />
                     ) : (
-                      <ProductPicker products={products} picked={picked} onToggle={toggle} onClear={() => setPicked([])} onCreate={openSheet} />
+                      <ProductPicker products={products} picked={picked} onToggle={toggle} onClear={() => setPicked([])} onCreate={() => startProductChat()} />
                     )}
                   </>
                 }
@@ -1350,20 +1326,6 @@ export function NewAppWorkspace({
         isMobile={isMobile}
       />
       <RequestServiceTypeSheet open={requesting} onClose={() => setRequesting(false)} onDone={onTypeRequested} fetcher={fetcher} />
-      <CreateProductSheet
-        open={creating}
-        onOpenChange={setCreating}
-        products={products}
-        onCreated={onCreated}
-        fetcher={fetcher}
-        initial={
-          sheetDraft
-            ? { key: sheetDraft.id, request: sheetDraft.request }
-            : sheetIdea
-              ? { key: `idea:${sheetIdea.idea.id}:${sheetIdea.n}`, request: productIdeaPrefill(sheetIdea.idea) }
-              : null
-        }
-      />
     </AssistantRuntimeProvider>
   )
 }

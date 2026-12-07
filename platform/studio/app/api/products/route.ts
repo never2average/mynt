@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-// Create product: a draft product (create_product) with the sheet's fields, checked here first and by
+// Create product: a draft product (create_product) with a draft card's fields (the product chat's Create product), checked here first and by
 // Mynt again; Mynt's refusal (an id already taken, underlying products missing) comes back in its words.
 export async function POST(req: Request) {
   if (!fromOwnOrigin(req)) return json({ error: "forbidden" }, 403);
