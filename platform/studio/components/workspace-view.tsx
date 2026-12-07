@@ -4,7 +4,8 @@
 // with no details card above it, in the dashboard's layout: key figures in a Panel where the tab
 // is about counts, then one toolbar row over a paged table. Members and Invitations
 // (components/members-view.tsx), Apps (every app with its stage, owner and last build),
-// Repositories (the developer's own connected repositories). Renaming, archiving and unarchiving
+// Repositories (the developer's own connected repositories), Entities (the legal entities the workspace acts for, each
+// opening its own page: components/entities-view.tsx). Renaming, archiving and unarchiving
 // the workspace are in the workspace switcher's menu (components/workspace-settings.tsx).
 // Server-renderable for the tests.
 import Link from "next/link"
@@ -19,6 +20,7 @@ import { downloadCsv } from "@/components/licences-view"
 import { dateOf, InvitationsTab, MembersTab, type MembersActions, type MembersData } from "@/components/members-view"
 import { StageMark, StatusDot } from "@/components/promotion-view"
 import { RepositoriesTab, type ReposState } from "@/components/repositories"
+import { EntitiesTab, type EntitiesData } from "@/components/entities-view"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -182,6 +184,8 @@ export function WorkspaceView({
   memberActions,
   repos = { kind: "loading" },
   onReposChanged,
+  entities = null,
+  onEntitiesChanged = () => undefined,
 }: {
   tab: WorkspaceTab
   onTab: (t: WorkspaceTab) => void
@@ -191,6 +195,8 @@ export function WorkspaceView({
   memberActions: MembersActions
   repos?: ReposState // the developer's own repositories (not the workspace's)
   onReposChanged?: () => void
+  entities?: EntitiesData | null // the legal entities the workspace acts for (Entities tab); null while loading
+  onEntitiesChanged?: () => void
 }) {
   const loading = <Skeleton className="h-64 w-full" data-loading />
   return (
@@ -200,6 +206,7 @@ export function WorkspaceView({
       {tab === "invitations" && (members ? <InvitationsTab workspace={info.workspace} data={members} actions={memberActions} /> : loading)}
       {tab === "apps" && (apps ? <AppsTab workspace={info.workspace} apps={apps} /> : loading)}
       {tab === "repositories" && <RepositoriesTab state={repos} onConnected={onReposChanged} />}
+      {tab === "entities" && (entities ? <EntitiesTab workspaceId={info.workspace.id} data={entities} canManage={info.canManage} onChanged={onEntitiesChanged} /> : loading)}
     </div>
   )
 }

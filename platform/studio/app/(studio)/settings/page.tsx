@@ -5,8 +5,8 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = { title: "Settings" };
 
-// Settings (/settings?tab=members|invitations|apps|repositories): the selected workspace's members, invitations, apps
-// and repositories. /workspace and /members redirect here. E-signature is Mynt's own setting, not a workspace's: it's
+// Settings (/settings?tab=members|invitations|apps|repositories|entities): the selected workspace's members,
+// invitations, apps, repositories and the legal entities it acts for (each opens at /settings/entities/<id>). /workspace and /members redirect here. E-signature is Mynt's own setting, not a workspace's: it's
 // in the platform admin (/platform/settings), and its old address goes there (proxy.ts sends it first).
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { tab } = await searchParams;

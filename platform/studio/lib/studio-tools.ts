@@ -7,6 +7,7 @@ import { CONTROL_KINDS, CONTROL_TEST_RESULTS, FACTOR_KINDS, LINK_TARGETS, TREATM
 import { CLUSTER, SIGNATURE, SOLANA_ADDRESS } from "./wallets";
 import { AGREEMENT_FILE_MAX_BYTES } from "./agreement-esign";
 import { AGREEMENT_SCOPE_KEYS } from "./app-panel";
+import { EXPIRY_STATES, FREQUENCIES, OBLIGATION_STATUSES } from "./entities";
 
 // Which of Mynt's tools the studio may call for the signed-in user, with what arguments. Mynt
 // checks everything again (who owns what, roles, limits); these keep junk off the wire and keep
@@ -62,6 +63,16 @@ const riskSource = z
   .max(500)
   .refine((v) => /^https:\/\/\S+$/.test(v) || new RegExp(`^(${LINK_TARGETS.join("|")}):[A-Za-z0-9_-]{1,200}$`).test(v), "An https link, or something on Mynt as type:id");
 const riskTargetId = z.string().trim().regex(/^[A-Za-z0-9_-]{1,200}$/);
+// An entity's drive (core/src/entity-drive.ts): a document's or folder's name (no slashes or control characters), which
+// kind an item is, and a document type's id from Mynt's list (core/schemas/entity-drive/document-types.json).
+const driveName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine((s) => !/[\\/\u0000-\u001f\u007f]/.test(s) && s !== "." && s !== "..", "A name without slashes");
+const driveKind = z.enum(["file", "folder"]);
+const entityDocType = z.string().regex(/^[a-z][a-z0-9_]{1,60}$/);
 // The platform's risk grading (core/src/risk-grading.ts): four levels, their bands, and how the residual is derived.
 const gradingLevel = z.enum(RISK_LEVELS_ASC);
 const gradingBands = z.array(z.object({ level: gradingLevel, from: z.number().int().min(1).max(25), to: z.number().int().min(1).max(25) }).strict()).length(4);
@@ -696,6 +707,78 @@ export const STUDIO_TOOLS = {
   list_chat_sessions: z.object({ kind: ChatKindSchema.optional(), query: z.string().max(200).optional(), limit: z.number().int().min(1).max(200).optional() }).strict(),
   get_chat_session: z.object({ id: SessionId, after_seq: z.number().int().min(0).optional() }).strict(),
   delete_chat_session: z.object({ id: SessionId }).strict(),
+  // Legal entities the workspace acts for (Settings → Entities, and each entity's page: lib/entities.ts): link one
+  // (your own firm), each entity's drive (browse, search, upload through Mynt's link, short-lived links to read, New
+  // folder, Rename, Move, Delete and Restore, Share with sponsors, document details) and its secretarial calendar (Add
+  // obligation, Change, Mark done with evidence). Mynt decides per entity who reads and who writes; purging a document
+  // and the obligation-type catalogue are Mynt admins' and aren't here.
+  list_workspace_entities: z.object({ workspace_id: uuid }).strict(),
+  link_workspace_entity: z.object({ workspace_id: uuid, entity_id: uuid }).strict(),
+  unlink_workspace_entity: z.object({ workspace_id: uuid, entity_id: uuid }).strict(),
+  get_entity_overview: z.object({ entity_id: uuid }).strict(),
+  list_entity_document_types: z.object({}).strict(),
+  list_entity_documents: z
+    .object({ entity_id: uuid, folder_id: uuid.optional(), query: z.string().trim().max(100).optional(), document_type: entityDocType.optional(), expiry: z.enum(EXPIRY_STATES).optional(), include_deleted: z.boolean().optional() })
+    .strict(),
+  get_entity_document: z.object({ entity_id: uuid, file_id: uuid }).strict(),
+  create_entity_folder: z.object({ entity_id: uuid, parent_id: uuid.optional(), name: driveName }).strict(),
+  rename_entity_drive_item: z.object({ entity_id: uuid, kind: driveKind, id: uuid, name: driveName }).strict(),
+  move_entity_drive_item: z.object({ entity_id: uuid, kind: driveKind, id: uuid, to_folder_id: uuid.optional() }).strict(),
+  delete_entity_drive_item: z.object({ entity_id: uuid, kind: driveKind, id: uuid, reason: z.string().trim().max(500).optional(), confirm: z.literal(true) }).strict(),
+  restore_entity_drive_item: z.object({ entity_id: uuid, kind: driveKind, id: uuid }).strict(),
+  update_entity_document: z
+    .object({ entity_id: uuid, file_id: uuid, document_type: entityDocType.optional(), effective_date: auditDate.nullable().optional(), expiry_date: auditDate.nullable().optional(), obligation_id: uuid.nullable().optional() })
+    .strict(),
+  share_entity_folder: z.object({ entity_id: uuid, folder_id: uuid, shared: z.boolean() }).strict(),
+  request_entity_document_upload: z
+    .object({
+      entity_id: uuid,
+      folder_id: uuid,
+      name: driveName,
+      size_bytes: z.number().int().min(1).max(200 * 1024 * 1024),
+      document_type: entityDocType.optional(),
+      effective_date: auditDate.optional(),
+      expiry_date: auditDate.optional(),
+      obligation_id: uuid.optional(),
+    })
+    .strict(),
+  complete_entity_document_upload: z.object({ entity_id: uuid, upload_id: uuid }).strict(),
+  get_entity_document_link: z.object({ entity_id: uuid, file_id: uuid, version: z.number().int().min(1).optional(), disposition: z.enum(["inline", "attachment"]).optional() }).strict(),
+  list_secretarial_obligation_types: z.object({}).strict(),
+  list_secretarial_obligations: z.object({ entity_id: uuid, status: z.enum(OBLIGATION_STATUSES).optional() }).strict(),
+  add_secretarial_obligation: z
+    .object({
+      entity_id: uuid,
+      type_id: z.string().regex(/^[a-z][a-z0-9_]{2,60}$/),
+      title: z.string().trim().min(3).max(200).optional(),
+      authority: z.string().trim().max(200).optional(),
+      jurisdiction: z.string().trim().max(100).optional(),
+      frequency: z.enum(FREQUENCIES).optional(),
+      due_rule: z.string().trim().max(500).optional(),
+      next_due: auditDate.optional(),
+      responsible_user_id: uuid.optional(),
+      notes: z.string().trim().max(2000).optional(),
+    })
+    .strict(),
+  update_secretarial_obligation: z
+    .object({
+      entity_id: uuid,
+      obligation_id: uuid,
+      title: z.string().trim().min(3).max(200).optional(),
+      authority: z.string().trim().max(200).nullable().optional(),
+      jurisdiction: z.string().trim().max(100).nullable().optional(),
+      frequency: z.enum(FREQUENCIES).optional(),
+      due_rule: z.string().trim().max(500).nullable().optional(),
+      next_due: auditDate.nullable().optional(),
+      responsible_user_id: uuid.nullable().optional(),
+      notes: z.string().trim().max(2000).nullable().optional(),
+      not_applicable: z.boolean().optional(),
+      retire: z.boolean().optional(),
+    })
+    .strict(),
+  mark_secretarial_obligation_done: z
+    .object({ entity_id: uuid, obligation_id: uuid, done_on: auditDate.optional(), evidence_file_ids: z.array(uuid).max(20).optional(), note: z.string().trim().max(2000).optional(), next_due: auditDate.nullable().optional() })
+    .strict(),
 } as const;
 
 // A regulated firm's own tools, for My firm (/firm) only: a separate allow-list that only a licence provider's session
@@ -993,6 +1076,16 @@ export const ADMIN_TOOLS = {
   // waiting in the run an admin started, and hand Mynt the record of what Ask AI did. Neither starts a run or spends.
   next_benchmark_task: z.object({ models: z.array(z.string().trim().min(1).max(120)).min(1).max(4), instructions_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict(),
   submit_benchmark_answer: z.object({ run_id: uuid, task_id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,62}$/), claim: uuid, record: z.record(z.string(), z.unknown()) }).strict(),
+  // Regulated firms → a firm's Documents and Secretarial tabs: its drive and its calendar, read-only (a Mynt admin
+  // reads every entity's), and a short-lived link to open or download one document.
+  get_entity_overview: z.object({ entity_id: uuid }).strict(),
+  list_entity_document_types: z.object({}).strict(),
+  list_entity_documents: z
+    .object({ entity_id: uuid, folder_id: uuid.optional(), query: z.string().trim().max(100).optional(), document_type: entityDocType.optional(), expiry: z.enum(EXPIRY_STATES).optional() })
+    .strict(),
+  get_entity_document: z.object({ entity_id: uuid, file_id: uuid }).strict(),
+  get_entity_document_link: z.object({ entity_id: uuid, file_id: uuid, version: z.number().int().min(1).optional(), disposition: z.enum(["inline", "attachment"]).optional() }).strict(),
+  list_secretarial_obligations: z.object({ entity_id: uuid, status: z.enum(OBLIGATION_STATUSES).optional() }).strict(),
 } as const;
 
 export type AdminTool = keyof typeof ADMIN_TOOLS;
