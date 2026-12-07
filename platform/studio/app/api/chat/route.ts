@@ -36,6 +36,17 @@ import {
   ToolRefusedError,
 } from "@/lib/studio-server";
 import { connectStudio } from "@/lib/tokens";
+import {
+  hasWorkspaces,
+  noteText,
+  shipEntry,
+  turnOpen,
+  wakingNote,
+  workspaceCapabilities,
+  workspaceFrom,
+  WORKSPACE_SHIPPING_NOTE,
+  WORKSPACE_WAITING_NOTE,
+} from "@/lib/workspace-chat";
 
 export const dynamic = "force-dynamic";
 // Vercel ends a function after this many seconds. The watch stops well before, counted from when
@@ -118,12 +129,16 @@ export async function POST(req: Request) {
 
   const opened = await openMynt();
   if (opened instanceof Response) return opened;
-  return streamReply(opened, (writer) =>
-    converse(writer, opened.mynt, opened.session, opened.saveIfChanged, { projectId, conversationId: conversationId ?? null, message, signal: req.signal, deadline }),
-  );
+  return streamReply(opened, async (writer) => {
+    const opts = { projectId, conversationId: conversationId ?? null, message, signal: req.signal, deadline };
+    // On a Mynt with app workspaces, the message is the next turn of the app's continuing conversation.
+    if (hasWorkspaces(await listMyntTools(opened.mynt))) return converseInWorkspace(writer, opened.mynt, opened.session, opened.saveIfChanged, opts);
+    return converse(writer, opened.mynt, opened.session, opened.saveIfChanged, opts);
+  });
 }
 
 const FollowQuery = z.object({ projectId: id, buildId: id, after: z.coerce.number().int().min(0).optional(), shipping: z.literal("1").optional() });
+const ConversationQuery = z.object({ projectId: id, conversationId: id, after: z.coerce.number().int().min(0).optional(), shipping: z.literal("1").optional() });
 
 // Following a build on, with no message: when its page opens while it's still going, and when a
 // reply's watch ran out of time or the agent handed over to Mynt's verification. Streams what the
@@ -134,6 +149,7 @@ export async function GET(req: Request) {
   const deadline = Date.now() + WATCH_MS;
   if (!fromOwnOrigin(req)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const params = new URL(req.url).searchParams;
+  if (params.get("conversationId")) return followConversation(req, params, deadline);
   const parsed = FollowQuery.safeParse({
     projectId: params.get("projectId"),
     buildId: params.get("buildId"),
@@ -492,5 +508,187 @@ async function watch(
     live.close();
     // Where the chat has got to, so the page can follow on from there (after Ship, say).
     if (status && !opts.signal.aborted) writer.write({ type: "data-state", data: { buildId, status, after: follower.position, ...meta }, transient: true });
+  }
+}
+
+// ---- the app's workspace: a continuing conversation (Mynt's app workspaces) ----
+
+// Mynt takes up to this much in one message to the workspace agent.
+const MAX_WORKSPACE_MESSAGE = 8000;
+
+const activityArgs = (conversationId: string, follower: ActivityFollower) => {
+  const { build_id: _ignored, ...rest } = follower.next(conversationId);
+  return { conversation_id: conversationId, ...rest };
+};
+
+// A message in the app's workspace: sent as the next turn of the conversation (the one on the page, else the
+// workspace's current one); the reply streams the agent's turn until it has answered, the watch's deadline (the page
+// then follows on), or a ship goes to Mynt's verification (the page then follows that build).
+async function converseInWorkspace(
+  writer: UIMessageStreamWriter,
+  mynt: Client,
+  session: Session,
+  saveIfChanged: (force?: boolean) => Promise<void>,
+  opts: { projectId: string; conversationId: string | null; message: { id: string | null; text: string }; signal: AbortSignal; deadline: number },
+) {
+  const capabilities = workspaceCapabilities(await listMyntTools(mynt));
+  const text = opts.message.text.trim();
+  if (!text) return writeText(writer, "Type a message first.");
+  if (text.length > MAX_WORKSPACE_MESSAGE) return writeText(writer, `Keep it under ${MAX_WORKSPACE_MESSAGE} characters.`);
+  // The page's conversation, when it is one of the workspace's (an old build's page sends to the current one). What
+  // the conversation held before this message isn't part of the reply.
+  let conversationId: string | null = null;
+  let baseline = 0;
+  if (opts.conversationId) {
+    const r = (await callStudioTool(mynt, "get_workspace_activity", { conversation_id: opts.conversationId, limit: 1 }).catch(() => null)) as { app_id?: unknown; last_seq?: unknown } | null;
+    if (r && r.app_id === opts.projectId) {
+      conversationId = opts.conversationId;
+      baseline = typeof r.last_seq === "number" ? r.last_seq : 0;
+    }
+  }
+  if (!conversationId) {
+    const w = workspaceFrom(await callStudioTool(mynt, "get_app_workspace", { app_id: opts.projectId }));
+    if (w?.conversationId) {
+      const r = (await callStudioTool(mynt, "get_workspace_activity", { conversation_id: w.conversationId, limit: 1 }).catch(() => null)) as { last_seq?: unknown } | null;
+      baseline = typeof r?.last_seq === "number" ? r.last_seq : 0;
+    }
+  }
+  const who = session.userId ?? session.id;
+  const claims = await claimMessage(who, opts.projectId, opts.message);
+  if (!claims) return writeText(writer, "You've just sent that. The agent has it already.");
+  let sent: { conversation_id?: unknown; steered?: unknown; workspace?: unknown } | null;
+  try {
+    sent = (await callStudioTool(mynt, "send_workspace_message", { app_id: opts.projectId, message: text, ...(conversationId ? { conversation_id: conversationId } : {}) })) as typeof sent;
+  } catch (err) {
+    await afterFailure(err, claims);
+    throw err;
+  }
+  const conv = typeof sent?.conversation_id === "string" ? sent.conversation_id : null;
+  if (!conv) throw new Error("send_workspace_message returned no conversation");
+  // A conversation the message started: everything in it follows.
+  if (conv !== conversationId && !conversationId) {
+    const current = workspaceFrom(sent?.workspace);
+    if (current?.conversationId !== conv) baseline = 0;
+  }
+  const workspace = workspaceFrom(sent?.workspace);
+  // Tells the page which conversation this is (its address), and how the workspace stands.
+  writer.write({ type: "data-conversation", data: { conversationId: conv, workspace }, transient: true });
+  const waking = workspace ? wakingNote(workspace.label) : null;
+  if (waking) writeText(writer, waking);
+  await saveIfChanged(true);
+  const follower = new ActivityFollower({ textDeltas: capabilities.textDeltas, reasoning: capabilities.reasoning, after: baseline });
+  await watchConversation(writer, mynt, follower, opts.projectId, conv, opts);
+}
+
+// Following a conversation on, with no message (GET /api/chat?conversationId=…): while a turn is open, or after Ship
+// (shipping=1). 204 when there's nothing to follow.
+async function followConversation(req: Request, params: URLSearchParams, deadline: number) {
+  const parsed = ConversationQuery.safeParse({
+    projectId: params.get("projectId"),
+    conversationId: params.get("conversationId"),
+    after: params.get("after") ?? undefined,
+    shipping: params.get("shipping") ?? undefined,
+  });
+  if (!parsed.success) return NextResponse.json({ error: "bad_request" }, { status: 400 });
+  const { projectId, conversationId, after, shipping } = parsed.data;
+  const opened = await openMynt();
+  if (opened instanceof Response) return opened;
+  const { mynt, saveIfChanged } = opened;
+  let first: Record<string, unknown> | null;
+  try {
+    first = (await callStudioTool(mynt, "get_workspace_activity", { conversation_id: conversationId, limit: 1 })) as Record<string, unknown> | null;
+  } catch (err) {
+    await mynt.close().catch(() => undefined);
+    await saveIfChanged();
+    if (err instanceof ToolRefusedError) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    console.error(logLine("following a conversation", err));
+    return NextResponse.json({ error: "unreachable" }, { status: 502 });
+  }
+  if (first?.app_id !== projectId || (!turnOpen(first) && !shipping)) {
+    await mynt.close().catch(() => undefined);
+    await saveIfChanged();
+    return new Response(null, { status: first?.app_id !== projectId ? 404 : 204 });
+  }
+  return streamReply(opened, async (writer) => {
+    const capabilities = workspaceCapabilities(await listMyntTools(mynt));
+    if (shipping) writeText(writer, WORKSPACE_SHIPPING_NOTE);
+    await saveIfChanged(true);
+    const from = after ?? (typeof first?.last_seq === "number" ? first.last_seq : 0);
+    const follower = new ActivityFollower({ textDeltas: capabilities.textDeltas, reasoning: capabilities.reasoning, after: from });
+    await watchConversation(writer, mynt, follower, projectId, conversationId, { signal: req.signal, deadline });
+  });
+}
+
+// Streams a conversation's activity: the agent's words as it writes them, its tool cards, the workspace's notes
+// (paused, resumed, rebuilt, shipped). Ends once no turn is open there (the agent has answered), when a ship goes to
+// verification (the page then follows the build), at the deadline (the page follows on from here), or when the
+// browser goes away.
+async function watchConversation(
+  writer: UIMessageStreamWriter,
+  mynt: Client,
+  follower: ActivityFollower,
+  projectId: string,
+  conversationId: string,
+  opts: { signal: AbortSignal; deadline: number },
+) {
+  const live = new LiveText((chunk) => writer.write(chunk), () => partId("t"));
+  let label: string | null = null;
+  let quiet = 0;
+  try {
+    while (!opts.signal.aborted) {
+      const reply = await callStudioTool(mynt, "get_workspace_activity", activityArgs(conversationId, follower));
+      const { items } = follower.take(reply);
+      const r = (reply ?? {}) as Record<string, unknown>;
+      const w = r.workspace && typeof r.workspace === "object" ? (r.workspace as { label?: unknown; state?: unknown; preview_url?: unknown }) : null;
+      if (w && typeof w.label === "string" && w.label !== label) {
+        label = w.label;
+        writer.write({
+          type: "data-workspace",
+          data: { projectId, conversationId, state: w.state, label: w.label, previewUrl: typeof w.preview_url === "string" ? w.preview_url : null },
+          transient: true,
+        });
+      }
+      let shipTo: string | null = null;
+      for (const item of items) {
+        const note = noteText(item);
+        if (note) {
+          live.close();
+          writeText(writer, note);
+          const ship = shipEntry(item);
+          if (ship && !FINISHED.has(ship.status)) shipTo = ship.buildId;
+          continue;
+        }
+        for (const part of activityToLiveParts([item])) {
+          if (live.text(part) || part.kind !== "tool") continue;
+          live.close();
+          const toolCallId = partId("c");
+          writer.write({ type: "tool-input-available", toolCallId, toolName: part.toolName, input: part.input });
+          writer.write({ type: "tool-output-available", toolCallId, output: {} });
+        }
+      }
+      if (shipTo) {
+        // Mynt's verification of the ship: the page follows that build on.
+        live.close();
+        writer.write({ type: "data-follow", data: { buildId: shipTo, after: null }, transient: true });
+        return;
+      }
+      const open = turnOpen(reply);
+      // Answered once no turn is open and a second look finds nothing new (the end of its log is read in by then).
+      quiet = !open && items.length === 0 ? quiet + 1 : 0;
+      if (!open && quiet >= 2) {
+        live.close();
+        if (!(r.ship && typeof r.ship === "object")) writeText(writer, WORKSPACE_WAITING_NOTE);
+        return;
+      }
+      const wait = live.streaming || items.length > 0 ? ACTIVE_POLL_MS : POLL_MS;
+      if (Date.now() + wait > opts.deadline) {
+        live.close();
+        writer.write({ type: "data-follow-conversation", data: { conversationId, after: follower.position }, transient: true });
+        return;
+      }
+      await sleep(wait);
+    }
+  } finally {
+    live.close();
   }
 }

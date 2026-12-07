@@ -16,6 +16,8 @@ import { APP_TABS, PANEL_TAB_EVENT, type AppTab } from "@/lib/app-panel";
 import { canShip, FINISHED, startsNewBuild, type BuildState } from "@/lib/chat";
 import type { SlashCommand } from "@/lib/slash-commands";
 import { BUILDER_MESSAGE_EVENT, SERVICE_TABS, serviceHref, type ServiceTab } from "@/lib/services";
+import { ConversationPicker, StopTurnButton, useWorkspace, WorkspaceBadge, WORKSPACE_STATE_EVENT, type ConversationSummary } from "@/components/workspace-controls";
+import type { WorkspaceState } from "@/lib/workspace-chat";
 
 type ThreadState = {
   isEmpty: boolean;
@@ -23,15 +25,26 @@ type ThreadState = {
 };
 
 type BuildData = { buildId: string; started: boolean; session?: boolean };
-type FollowData = { buildId: string; after: number | null; shipping?: boolean };
+type FollowData = { buildId: string; after: number | null; shipping?: boolean; conversationId?: string };
 /** A message sent while the app's build was shipping or being verified: sent once that ends. */
 export type HeldData = { buildId: string; text: string; after: number | null };
 
-// The slash menu's /ship (and the Ship button) ask the builder chat to ship its session build.
+// The slash menu's /ship (and the Ship button) ask the builder chat to ship its session build (or, on a Mynt with
+// app workspaces, the workspace's work). /clear starts a new conversation in the workspace; /resume opens an earlier one.
 export const SHIP_EVENT = "mynt:ship-build";
+export const CLEAR_EVENT = "mynt:clear-conversation";
+export const RESUME_EVENT = "mynt:resume-conversation";
 
 // Where the chat follows a build on from (GET /api/chat): the build, and the activity cursor it
 // has shown up to. `shipping`: Ship was just pressed, so the reply first says what that does.
+// Following a workspace conversation on (GET /api/chat?conversationId=…), from a cursor.
+export function conversationFollowUrl(projectId: string, conversationId: string, after: number | null, shipping = false): string {
+  const q = new URLSearchParams({ projectId, conversationId });
+  if (after !== null) q.set("after", String(after));
+  if (shipping) q.set("shipping", "1");
+  return `/api/chat?${q.toString()}`;
+}
+
 export function followUrl(projectId: string, buildId: string, after: number | null, shipping = false): string {
   const q = new URLSearchParams({ projectId, buildId });
   if (after !== null) q.set("after", String(after));
@@ -81,13 +94,28 @@ export const builderCommands = (projectId: string): SlashCommand[] => [
     // /risk opens Security & risk too: an app's risk register lives there (it has no Risk tab of its own).
     return tab === "security" ? [command, { ...command, name: "risk", description: "Open the app's risk register, on Security & risk" }] : [command];
   }),
-  {
-    name: "ship",
-    description: "Ship the build: the agent wraps up, then Mynt verifies and ships it",
-    run: () => window.dispatchEvent(new CustomEvent(SHIP_EVENT, { detail: { projectId } })),
-  },
+  ...conversationCommands(projectId),
   { name: "fix", description: "Ask the coding agent to fix something", template: "Fix " },
   { name: "add", description: "Ask the coding agent to add a feature", template: "Add " },
+];
+
+// Ship, /clear and /resume: the same in an app's and a service's builder chat.
+const conversationCommands = (projectId: string): SlashCommand[] => [
+  {
+    name: "ship",
+    description: "Ship the work: the agent wraps up, then Mynt verifies it, and only that decides whether it ships",
+    run: () => window.dispatchEvent(new CustomEvent(SHIP_EVENT, { detail: { projectId } })),
+  },
+  {
+    name: "clear",
+    description: "Start a new conversation in the workspace: same tree, the agent's context fresh",
+    run: () => window.dispatchEvent(new CustomEvent(CLEAR_EVENT, { detail: { projectId } })),
+  },
+  {
+    name: "resume",
+    description: "Reopen an earlier conversation, the agent's context restored",
+    run: () => window.dispatchEvent(new CustomEvent(RESUME_EVENT, { detail: { projectId } })),
+  },
 ];
 
 // A service's builder chat: the same chat, with the service's own tabs (/contract, /conformance, …) and no app tabs.
@@ -103,22 +131,21 @@ const SERVICE_TAB_DESCRIPTIONS: Record<ServiceTab, string> = {
 };
 export const serviceBuilderCommands = (serviceId: string): SlashCommand[] => [
   ...SERVICE_TABS.map((tab) => ({ name: tab, description: SERVICE_TAB_DESCRIPTIONS[tab], run: () => window.dispatchEvent(new CustomEvent(PANEL_TAB_EVENT, { detail: { projectId: serviceId, tab } })) })),
-  {
-    name: "ship",
-    description: "Ship the build: the agent wraps up, then Mynt verifies and ships it",
-    run: () => window.dispatchEvent(new CustomEvent(SHIP_EVENT, { detail: { projectId: serviceId } })),
-  },
+  ...conversationCommands(serviceId),
   { name: "fix", description: "Ask the coding agent to fix something", template: "Fix " },
   { name: "add", description: "Ask the coding agent to add a feature", template: "Add " },
 ];
 
 // Mynt Studio: Adorable's chat panel, talking to Mynt's coding agent. Adorable's /api/chat ran
 // its own model; the studio's sends each message to Mynt, which steers the app's running build
-// or starts one, and streams back what the agent does. Each build is one conversation.
+// or starts one, and streams back what the agent does. On a Mynt with app workspaces, the app has one long-running
+// workspace and each message is the next turn of a continuing conversation with the agent there (Mynt keeps the
+// conversation, the tree and the agent's session); from before workspaces, each build was one conversation.
 export const Assistant = ({
   initialMessages,
   follow = null,
   build = null,
+  workspace = false,
   selectedProjectId,
   selectedConversationId = null,
   onThreadStateChange,
@@ -132,6 +159,8 @@ export const Assistant = ({
   follow?: { after: number } | null;
   /** The conversation's build as the page loaded it (its status, session, shipping). */
   build?: BuildState | null;
+  /** The conversation is one in the app's workspace (not a build from before workspaces). */
+  workspace?: boolean;
   selectedProjectId: string;
   selectedConversationId?: string | null;
   onThreadStateChange?: (next: ThreadState) => void;
@@ -145,6 +174,7 @@ export const Assistant = ({
       initialMessages={initialMessages ?? EMPTY_MESSAGES}
       follow={follow}
       initialBuild={build}
+      workspaceConversation={workspace}
       onThreadStateChange={onThreadStateChange}
       welcome={welcome}
       kind={kind}
@@ -158,6 +188,7 @@ function ProjectAssistant({
   initialMessages,
   follow,
   initialBuild,
+  workspaceConversation,
   onThreadStateChange,
   welcome,
   kind,
@@ -168,6 +199,7 @@ function ProjectAssistant({
   initialMessages: UIMessage[];
   follow: { after: number } | null;
   initialBuild: BuildState | null;
+  workspaceConversation: boolean;
   onThreadStateChange?: (next: ThreadState) => void;
   welcome?: ReactNode;
 }) {
@@ -175,7 +207,24 @@ function ProjectAssistant({
   const activeBuildIdRef = useRef<string | null>(conversationId);
   // Where to follow the build on from, and whether the reply that just ended asked to be followed
   // on (a watch ends after a few minutes, or when the agent hands over to Mynt's verification).
-  const followRef = useRef<FollowData | null>(conversationId && follow ? { buildId: conversationId, after: follow.after } : null);
+  const followRef = useRef<FollowData | null>(
+    conversationId && follow ? (workspaceConversation ? { buildId: "", conversationId, after: follow.after } : { buildId: conversationId, after: follow.after }) : null,
+  );
+  // The app's workspace (on a Mynt that has them): every message is a turn of the conversation on this page (else the
+  // workspace's current one), and Ship, Stop, /clear and /resume act on it.
+  const workspaceRef = useRef(workspaceConversation);
+  const [ws, setWs] = useState<WorkspaceState | null>(null);
+  const [wsRefresh, setWsRefresh] = useState(0);
+  const onWorkspace = useCallback((w: WorkspaceState | null) => {
+    if (w) workspaceRef.current = true;
+    setWs(w);
+  }, []);
+  // Read once the page is known to be a workspace conversation (or a reply says so): pages from before workspaces never ask.
+  const [wsEnabled, setWsEnabled] = useState(workspaceConversation);
+  const polled = useWorkspace(projectId, onWorkspace, wsRefresh, wsEnabled);
+  const [stopping, setStopping] = useState(false);
+  const [picker, setPicker] = useState<ConversationSummary[] | null | false>(false);
+  const conversationHref = useCallback((id: string) => (kind === "service" ? serviceHref(projectId, id) : `/${projectId}/${id}`), [kind, projectId]);
   const followOnRef = useRef(false);
   // What the composer shows: Ship while a session is open, a held message.
   const [build, setBuild] = useState<BuildState | null>(initialBuild);
@@ -225,6 +274,35 @@ function ProjectAssistant({
         setHeld({ buildId: h.buildId, text: h.text, after: typeof h.after === "number" ? h.after : null });
         return;
       }
+      if (part.type === "data-conversation") {
+        const c = part.data as { conversationId?: unknown; workspace?: WorkspaceState | null } | undefined;
+        if (typeof c?.conversationId !== "string") return;
+        workspaceRef.current = true;
+        setWsEnabled(true);
+        if (c.workspace) setWs(c.workspace);
+        setWsRefresh((n) => n + 1);
+        if (c.conversationId === activeBuildIdRef.current) return;
+        activeBuildIdRef.current = c.conversationId;
+        // The conversation's own address, without reloading the chat.
+        window.history.replaceState(window.history.state, "", kind === "service" ? serviceHref(projectId, c.conversationId) : `/${projectId}/${c.conversationId}`);
+        window.dispatchEvent(new CustomEvent("adorable:active-conversation", { detail: { projectId, conversationId: c.conversationId } }));
+        dispatchProjectsUpdated();
+        return;
+      }
+      if (part.type === "data-follow-conversation") {
+        const f = part.data as { conversationId?: unknown; after?: unknown } | undefined;
+        if (typeof f?.conversationId !== "string") return;
+        followRef.current = { buildId: "", conversationId: f.conversationId, after: typeof f.after === "number" ? f.after : null };
+        followOnRef.current = true;
+        return;
+      }
+      if (part.type === "data-workspace") {
+        const w = part.data as { state?: unknown; label?: unknown; previewUrl?: unknown } | undefined;
+        if (typeof w?.state !== "string" || typeof w.label !== "string") return;
+        setWs((prev) => (prev ? { ...prev, state: w.state as string, label: w.label as string, previewUrl: typeof w.previewUrl === "string" ? w.previewUrl : prev.previewUrl } : prev));
+        window.dispatchEvent(new CustomEvent(WORKSPACE_STATE_EVENT, { detail: { projectId, previewUrl: typeof w.previewUrl === "string" ? w.previewUrl : null, state: w.state } }));
+        return;
+      }
       if (part.type !== "data-build") return;
       const data = part.data as BuildData | undefined;
       if (!data?.buildId) return;
@@ -262,6 +340,7 @@ function ProjectAssistant({
         // Following a build on: no message, just what the agent and Mynt do next.
         prepareReconnectToStreamRequest: async ({ headers, credentials }) => {
           const f = followRef.current;
+          if (f?.conversationId) return { api: conversationFollowUrl(projectId, f.conversationId, f.after, f.shipping), headers, credentials };
           return { api: f ? followUrl(projectId, f.buildId, f.after, f.shipping) : followUrl(projectId, activeBuildIdRef.current ?? "", null), headers, credentials };
         },
         // A follow answered 204: that build is over (a message held for it can go now).
@@ -327,7 +406,83 @@ function ProjectAssistant({
   // Ship (the button, or /ship): finish_build through the studio. It never interrupts the agent's
   // current request, so it's offered whenever the session is open. The chat then follows the
   // build to its end, starting with what shipping does.
+  // Ship in the app's workspace: ship_workspace. The agent wraps up after anything under way, then Mynt verifies the
+  // tree in a clean sandbox; the chat follows the conversation (then the build) from here.
+  const shipWorkspace = useCallback(async () => {
+    const conv = activeBuildIdRef.current;
+    if (shipping) return;
+    setShipping(true);
+    setShipNote(null);
+    try {
+      const res = await fetch(`/api/workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ship" }) });
+      const data = (await res.json().catch(() => null)) as { message?: string } | null;
+      if (!res.ok) {
+        setShipNote(data?.message ?? "Couldn't ship. Please try again.");
+        return;
+      }
+      setWsRefresh((n) => n + 1);
+      const target = conv ?? ws?.conversationId ?? null;
+      if (!target) return;
+      followRef.current = { buildId: "", conversationId: target, after: null, shipping: true };
+      if (chat.status === "ready" || chat.status === "error") void chat.resumeStream();
+      else followOnRef.current = true;
+    } catch {
+      setShipNote("Couldn't reach the studio. Check your connection.");
+    } finally {
+      setShipping(false);
+    }
+  }, [shipping, projectId, ws, chat]);
+
+  // Stop: interrupts the agent's turn under way in the workspace (its work so far is kept and saved).
+  const stopTurn = useCallback(async () => {
+    setStopping(true);
+    try {
+      const res = await fetch(`/api/workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
+      if (!res.ok) setShipNote(((await res.json().catch(() => null)) as { message?: string } | null)?.message ?? "Couldn't stop the agent. Please try again.");
+      setWsRefresh((n) => n + 1);
+    } catch {
+      setShipNote("Couldn't reach the studio. Check your connection.");
+    } finally {
+      setStopping(false);
+    }
+  }, [projectId]);
+
+  // /clear: a new conversation in the workspace (same tree, fresh context); /resume: an earlier one, its context back.
+  const workspaceAction = useCallback(
+    async (body: Record<string, string>) => {
+      const res = await fetch(`/api/workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = (await res.json().catch(() => null)) as { conversation_id?: unknown; message?: string } | null;
+      if (!res.ok || typeof data?.conversation_id !== "string") {
+        setShipNote(data?.message ?? "Couldn't do that. Please try again.");
+        return;
+      }
+      window.location.assign(conversationHref(data.conversation_id));
+    },
+    [projectId, conversationHref],
+  );
+  useEffect(() => {
+    const onClear = (e: Event) => {
+      if ((e as CustomEvent<{ projectId?: string }>).detail?.projectId !== projectId) return;
+      void workspaceAction({ action: "new_conversation" });
+    };
+    const onResume = (e: Event) => {
+      if ((e as CustomEvent<{ projectId?: string }>).detail?.projectId !== projectId) return;
+      setPicker(null);
+      void fetch(`/api/workspaces/${encodeURIComponent(projectId)}?conversations=1`, { cache: "no-store" })
+        .then(async (res) => ((await res.json().catch(() => null)) as { conversations?: ConversationSummary[] } | null)?.conversations ?? [])
+        .then((list) => setPicker(list))
+        .catch(() => setPicker([]));
+    };
+    window.addEventListener(CLEAR_EVENT, onClear);
+    window.addEventListener(RESUME_EVENT, onResume);
+    return () => {
+      window.removeEventListener(CLEAR_EVENT, onClear);
+      window.removeEventListener(RESUME_EVENT, onResume);
+    };
+  }, [projectId, workspaceAction]);
+
   const ship = useCallback(async () => {
+    if (workspaceRef.current) return shipWorkspace();
     const b = build;
     if (!b || !canShip(b) || shipping) {
       if (!b || !canShip(b)) setShipNote("There's no build waiting for your next message to ship.");
@@ -355,7 +510,7 @@ function ProjectAssistant({
     } finally {
       setShipping(false);
     }
-  }, [build, shipping, projectId, chat]);
+  }, [build, shipping, projectId, chat, shipWorkspace]);
   useEffect(() => {
     const onShip = (e: Event) => {
       if ((e as CustomEvent<{ projectId?: string }>).detail?.projectId === projectId) void ship();
@@ -377,14 +532,39 @@ function ProjectAssistant({
     return () => window.removeEventListener(BUILDER_MESSAGE_EVENT, onMessage);
   }, [chat, projectId]);
 
+  const workspace = ws ?? polled;
+  const inWorkspace = workspaceRef.current && !!workspace;
+  const turnHere = !!workspace?.turn && (!workspace.turn.conversationId || workspace.turn.conversationId === activeBuildIdRef.current);
   const toolbar = (
     <>
-      {canShip(build) && <ShipButton onShip={() => void ship()} busy={shipping} />}
+      {inWorkspace && <WorkspaceBadge workspace={workspace!} />}
+      {inWorkspace && (turnHere || chat.status === "streaming") && workspace!.turn && workspace!.turn.kind === "message" && (
+        <StopTurnButton onStop={() => void stopTurn()} busy={stopping || workspace!.turn.stopping} />
+      )}
+      {inWorkspace ? (
+        !workspace!.ship && (workspace!.conversationId || activeBuildIdRef.current) && <ShipButton onShip={() => void ship()} busy={shipping} />
+      ) : (
+        canShip(build) && <ShipButton onShip={() => void ship()} busy={shipping} />
+      )}
       {/* Shipped: Put online opens the top bar's sheet for hosting the app's verified build. */}
       {build?.status === "succeeded" && <ChatPutOnlineButton projectId={projectId} />}
     </>
   );
-  const note = held ? <HeldMessage text={held.text} onRemove={() => setHeld(null)} /> : shipNote;
+  const note =
+    picker !== false ? (
+      <ConversationPicker
+        conversations={picker}
+        onClose={() => setPicker(false)}
+        onPick={(id) => {
+          setPicker(false);
+          void workspaceAction({ action: "resume_conversation", conversationId: id });
+        }}
+      />
+    ) : held ? (
+      <HeldMessage text={held.text} onRemove={() => setHeld(null)} />
+    ) : (
+      shipNote
+    );
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
