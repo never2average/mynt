@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { clickAction } from "./row-menu";
 import type { Session } from "@/lib/session-store";
 import { agreementFileType, canDownload, canSign, esignFrameSources, esignOf, fromTemplates, framable } from "@/lib/agreement-esign";
 import { agreementActions, fromAgreements } from "@/lib/app-panel";
@@ -132,7 +133,8 @@ describe("the views", () => {
   it("the Licences page's Agreements tab: Sign opens the e-signature sheet, the signed copy once held; the templates section", () => {
     const rows = lpAgreementsFrom({ agreements: [programRow(), programRow({ id: "55555555-5555-4555-8555-555555555555", status: "signed", signature_document: { status: "completed", signers: {}, signed_copy: { sha256: "d".repeat(64) } } })] })!;
     const html = renderToStaticMarkup(<lp.LpAgreementsView rows={rows} />);
-    expect(html).toContain('data-agreement-action="sign"');
+    // Sign is in each row's ⋯ menu (and the Review agreement sheet); the signed copy's links stay on the row.
+    expect(html).toContain('aria-label="Actions for Program agreement with');
     expect(html).toContain("Download signed copy");
     expect(html).toContain("/api/agreements/55555555-5555-4555-8555-555555555555/document?part=signed");
     expect(html).toContain("part=certificate");
@@ -149,9 +151,7 @@ describe("the views", () => {
   it("Sign on an e-signature row opens the signing sheet, not the manual one", async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ ok: true, url: "https://sign.service.test/embed/1", framable: false }), { status: 200 }));
     render(<lp.LpAgreementsView rows={lpAgreementsFrom({ agreements: [programRow()] })!} fetcher={fetcher as unknown as typeof fetch} />);
-    await act(async () => {
-      fireEvent.click(document.querySelector('[data-agreement-action="sign"]')!);
-    });
+    await clickAction('[data-agreement-action="sign"]');
     expect(fetcher).toHaveBeenCalledWith(`/api/agreements/${AGREEMENT}/signing-link`, { method: "POST" });
     expect(await screen.findByText("Open the signing page")).toBeTruthy();
   });

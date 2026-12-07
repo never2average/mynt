@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "@/lib/session-store";
 import { ADMIN_TOOLS, parseAdminCall, parseStudioCall } from "@/lib/studio-tools";
 import { clickAction, rowMenuItems } from "./row-menu";
+import { choose, fieldError, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 
 // Production code reviews in the studio: the Security & risk tab's table with its Request production review sheet
 // and a review's findings sheet, the platform admin's Audit trails → Production reviews (list, one review, Stop
@@ -203,39 +205,47 @@ describe("the Security & risk tab", () => {
     expect(before.reviews).toEqual({ available: false, reason: "Production code reviews come with Mynt's next update." });
   });
 
-  it("the request sheet says which build, how long it may take and what it costs at most, then asks", () => {
+  it("the request drawer says which build, how long it may take and what it costs at most, then asks; why it can't is said on the field, never by a disabled button", async () => {
     const sent: string[] = [];
-    render(<views.RequestReviewView data={DATA} onConfirm={(b) => sent.push(b)} />);
+    const send = async (b: string) => (sent.push(b), { ok: true as const });
+    render(<views.RequestReviewDrawer data={DATA} send={send} onClose={() => undefined} />);
     const text = (id: string) => document.querySelector(`[data-summary-row="${id}"] dd`)?.textContent;
     expect(text("time")).toBe("Up to 3 h 0 min");
     expect(text("cost")).toBe("At most $60.00, paid by Mynt (not your build budget)");
     expect(text("what")).toContain("execute-scr");
     expect(text("monthly")).toBe("4 reviews and $200.00 per workspace per calendar month");
     expect(text("used")).toBe("2 review(s), $81.25 (November 2026; a review in progress counts at its cap)");
-    const options = [...document.querySelectorAll("[data-review-build] option")].map((o) => o.textContent);
+    expect(document.querySelector("[data-slot=sheet-title]")!.textContent).toBe("Request production review");
+    const options = [...document.querySelectorAll("[data-form-field=build] select option")].map((o) => o.textContent);
     expect(options).toEqual(["Build c2c2c2c2 (latest verified), verified 2026-11-22, last review incomplete", "Build c1c1c1c1, verified 2026-11-20, last review complete"]);
-    const confirm = document.querySelector("[data-request-review-confirm]") as HTMLButtonElement;
-    expect(confirm.textContent).toBe("Request review");
+    const confirm = document.querySelector("[data-sheet-submit]") as HTMLButtonElement;
+    expect(confirm.textContent).toBe("Request production review");
     expect(confirm.disabled).toBe(false);
-    fireEvent.submit(document.querySelector("[data-request-review-form]")!);
+    // A build that already has a complete review isn't reviewed again: said on the field when it's sent.
+    await choose("build", B1);
+    await submitDrawer();
+    expect(sent).toEqual([]);
+    expect(fieldError("build")).toBe("This build already has a complete review. A new build needs its own.");
+    expect(confirm.disabled).toBe(false);
+    await choose("build", B2);
+    await submitDrawer();
     expect(sent).toEqual([B2]);
-    // A build that already has a complete review isn't reviewed again.
-    fireEvent.change(document.querySelector("[data-review-build]")!, { target: { value: B1 } });
-    expect(confirm.disabled).toBe(true);
-    expect(document.querySelector("[data-request-review-why]")?.textContent).toBe("This build already has a complete review. A new build needs its own.");
     cleanup();
-    // One at a time; and not at all where reviews can't run.
-    render(<views.RequestReviewView data={lib.reviewsFrom({ ...LIST, reviews: [RUNNING, COMPLETE] })!} onConfirm={() => undefined} />);
+    // One at a time; and not at all where reviews can't run: said up front, and again on the field if it's sent.
+    render(<views.RequestReviewDrawer data={lib.reviewsFrom({ ...LIST, reviews: [RUNNING, COMPLETE] })!} send={send} onClose={() => undefined} />);
     expect(document.querySelector("[data-request-review-why]")?.textContent).toBe("A review of build c2c2c2c2 is running: one review runs at a time.");
     cleanup();
-    render(<views.RequestReviewView data={lib.reviewsFrom({ ...LIST, available: false })!} onConfirm={() => undefined} />);
-    expect((document.querySelector("[data-request-review-confirm]") as HTMLButtonElement).disabled).toBe(true);
+    render(<views.RequestReviewDrawer data={lib.reviewsFrom({ ...LIST, available: false })!} send={send} onClose={() => undefined} />);
+    expect((document.querySelector("[data-sheet-submit]") as HTMLButtonElement).disabled).toBe(false);
     expect(document.querySelector("[data-request-review-why]")?.textContent).toBe("Production code reviews can't run on this Mynt yet.");
+    await submitDrawer();
+    expect(fieldError("build")).toBe("Production code reviews can't run on this Mynt yet.");
+    expect(sent).toEqual([B2]);
     cleanup();
     // Usage Mynt didn't send isn't shown as 0.
-    render(<views.RequestReviewView data={lib.reviewsFrom({ ...LIST, workspace_usage: undefined })!} onConfirm={() => undefined} />);
+    render(<views.RequestReviewDrawer data={lib.reviewsFrom({ ...LIST, workspace_usage: undefined })!} send={send} onClose={() => undefined} />);
     expect(document.querySelector('[data-summary-row="used"] dd')?.textContent).toBe("Not measured");
-  });
+  }, 20_000);
 
   it("Request production review opens the sheet and posts to this app's route; a row opens its findings table; Stop review is a labelled button", async () => {
     const calls: { url: string; body: unknown }[] = [];
@@ -247,22 +257,23 @@ describe("the Security & risk tab", () => {
     }) as unknown as typeof fetch;
     let changed = 0;
     render(<views.ProductionReviewsSection appId={APP} data={lib.reviewsFrom({ ...LIST, reviews: [RUNNING, COMPLETE] })!} fetcher={f} onChanged={() => changed++} />);
-    expect(document.querySelector("[data-request-review-sheet]")).toBeNull();
+    expect(document.querySelector("[data-form-drawer=request-review]")).toBeNull();
     await act(async () => void fireEvent.click(document.querySelector("[data-request-review]")!));
-    expect(document.querySelector("[data-request-review-sheet]")?.textContent).toContain("Request production review");
+    expect(document.querySelector("[data-form-drawer=request-review] [data-slot=sheet-title]")?.textContent).toBe("Request production review");
     cleanup();
 
     render(<views.ProductionReviewsSection appId={APP} data={DATA} fetcher={f} onChanged={() => changed++} />);
     await act(async () => void fireEvent.click(document.querySelector("[data-request-review]")!));
     refuse = "This workspace has started 4 of its 4 production code reviews for November 2026";
-    await act(async () => void fireEvent.submit(document.querySelector("[data-request-review-form]")!));
-    expect(document.querySelector("[data-request-review-error]")?.textContent).toBe(refuse);
+    await submitDrawer();
+    expect(document.querySelector("[data-sheet-error]")?.textContent).toBe(refuse);
     expect(changed).toBe(0);
     refuse = null;
-    await act(async () => void fireEvent.submit(document.querySelector("[data-request-review-form]")!));
+    await submitDrawer();
     expect(calls.filter((c) => c.body).at(-1)).toEqual({ url: `/api/apps/${APP}/production-reviews`, body: { action: "request", build_id: B2 } });
-    expect(document.querySelector("[data-request-review-result]")?.textContent).toBe("Review of build c2c2c2c2 requested.");
+    // Requested: the list behind is refreshed and the drawer closes (a toast says so).
     expect(changed).toBe(1);
+    expect(document.querySelector("[data-form-drawer=request-review]")).toBeNull();
     cleanup();
 
     // A row opens that review: its findings as a table, read from this app's route.
@@ -563,10 +574,10 @@ describe("staging code reviews: shown beside production reviews, each row saying
     cleanup();
   });
 
-  it("the staging request sheet says what it is, its limits, and that it never counts for Production; the detail says the kind and what Mynt dropped", () => {
+  it("the staging request sheet says what it is, its limits, and that it never counts for Production; the detail says the kind and what Mynt dropped", async () => {
     const data = lib.reviewsFrom(BOTH)!;
     const sent: string[] = [];
-    render(<views.RequestReviewView data={data} kind="staging" onConfirm={(b) => sent.push(b)} />);
+    render(<views.RequestReviewDrawer data={data} kind="staging" send={async (b) => (sent.push(b), { ok: true as const })} onClose={() => undefined} />);
     const text = (id: string) => document.querySelector(`[data-summary-row="${id}"] dd`)?.textContent;
     expect(text("what")).toBe("One reviewer reads the build's code against Mynt's fixed scope of 9 items, and Mynt checks its report: every finding's quoted evidence, and how much of the source was read (at least 90%)");
     expect(text("time")).toBe("Up to 1 h 0 min");
@@ -575,11 +586,12 @@ describe("staging code reviews: shown beside production reviews, each row saying
     expect(text("used")).toContain("1 review(s), $6.75");
     expect(text("meaning")).toContain("Production still needs the full production review");
     // The latest build already has a complete staging review; the older one has none.
-    expect(document.querySelector("[data-request-review-why]")?.textContent).toBe("This build already has a complete staging review. A new build needs its own.");
-    fireEvent.change(document.querySelector("[data-review-build]")!, { target: { value: B1 } });
-    const confirm = document.querySelector("[data-request-review-confirm]") as HTMLButtonElement;
+    await submitDrawer();
+    expect(fieldError("build")).toBe("This build already has a complete staging review. A new build needs its own.");
+    await choose("build", B1);
+    const confirm = document.querySelector("[data-sheet-submit]") as HTMLButtonElement;
     expect([confirm.textContent, confirm.disabled]).toEqual(["Request staging review", false]);
-    fireEvent.submit(document.querySelector("[data-request-review-form]")!);
+    await submitDrawer();
     expect(sent).toEqual([B1]);
     cleanup();
     const detail = lib.reviewFrom({ ...STAGED, finding_list: [{ severity: "critical", title: "A pass-through to Mynt's server-side routes with the app key", file: "api/src/server.ts", line: 69, scope_item: "mynt_server_routes", quote: "x", workflow: "staging-review" }] })!;

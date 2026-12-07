@@ -17,6 +17,8 @@
 // Each form opens in a sheet from its labelled button. Nothing here moves money: Mynt records a
 // request, and the pool's sponsor moves the money on its approved rail. Server-renderable for the tests.
 import { useMemo, useRef, useState } from "react"
+import { useFormContext } from "react-hook-form"
+import { z } from "zod"
 import { Loader2 } from "lucide-react"
 import { ApprovalStatus, ApprovalSteps, ApprovalSummary, linearSteps, type Step } from "@/components/approval"
 import { OnChainHolding, type OpenDeposit } from "@/components/earn-wallet"
@@ -26,6 +28,7 @@ import type { Facet } from "@/components/filter-controls"
 import { downloadCsv } from "@/components/licences-view"
 import { COL, PanelList, useFitRows, usePaged } from "@/components/list-layout"
 import { StatusDot, type DotTone } from "@/components/promotion-view"
+import { CheckboxField, Drawer, FormDrawer, SelectField, TextField } from "@/components/form-drawer"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -115,18 +118,84 @@ function Alert({ children }: { children: React.ReactNode }) {
   )
 }
 
-// The form a CTA opens: a sheet on the right with the form's title; the form itself says, in one
-// line, what the action does with money.
+// The form a CTA opens (Commit capital, Request withdrawal): the shared drawer's frame (components/form-drawer.tsx)
+// with the form's title; the form itself says, in one line, what the action does with money.
 export function FormSheet({ open, onClose, title, id, children }: { open: boolean; onClose: () => void; title: string; id: string; children: React.ReactNode }) {
+  if (!open) return null
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" aria-describedby={undefined} data-sheet={id}>
-        <SheetHeader>
-          <SheetTitle>{title}</SheetTitle>
-        </SheetHeader>
-        <div className="px-4 pb-4">{children}</div>
-      </SheetContent>
-    </Sheet>
+    <Drawer id={id} title={title} onRequestClose={onClose}>
+      <div data-sheet={id}>{children}</div>
+    </Drawer>
+  )
+}
+
+// Propose pool's fields, checked as Mynt's own rules say (proposalFrom): each message on the field it's about.
+const PROPOSAL_FIELDS: [RegExp, string][] = [
+  [/sponsored component/, "option"],
+  [/^Name the pool/, "name"],
+  [/^Minimum reserve/, "reservePercent"],
+  [/reserve floor/, "reserveFloor"],
+  [/notice period/, "noticeDays"],
+  [/smallest commitment/, "minCommit"],
+  [/Commitment limits/, "minCommit"],
+]
+const proposeSchema = (options: Sponsored[]) =>
+  z
+    .object({ option: z.string(), name: z.string(), sandbox: z.boolean(), reservePercent: z.string(), reserveFloor: z.string(), noticeDays: z.string(), minCommit: z.string(), maxCommit: z.string() })
+    .superRefine((v, ctx) => {
+      const r = proposalFrom({ ...v, option: options[Number(v.option)] ?? null }, options)
+      if ("error" in r) ctx.addIssue({ code: "custom", path: [PROPOSAL_FIELDS.find(([re]) => re.test(r.error))?.[1] ?? "name"], message: r.error })
+    })
+
+/** What proposing does, naming the chosen component's sponsor. */
+function ProposeConsequence({ options }: { options: Sponsored[] }) {
+  const { watch } = useFormContext<{ option: string }>()
+  return (
+    <p className="text-sm text-muted-foreground" data-consequence>
+      {proposeConsequence(options[Number(watch("option"))]?.sponsorName ?? "The sponsoring licence provider")}
+    </p>
+  )
+}
+
+/** My pools' Propose pool: the shared add drawer. One idempotency key per open drawer: the same on a retry, a new one
+ * when the terms change or Mynt refuses them, so a double click or a retry is the pool Mynt already made. */
+export function ProposePoolDrawer({ options, actions, onClose, newKey = newIdempotencyKey }: { options: Sponsored[]; actions: LiquidityActions; onClose: () => void; newKey?: () => string }) {
+  const keyed = useRef<{ key: string; terms: string } | null>(null)
+  const schema = useMemo(() => proposeSchema(options), [options])
+  return (
+    <FormDrawer
+      id="propose"
+      title="Propose pool"
+      thing="Pool"
+      done="proposed"
+      schema={schema}
+      defaultValues={{ option: "0", name: "", sandbox: true, reservePercent: "20", reserveFloor: "0", noticeDays: "30", minCommit: "1000", maxCommit: "100000" }}
+      onSubmit={async (v) => {
+        const picked = options[Number(v.option)] ?? null
+        const input = proposalFrom({ ...v, option: picked }, options)
+        if ("error" in input) return { ok: false, message: input.error }
+        const terms = JSON.stringify(input)
+        if (!keyed.current || keyed.current.terms !== terms) keyed.current = { key: newKey(), terms }
+        const r = await actions.propose({ ...input, idempotency_key: keyed.current.key })
+        if ("error" in r) {
+          if (r.refused) keyed.current = null
+          return { ok: false, message: r.error }
+        }
+        const sponsor = picked?.sponsorName ?? "The sponsoring licence provider"
+        return { ok: true, message: `Pool "${input.name}" proposed. It's waiting for ${sponsor} to approve it and name its rails.` }
+      }}
+      onClose={onClose}
+    >
+      <ProposeConsequence options={options} />
+      <SelectField name="option" label="Sponsored component" options={options.map((o, i) => ({ value: String(i), label: `${o.productName} · ${o.componentKey} · sponsored by ${o.sponsorName ?? o.sponsorId}` }))} />
+      <TextField name="name" label="Pool name" maxLength={200} />
+      <CheckboxField name="sandbox" label="Sandbox pool" description="Test money only: no real money moves." />
+      <TextField name="reservePercent" label="Minimum reserve (% of obligations)" inputMode="decimal" description="For example, 20 or 12.5" />
+      <TextField name="reserveFloor" label="Reserve floor (USD)" inputMode="decimal" description="0 for none" />
+      <TextField name="noticeDays" label="Notice period (days)" inputMode="numeric" description="0 to 3650" />
+      <TextField name="minCommit" label="Smallest position per firm (USD)" inputMode="decimal" />
+      <TextField name="maxCommit" label="Largest position per firm (USD)" inputMode="decimal" />
+    </FormDrawer>
   )
 }
 
@@ -333,7 +402,6 @@ const capitalText = (c: CapitalCell) => (c.why && c.text === "Not measured" ? `N
 
 function BuilderPools({ pools, proposable, withdrawalsShown, actions, form, setForm }: { pools: PoolRow[]; proposable: Sponsored[] | null; withdrawalsShown: boolean; actions: LiquidityActions; form: OpenForm; setForm: (f: OpenForm) => void }) {
   const [f, setF] = useState<PoolFilters>(NO_POOL_FILTERS)
-  const [done, setDone] = useState<string | null>(null)
   const shown = useMemo(() => filterPools(pools, f), [pools, f])
   const fit = useFitRows()
   const paged = usePaged(shown, fit.size)
@@ -366,10 +434,7 @@ function BuilderPools({ pools, proposable, withdrawalsShown, actions, form, setF
         cta={
           // Why it can't be proposed is the button's tooltip, not a line of text above the table.
           <Button
-            onClick={() => {
-              setDone(null)
-              setForm({ kind: "propose" })
-            }}
+            onClick={() => setForm({ kind: "propose" })}
             disabled={Boolean(proposeBlock)}
             title={proposeBlock ?? undefined}
             data-cta="propose"
@@ -446,9 +511,7 @@ function BuilderPools({ pools, proposable, withdrawalsShown, actions, form, setF
           </TableBody>
         </Table>
       </PanelList>
-      <FormSheet open={form?.kind === "propose" && Boolean(proposable?.length)} onClose={() => setForm(null)} title="Propose a pool" id="propose">
-        {done ? <FormDone message={done} /> : proposable?.length ? <ProposeForm options={proposable} actions={actions} onDone={setDone} /> : null}
-      </FormSheet>
+      {form?.kind === "propose" && proposable?.length ? <ProposePoolDrawer options={proposable} actions={actions} onClose={() => setForm(null)} /> : null}
     </>
   )
 }

@@ -43,6 +43,13 @@ export async function pickRadio(name: string, value: string, root: ParentNode = 
   await act(async () => void fireEvent.click(item));
 }
 
+/** Ticks (or unticks) one box of a checkbox group. */
+export async function check(name: string, value: string, root: ParentNode = document) {
+  const box = q<HTMLButtonElement>(`[data-form-field="${name}"] [data-option="${value}"] button`, root);
+  if (!box) throw new Error(`no box ${value} in ${name}`);
+  await act(async () => void fireEvent.click(box));
+}
+
 /** Chooses an option in a searchable picker. */
 export async function pick(value: string, root: ParentNode = document) {
   await waitFor(() => expect(q(`[data-picker-option="${value}"]`, root)).not.toBeNull());
