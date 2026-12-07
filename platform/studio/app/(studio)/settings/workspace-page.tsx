@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { MembersActions, MembersData } from "@/components/members-view";
 import { useWorkspace } from "@/components/workspace-context";
 import { useRepositories } from "@/components/repositories";
+import type { EntitiesData } from "@/components/entities-view";
 import { NO_SETTINGS_TOOLS, TabSelector, WorkspaceView, type WorkspaceApp, type WorkspaceInfo } from "@/components/workspace-view";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ export function WorkspacePage({ initialTab }: { initialTab: WorkspaceTab }) {
   const [info, setInfo] = useState<WorkspaceInfo | null>(null);
   const [members, setMembers] = useState<MembersData | null>(null);
   const [projects, setProjects] = useState<ProjectItem[] | null>(null);
+  const [entities, setEntities] = useState<EntitiesData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const id = encodeURIComponent(selected.id);
   const { state: repos, reload: reloadRepos } = useRepositories();
@@ -54,15 +56,27 @@ export function WorkspacePage({ initialTab }: { initialTab: WorkspaceTab }) {
     setProjects(ok ? (body?.projects ?? []) : []);
   }, [id]);
 
+  // The legal entities the workspace acts for (Entities tab), loaded when that tab is opened.
+  const loadEntities = useCallback(async () => {
+    if (selected.implicit) return setEntities({ supported: false, message: "There's no workspace to show yet." });
+    const { ok, body } = await read<EntitiesData>(`/api/workspaces/${id}/entities`);
+    setEntities(ok && body ? body : { supported: false, message: body?.message ?? "Couldn't load the entities." });
+  }, [id, selected.implicit]);
+
   useEffect(() => {
     if (loading) return;
     setInfo(null);
     setMembers(null);
     setProjects(null);
+    setEntities(null);
     void loadInfo();
     void loadMembers();
     void loadApps();
   }, [loading, loadInfo, loadMembers, loadApps]);
+
+  useEffect(() => {
+    if (!loading && tab === "entities" && entities === null) void loadEntities();
+  }, [loading, tab, entities, loadEntities]);
 
   const onTab = (t: WorkspaceTab) => {
     setTab(t);
@@ -114,7 +128,7 @@ export function WorkspacePage({ initialTab }: { initialTab: WorkspaceTab }) {
             <WorkspaceUnavailable message={error} others={workspaces.filter((w) => !w.implicit && w.id !== selected.id)} onSelect={select} />
           </>
         ) : info ? (
-          <WorkspaceView tab={tab} onTab={onTab} info={info} members={members} apps={apps} memberActions={memberActions} repos={repos} onReposChanged={reloadRepos} />
+          <WorkspaceView tab={tab} onTab={onTab} info={info} members={members} apps={apps} memberActions={memberActions} repos={repos} onReposChanged={reloadRepos} entities={entities} onEntitiesChanged={() => void loadEntities()} />
         ) : (
           <Skeleton className="h-40 w-full" />
         )}

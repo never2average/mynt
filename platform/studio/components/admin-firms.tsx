@@ -25,6 +25,7 @@ import { Building2, SearchCheck, ShieldAlert, UserPlus } from "lucide-react"
 
 import { LicenceActions, LicencePeek, LicencesTab, LicenceStatus, ReviewLicenceSheet, type Decision } from "@/components/admin-licences"
 import { FirmMembersTable, InviteFirmMemberSheet } from "@/components/admin-members"
+import { FirmDocumentsTab, FirmSecretarialTab } from "@/components/firm-entity-tabs"
 import { ACTIONS, AdminDetail, AdminList, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
@@ -239,9 +240,9 @@ export function FirmsListView({ firms, onOpen, onChanged = () => undefined, shee
   )
 }
 
-export type FirmDetailTab = "members" | "licences" | "offerings" | "products" | "onboarding" | "checks"
+export type FirmDetailTab = "members" | "licences" | "offerings" | "products" | "onboarding" | "checks" | "documents" | "secretarial"
 type DetailTab = FirmDetailTab
-export const FIRM_DETAIL_TABS: readonly FirmDetailTab[] = ["members", "licences", "offerings", "products", "onboarding", "checks"]
+export const FIRM_DETAIL_TABS: readonly FirmDetailTab[] = ["members", "licences", "offerings", "products", "onboarding", "checks", "documents", "secretarial"]
 const DETAIL_TABS: { id: DetailTab; label: string }[] = [
   { id: "members", label: "Members" },
   { id: "licences", label: "Licences" },
@@ -249,6 +250,8 @@ const DETAIL_TABS: { id: DetailTab; label: string }[] = [
   { id: "products", label: "Products" },
   { id: "onboarding", label: "Onboarding" },
   { id: "checks", label: "Checks" },
+  { id: "documents", label: "Documents" },
+  { id: "secretarial", label: "Secretarial" },
 ]
 // onboarding: the firm's checklist towards sponsoring, with its real-company check (null on a Mynt without it).
 export type FirmDetail = { firm: Firm; offerings: AdminOffering[] | null; products: AdminProduct[] | null; onboarding?: Onboarding | null }
@@ -469,6 +472,8 @@ export function FirmDetailView({ detail, onBack, onChanged = () => undefined, in
               empty="No register has been asked about this firm yet. Run checks."
             />
           ))}
+        {tab === "documents" && <FirmDocumentsTab firm={f} />}
+        {tab === "secretarial" && <FirmSecretarialTab firm={f} />}
       </AdminDetail>
       <LicencePeek licence={peek} onClose={() => setPeek(null)} onAct={(licence, decision) => setReviewing({ licence, decision })} />
       <RunChecksSheet firm={f} check={check} open={open === "checks"} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />

@@ -534,7 +534,7 @@ How pools, the queue and treasuries work is in [Liquidity pools and on-chain tre
 
 ## Settings
 
-Settings (`/settings`) is the selected workspace's page. It has four tabs, each a table with one toolbar row (a full-width search, labelled actions and the tab's own action), paged 25 rows at a time.
+Settings (`/settings`) is the selected workspace's page. It has five tabs, each a table with one toolbar row (a full-width search, labelled actions and the tab's own action), paged 25 rows at a time.
 
 | Tab | Address | What it shows and does |
 |---|---|---|
@@ -542,18 +542,63 @@ Settings (`/settings`) is the selected workspace's page. It has four tabs, each 
 | **Invitations** | `/settings?tab=invitations` | Pending invitations, which owners and admins withdraw (**Withdraw**). Mynt shows them only to owners and admins |
 | **Apps** | `/settings?tab=apps` | Every app in the workspace with its stage, owner, last build and links |
 | **Repositories** | `/settings?tab=repositories` | Your own connected GitHub repositories, each with its approval and note, and **Connect repository** |
+| **Entities** | `/settings?tab=entities` | The legal entities the workspace acts for, with **Link entity**. Each opens its own page; see [Entities](#entities) |
 
 There is no General tab. Renaming and archiving a workspace are in [the workspace switcher's menu](#the-workspace-switcher). An unknown tab in the address, or the old General tab (`?tab=settings`), opens Members. The old addresses `/workspace` and `/members` open Settings.
 
 E-signature is not set up here. It is in the platform admin, under Platform settings; `/settings?tab=esign` redirects there.
 
-The rules are in [Members and invitations](workspaces-and-sign-in.md#members-and-invitations) and [Repositories](apps-and-builds.md#repositories).
+The rules are in [Members and invitations](workspaces-and-sign-in.md#members-and-invitations), [Repositories](apps-and-builds.md#repositories) and [Legal entities](entities.md).
+
+### Entities
+
+The **Entities** tab lists the legal entities (firms) the workspace acts for. Each row shows the entity's name, legal form, how many documents it has, how many expire soon or have expired, its secretarial obligations overdue or due, and your access: Keeps its records, Reads its records, or Listed only. A count Mynt doesn't give says "Not measured", never 0, and an entity you can't read says "Not shown to you".
+
+- **Link entity** links your own firm. You must be an owner or admin of the workspace and a member of the firm. A Mynt admin can link any firm by its id.
+- A row's ⋯ menu has **Open** and, for owners and admins, **Unlink from workspace**. Unlinking deletes nothing.
+- A click on a row you can read opens the entity's page.
+
+The entity's page (`/settings/entities/<id>`) has a metadata card on top: legal form, incorporation, identifiers, status, document and secretarial totals, the workspaces linked to it, and what you may do. Under it are four tabs. Each tab is a read view; every change is a labelled button or a ⋯ menu item that opens a sheet.
+
+| Tab | Address | What it shows and does |
+|---|---|---|
+| **Documents** | `/settings/entities/<id>` | The entity's drive. See below |
+| **Secretarial** | `?tab=secretarial` | Its secretarial calendar. See below |
+| **Licences** | `?tab=licences` | The licences the firm registered, read-only. What they cover for its products stays under [Licences](#licences) |
+| **Members** | `?tab=members` | The firm's members, read-only. Mynt's admins add people to a firm |
+
+**Documents** is a drive browser:
+
+- A breadcrumb from the entity's name down to the folder you're in.
+- One toolbar row: a search across the whole drive, Filters by document type and expiry, **Show deleted**, **New folder** and **Upload**. The last three are for owners and admins of a linked workspace.
+- One table that scrolls inside its own box. The folder's subfolders come first, then its documents, each with name, type, effective date, expiry, size, version, who uploaded it and when. A folder shared with sponsors has a share mark.
+- A folder's ⋯ menu: Open, Rename, Move, Share with sponsors (or Stop sharing), Delete.
+- A document's ⋯ menu: View details, Open in a new tab (a preview, for PDFs and images), Download, Change details, Rename, Move, Delete. A deleted item has Restore.
+- A click on a document opens its details: its facts and every version, each with Open and Download.
+
+**Upload** takes a dragged file or **Choose file**, with the document type, effective and expiry dates, and the obligation it evidences. It checks the file's type and size against this Mynt's limits first. A file named like one already in the folder becomes its next version. Delete is a confirmation that says the item can be restored, and only a Mynt admin deletes for good.
+
+Open and Download go through the studio's route, which sends the browser to a link Mynt made for that one document. The link stops working within minutes. Uploads go from the browser to the studio's server, which sends the bytes to the link Mynt made for that one upload. When this Mynt has no storage or no malware scanner set up, a line under the toolbar says so.
+
+**Secretarial** is the entity's corporate housekeeping, kept apart from its products' compliance:
+
+- Totals by status: Overdue, Due, Upcoming, Done and Not applicable. A total Mynt doesn't give says "Not measured".
+- One table: each obligation's name, authority, how often, next due date, status in words, who's responsible, when it was last done, and its evidence. A search, Filters by status and type, and a Next due date range with the future presets (This week, Next 30 days, and so on).
+- **Add obligation** opens a sheet. You pick a type from Mynt's catalogue; the sheet says Mynt states no law, and you fill in the authority, jurisdiction, how often, the due-date rule, the next due date and who's responsible.
+- A row's ⋯ menu has View details, Mark done, Change, Mark not applicable (or applicable) and Remove from calendar.
+- **Mark done** takes the date and evidence picked from the entity's own documents.
+
+Overdue obligations show in the workspace's attention list and never block a promotion. A product's Compliance tab shows only the product's compliance.
 
 ## Platform admin
 
 The platform admin (`/platform`) is for Mynt admins only. It has its own layout, not Studio's: its own sidebar with nine sections (Overview, Workspaces, Regulated firms, Vendors, Audit trails, Risk models, Risk register, Agent benchmarks and Platform settings) and **Back to Studio** at its foot. Licences are reviewed inside Regulated firms, on its Licences tab (`/platform/firms?tab=licences`).
 
 In Studio, only accounts Mynt says hold the `admin` role get the **Platform admin** entry above their name in the sidebar. For everyone else `/platform` is a 404.
+
+A regulated firm's page also has **Documents** (its drive, read-only, with Open and Download) and **Secretarial** (its calendar and totals, read-only) tabs; see [Regulated firms section](platform-admin.md#regulated-firms-section).
+
+Mynt admins have no access to end customers' data. The platform admin has no Customers section or tab, and an app's or a product's Customers tab refuses an admin like any outsider unless they are, in their own right, an owner or admin of the app's workspace, a member of the product's firm or of a sponsoring licence provider (see [Who reads it](runtime-api.md#who-reads-it)).
 
 Each section is described in [The platform admin in Studio](platform-admin.md#the-platform-admin-in-studio). Its tables all follow [the same layout](platform-admin.md#its-tables): they fit the page without scrolling sideways, in a box of the page's remaining height whose rows scroll inside it under a header row that stays put, a row holds a short name, a status and one or two facts, a click on a row opens its details, and a row's actions are one actions menu at its end. Four of its pages:
 

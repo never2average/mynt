@@ -196,7 +196,11 @@ describe("the allow-list", () => {
     // A risk's own tools (its detail: factors, treatment tasks, controls, links) are on both lists too, each taking the risk's id and its own fields.
     const REVIEWS = ["list_production_reviews", "get_production_review", "stop_production_review"];
     const RISK_DETAIL = ["get_risk", "add_risk_factor", "update_risk_factor", "remove_risk_factor", "add_risk_treatment", "update_risk_treatment", "add_risk_control", "update_risk_control", "retire_risk_control", "link_risk", "unlink_risk"];
-    for (const t of Object.keys(ADMIN_TOOLS)) if (!["list_vendor_offerings", "list_service_types", "get_vendor_onboarding", "list_risks", "add_risk", "update_risk", ...RISK_DETAIL, ...REVIEWS].includes(t)) expect(Object.keys(STUDIO_TOOLS)).not.toContain(t);
+    // A legal entity's drive and calendar are read from both: the studio's for entities the caller's workspace acts
+    // for, the admin area's for any regulated firm (Mynt decides who reads which); changing them is the studio's only.
+    const ENTITY_READS = ["get_entity_overview", "list_entity_document_types", "list_entity_documents", "get_entity_document", "get_entity_document_link", "list_secretarial_obligations"];
+    for (const t of Object.keys(ADMIN_TOOLS)) if (!["list_vendor_offerings", "list_service_types", "get_vendor_onboarding", "list_risks", "add_risk", "update_risk", ...RISK_DETAIL, ...REVIEWS, ...ENTITY_READS].includes(t)) expect(Object.keys(STUDIO_TOOLS)).not.toContain(t);
+    for (const t of ["delete_entity_drive_item", "share_entity_folder", "request_entity_document_upload", "purge_entity_document"]) expect(Object.keys(ADMIN_TOOLS), t).not.toContain(t);
     for (const t of RISK_DETAIL) expect(Object.keys(STUDIO_TOOLS), t).toContain(t);
     // Production code reviews are read and stopped from both: the studio's list is for one app, the admin area's is
     // across workspaces. Recording an exception is the admin area's only.
