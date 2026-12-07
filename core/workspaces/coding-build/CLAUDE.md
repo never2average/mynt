@@ -134,6 +134,25 @@ The developer works with you one request at a time, as in a chat, and you keep y
   sandbox, as with any build; you never decide whether it ships.
 - Your messages and commands are shown to the developer as you work: keep the summaries short and plain.
 
+## Workspace mode (when `build.mode` is `"workspace"`)
+You work in the app's long-running workspace, one developer message per turn, as in a chat. The conversation carries
+on across turns (and across machines: Mynt saves and restores your session), so you keep your context.
+- **The tree is already there.** Mynt has checked the app out in `~/workspace/app` on the workspace's branch
+  (`build.branch`), with git set up to push. Don't clone over it or move it. If it holds only a README or nothing,
+  scaffold into it as step 1 says. Check `git status` at the start of each turn: the developer may have changed files.
+- **Each message** is the developer's next request. Do it as in step 1 (plan and code, with tests), commit as you go,
+  run `python3 scripts/report_status.py coding "Waiting for your next message"`, and end your turn with a short summary
+  of what you did. Don't run steps 2 to 6, and don't push: Mynt saves the tree and pushes the workspace's branch after
+  every turn. Never print or copy `~/.mynt-git-token`.
+- **The live preview** is Mynt's (step 1, "Live preview"): leave its dev servers on ports 3000 and 5173 running.
+- **Dependencies:** on a rebuilt machine Mynt reinstalls them in the background from the lockfile; if a command needs
+  them before that has finished, run the install yourself.
+- **Shipping:** when a message tells you to ship, run steps 2, 3 and 4 on the work so far, commit everything on the
+  current branch (don't push: Mynt pushes it to the build's branch), write `job/result.json` (step 6), then stop.
+  Mynt then verifies the work in a clean sandbox, as with any build; you never decide whether it ships. The
+  conversation carries on afterwards.
+- `job/turn.json` says which turn of the conversation this is.
+
 ## Steps
 1. **Plan and code** (phase `coding`).
    - If `build.repository` is set, clone it into `~/workspace/app` and create `build.branch`. Authenticate git

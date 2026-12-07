@@ -10,6 +10,7 @@ import { z } from "zod";
 import { firmLegitimacy, legitimacySummary } from "./firm-checks.js";
 import type { ClerkAdmin } from "./auth.js";
 import type { BuildService } from "./builds.js";
+import type { AppWorkspaces } from "./app-workspaces.js";
 import type { BdService } from "./bd.js";
 import type { DeskService } from "./desk.js";
 import type { ExploreService } from "./explore.js";
@@ -65,6 +66,8 @@ export interface AdminContext {
   identity?: LinkedAccountsService | null; // the signed-in user's linked accounts, from the identity provider
   workspaceSync?: WorkspaceSync | null; // keeps workspaces in step with the identity provider's organizations
   builds?: BuildService | null; // coding-agent builds, when enabled
+  // Apps' long-running coding workspaces (app-workspaces.ts); otherwise read from builds.workspaces when it is one.
+  appWorkspaces?: AppWorkspaces | null;
   bd?: BdService | null; // the business-development connector agent
   desk?: DeskService | null; // innovators' product desk: workspaces, term sheets, feasibility
   review?: ReviewService | null; // the governance desk: agent-researched review cases admins decide

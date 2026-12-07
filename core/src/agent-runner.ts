@@ -9,7 +9,13 @@
 // runner keeps <dir>/state.json up to date and copies Claude Code's stream-json output to
 // <dir>/agent.jsonl. To steer, Mynt drops a file into <dir>/inbox/: the runner interrupts the current
 // turn and sends the message as the next one. A file with `finish: true` ends a held session (see HOLD below) once
-// the current turn is over, without interrupting it.
+// the current turn is over, without interrupting it. A file with `stop: true` interrupts the current turn and ends
+// the run once it has stopped (an app workspace's Stop).
+//
+// Resuming a conversation (an app workspace's turns, app-workspaces.ts): config.json's `resume` is the Claude Code
+// session to continue (claude --resume). When Mynt has restored that session onto this machine (the machine is new, or
+// the conversation was last used elsewhere), its transcript is at <dir>/restore/session.jsonl and its todo lists in
+// <dir>/restore/todos/: the runner puts them where Claude Code keeps them before it starts.
 
 export const CLAUDE_CODE_VERSION = "2.1.314";
 
@@ -27,11 +33,18 @@ export interface AgentState {
   // messages arrived once it was finishing (never sent: the session ends after shipping).
   finish?: string | null;
   undelivered?: number;
+  // The inbox items whose message reached the agent, by file name; and whether a stop item ended the run.
+  delivered?: string[];
+  stopped?: boolean;
 }
+
+// Where Claude Code keeps a working directory's sessions: ~/.claude/projects/<the directory, every character but
+// letters and digits made a dash>/<session id>.jsonl.
+export const claudeProjectDir = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
 
 export const AGENT_RUNNER = String.raw`
 import { spawn, execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -41,6 +54,11 @@ const auth = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"));
 unlinkSync(join(dir, "auth.json"));
 
 const state = { session_id: null, cost_usd: 0, turns: 0, sent: 0, last_subtype: null, done: false, exit_code: null, error: null, summary: null };
+// One turn of an app workspace's conversation: which messages reached the agent, and whether it was stopped.
+if (cfg.turn) {
+  state.delivered = [];
+  state.stopped = false;
+}
 const save = () => {
   writeFileSync(join(dir, "state.tmp"), JSON.stringify(state));
   renameSync(join(dir, "state.tmp"), join(dir, "state.json"));
@@ -80,6 +98,24 @@ if (auth.mcp) {
   const mcpFile = join(dir, "mcp.json");
   writeFileSync(mcpFile, JSON.stringify({ mcpServers: { mynt: { type: "http", url: auth.mcp.url, headers: { Authorization: "Bearer " + auth.mcp.token } } } }), { mode: 0o600 });
   args.push("--mcp-config", mcpFile, "--strict-mcp-config");
+}
+// Continuing a conversation: its session restored where Claude Code looks for it, when Mynt brought it back.
+if (typeof cfg.resume === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(cfg.resume)) {
+  const restore = join(dir, "restore");
+  const session = join(restore, "session.jsonl");
+  if (existsSync(session)) {
+    const projects = join(homedir(), ".claude", "projects", cfg.cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(projects, { recursive: true });
+    copyFileSync(session, join(projects, cfg.resume + ".jsonl"));
+  }
+  const todos = join(restore, "todos");
+  if (existsSync(todos)) {
+    const into = join(homedir(), ".claude", "todos");
+    mkdirSync(into, { recursive: true });
+    for (const f of readdirSync(todos)) if (/^[A-Za-z0-9_.-]+\.json$/.test(f)) copyFileSync(join(todos, f), join(into, f));
+  }
+  rmSync(restore, { recursive: true, force: true });
+  args.push("--resume", cfg.resume);
 }
 const child = spawn(bin, args, { cwd: cfg.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
 
@@ -220,12 +256,22 @@ const timer = setInterval(() => {
       if (n >= 5) seen.add(f);
       continue;
     }
+    const busy = state.turns < state.sent;
+    if (item && item.stop === true) {
+      // Stop: the current turn is interrupted, nothing more is sent, and the run ends once the agent has stopped.
+      seen.add(f);
+      state.stopped = true;
+      finishing = true;
+      clearTimeout(idleTimer);
+      save();
+      if (busy) send({ type: "control_request", request_id: "stop-" + f, request: { subtype: "interrupt" } });
+      continue;
+    }
     const message = item && item.message;
     if (typeof message !== "string" || !message) {
       seen.add(f);
       continue;
     }
-    const busy = state.turns < state.sent;
     if (item.finish === true) {
       // Finishing never interrupts: it waits for the current turn (and anything sent before it) to end. A second
       // finish, or one for a run that isn't a session, changes nothing.
@@ -235,15 +281,17 @@ const timer = setInterval(() => {
       continue;
     }
     seen.add(f);
-    if (HOLD && finishing) {
-      // The session is shipping its work: nothing may interrupt that turn, and the session ends after it.
-      state.undelivered++;
+    if ((HOLD && finishing) || state.stopped) {
+      // The session is shipping its work (nothing may interrupt that turn, and the session ends after it), or the run
+      // was stopped.
+      state.undelivered = (state.undelivered || 0) + 1;
       save();
       continue;
     }
     clearTimeout(idleTimer);
     idleTimer = null;
     if (busy) send({ type: "control_request", request_id: "steer-" + f, request: { subtype: "interrupt" } });
+    if (state.delivered) state.delivered.push(f);
     say(message);
   }
   // Items held back or dropped this round may have been all that kept the run open (or the idle clock stopped).

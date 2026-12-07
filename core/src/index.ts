@@ -22,6 +22,7 @@ import { DeskService, deskConfigFromEnv } from "./desk.js";
 import { ExploreService, exploreConfigFromEnv } from "./explore.js";
 import { ReviewService, reviewConfigFromEnv } from "./review.js";
 import { BuildService, buildConfigFromEnv } from "./builds.js";
+import { AppWorkspaces } from "./app-workspaces.js";
 import { connectPostgres } from "./db.js";
 import { createMcpHttpServer } from "./http.js";
 import { GitHubApp, GitHubRepoHost } from "./github.js";
@@ -176,6 +177,9 @@ const openServices = async () => {
   // Each app's managed repository, when Mynt has an organization for them (BUILD_MANAGED_REPO_OWNER).
   builds.managedHost = GitHubRepoHost.fromEnv(github, env);
   builds.identity = identity(store, env); // the push check's GitHub account (repo-ownership.ts)
+  // Each app's long-running coding workspace: the builder chat's conversations (app-workspaces.ts). It reaches builds
+  // through builds.workspaces (its turns' tokens and spend), and ships through builds.
+  await AppWorkspaces.open(db, store, builds);
   // Innovators' product desk: their models run as code in sandboxes; agents only for the thinking.
   const deskConfig = deskConfigFromEnv(buildConfig, env);
   const desk = await DeskService.open(db, store, sandboxes, github, deskConfig);
@@ -309,6 +313,7 @@ if (values.help) {
   // This process runs deploys, so it alone recovers ones a previous run of it left behind.
   solana.recovery = true;
   builds.startWorker();
+  if (builds.workspaces instanceof AppWorkspaces) builds.workspaces.startWorker();
   hosting.startUsageWorker(); // what each hosted app's VM costs per period (usage-meter.ts)
   bd.startWorker();
   desk.startWorker();
@@ -390,6 +395,7 @@ if (values.help) {
     clearInterval(programEvents);
     webhooks.stop();
     builds.stopWorker();
+    if (builds.workspaces instanceof AppWorkspaces) builds.workspaces.stopWorker();
     bd.stopWorker();
     desk.stopWorker();
     explore.stopWorker();
