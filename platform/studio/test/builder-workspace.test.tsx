@@ -55,10 +55,10 @@ function studio(workspace: Record<string, unknown> = WARM, extra: Record<string,
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(String(init.body)) : null;
       asked.push({ method, url, body });
-      if (url.startsWith("/api/workspaces/app-1?conversations=1"))
+      if (url.startsWith("/api/app-workspaces/app-1?conversations=1"))
         return json({ workspace, conversations: [{ id: "conv-1", title: "The form", turns: 3, resumable: true, current: true, updated_at: "" }, { id: "conv-0", title: "The README", turns: 2, resumable: true, current: false, updated_at: "" }] });
-      if (url.startsWith("/api/workspaces/app-1") && method === "GET") return json({ workspace });
-      if (url.startsWith("/api/workspaces/app-1") && method === "POST") return (extra[(body as { action: string }).action] ?? (() => json({ ok: true })))(body);
+      if (url.startsWith("/api/app-workspaces/app-1") && method === "GET") return json({ workspace });
+      if (url.startsWith("/api/app-workspaces/app-1") && method === "POST") return (extra[(body as { action: string }).action] ?? (() => json({ ok: true })))(body);
       return method === "POST" ? sse([]) : new Response(null, { status: 204 });
     }),
   );
@@ -78,7 +78,7 @@ describe("the builder chat on an app's workspace", () => {
     await act(async () => {
       fireEvent.click(stop);
     });
-    await waitFor(() => expect(asked.find((a) => a.method === "POST" && a.url === "/api/workspaces/app-1")?.body).toEqual({ action: "stop" }));
+    await waitFor(() => expect(asked.find((a) => a.method === "POST" && a.url === "/api/app-workspaces/app-1")?.body).toEqual({ action: "stop" }));
   });
 
   it("Ship ships the workspace's work, then follows the conversation (and its verification)", async () => {
@@ -89,7 +89,7 @@ describe("the builder chat on an app's workspace", () => {
     await act(async () => {
       window.dispatchEvent(new CustomEvent(SHIP_EVENT, { detail: { projectId: "app-1" } }));
     });
-    await waitFor(() => expect(asked.find((a) => a.method === "POST" && a.url === "/api/workspaces/app-1")?.body).toEqual({ action: "ship" }));
+    await waitFor(() => expect(asked.find((a) => a.method === "POST" && a.url === "/api/app-workspaces/app-1")?.body).toEqual({ action: "ship" }));
     await waitFor(() => expect(asked.some((a) => a.url === "/api/chat?projectId=app-1&conversationId=conv-1&shipping=1")).toBe(true));
     expect(asked.some((a) => a.url.includes("/finish"))).toBe(false);
   });

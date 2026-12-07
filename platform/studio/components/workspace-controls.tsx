@@ -18,7 +18,7 @@ const TONE: Record<ReturnType<typeof badgeTone>, string> = {
 };
 
 /**
- * Reads the app's workspace (GET /api/workspaces/<id>) now and then: often while it's coming up or the agent is at
+ * Reads the app's workspace (GET /api/app-workspaces/<id>) now and then: often while it's coming up or the agent is at
  * work, else every half minute. `onState` gets each reading; null when this Mynt has no app workspaces.
  */
 export function useWorkspace(projectId: string, onState?: (w: WorkspaceState | null) => void, refreshKey = 0, enabled = true) {
@@ -32,7 +32,7 @@ export function useWorkspace(projectId: string, onState?: (w: WorkspaceState | n
     const load = async () => {
       let next: WorkspaceState | null = null;
       try {
-        const res = await fetch(`/api/workspaces/${encodeURIComponent(projectId)}`, { cache: "no-store" });
+        const res = await fetch(`/api/app-workspaces/${encodeURIComponent(projectId)}`, { cache: "no-store" });
         if (res.ok) next = workspaceFrom(((await res.json().catch(() => null)) as { workspace?: unknown } | null)?.workspace);
       } catch {
         next = null;

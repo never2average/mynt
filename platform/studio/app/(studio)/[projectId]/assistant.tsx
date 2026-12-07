@@ -414,7 +414,7 @@ function ProjectAssistant({
     setShipping(true);
     setShipNote(null);
     try {
-      const res = await fetch(`/api/workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ship" }) });
+      const res = await fetch(`/api/app-workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ship" }) });
       const data = (await res.json().catch(() => null)) as { message?: string } | null;
       if (!res.ok) {
         setShipNote(data?.message ?? "Couldn't ship. Please try again.");
@@ -437,7 +437,7 @@ function ProjectAssistant({
   const stopTurn = useCallback(async () => {
     setStopping(true);
     try {
-      const res = await fetch(`/api/workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
+      const res = await fetch(`/api/app-workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "stop" }) });
       if (!res.ok) setShipNote(((await res.json().catch(() => null)) as { message?: string } | null)?.message ?? "Couldn't stop the agent. Please try again.");
       setWsRefresh((n) => n + 1);
     } catch {
@@ -450,7 +450,7 @@ function ProjectAssistant({
   // /clear: a new conversation in the workspace (same tree, fresh context); /resume: an earlier one, its context back.
   const workspaceAction = useCallback(
     async (body: Record<string, string>) => {
-      const res = await fetch(`/api/workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const res = await fetch(`/api/app-workspaces/${encodeURIComponent(projectId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = (await res.json().catch(() => null)) as { conversation_id?: unknown; message?: string } | null;
       if (!res.ok || typeof data?.conversation_id !== "string") {
         setShipNote(data?.message ?? "Couldn't do that. Please try again.");
@@ -468,7 +468,7 @@ function ProjectAssistant({
     const onResume = (e: Event) => {
       if ((e as CustomEvent<{ projectId?: string }>).detail?.projectId !== projectId) return;
       setPicker(null);
-      void fetch(`/api/workspaces/${encodeURIComponent(projectId)}?conversations=1`, { cache: "no-store" })
+      void fetch(`/api/app-workspaces/${encodeURIComponent(projectId)}?conversations=1`, { cache: "no-store" })
         .then(async (res) => ((await res.json().catch(() => null)) as { conversations?: ConversationSummary[] } | null)?.conversations ?? [])
         .then((list) => setPicker(list))
         .catch(() => setPicker([]));
