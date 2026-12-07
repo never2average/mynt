@@ -25,9 +25,14 @@ export { CUSTOMER_ACTOR_TYPES };
 // gave, no secrets and no redirect addresses: field names, consent purposes, statuses and amounts only.
 //
 // Customers are known by the app's own opaque reference (customer_ref, as the app sent it). Only the app's workspace
-// owners and admins are shown it; everyone else (a licence provider, the product's firm, a Mynt admin) sees a
-// pseudonym: the money ledger's keyed customer key (money-rails.ts customerKey) where the vault key is set, else a key
-// from MYNT_PSEUDONYM_SECRET, else none (and the list says why). The pseudonym is computed when read, never stored.
+// owners and admins are shown it; the product's own firm and its sponsoring licence providers see a pseudonym: the
+// money ledger's keyed customer key (money-rails.ts customerKey) where the vault key is set, else a key from
+// MYNT_PSEUDONYM_SECRET, else none (and the list says why). The pseudonym is computed when read, never stored.
+//
+// Mynt admins have no access to end customers' data. Mynt is the platform, not the regulated firm or the app that
+// holds the customer relationship, so the admin role widens nothing here: an admin reads customers only as one of the
+// parties above in their own right (an owner or admin of the app's workspace, a member of the product's firm, or of a
+// sponsoring licence provider), and is otherwise refused like any outsider.
 
 const T = "financial_products";
 type Q = Pick<Db, "query">;
@@ -90,8 +95,7 @@ export const CUSTOMER_ACTOR_LABELS: Record<CustomerActorType, string> = {
 type Scope = {
   where: string; // SQL over customer_events e, with its own parameters from $1
   params: unknown[];
-  refs: boolean; // whether the caller is shown the app's own customer references (its workspace owners and admins)
-  names: boolean; // whether people's names are shown as actors (Mynt admins, and the app's owners and admins)
+  refs: boolean; // whether the caller is shown the app's own customer references and people's names (its workspace owners and admins)
   label: string;
 };
 
@@ -99,7 +103,9 @@ export class CustomerScopeError extends Error {}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Roles = { admin: boolean; licenceProvider: boolean; builder: boolean; developer: boolean };
+// The caller's roles for reading customers. No admin flag: being a Mynt admin grants nothing here. licenceProvider is the
+// role held in the caller's own right (an admin's implied licence-provider role doesn't count: server.ts).
+export type CustomerRoles = { licenceProvider: boolean; builder: boolean; developer: boolean };
 
 async function sponsoredProducts(db: Q, entityId: string | null): Promise<string[]> {
   if (!entityId) return [];
@@ -107,11 +113,10 @@ async function sponsoredProducts(db: Q, entityId: string | null): Promise<string
   return rows.map((r) => (r as { product_id: string }).product_id);
 }
 
-// app_id: the app's workspace owners and admins (references shown), a Mynt admin (pseudonyms), or a licence provider for
-// the products it sponsors in that app (pseudonyms). product_id: the product's own firm, its sponsors, a Mynt admin
-// (pseudonyms). Neither: a Mynt admin sees every customer; a licence provider those of what it sponsors; a builder
-// those of its own products.
-export async function customerScope(store: Store, user: User, roles: Roles, o: { app_id?: string; product_id?: string }): Promise<Scope> {
+// app_id: the app's workspace owners and admins (references shown), or a licence provider for the products it sponsors
+// in that app (pseudonyms). product_id: the product's own firm or its sponsors (pseudonyms). Neither: a licence provider
+// those of what it sponsors; a builder those of its own products. Nobody, a Mynt admin included, reads every customer.
+export async function customerScope(store: Store, user: User, roles: CustomerRoles, o: { app_id?: string; product_id?: string }): Promise<Scope> {
   const firm = ((await store.getUser(user.id)) ?? user).entity_id;
   if (o.app_id) {
     if (!UUID.test(o.app_id)) throw new CustomerScopeError(`No app '${o.app_id}' of yours`);
@@ -120,29 +125,26 @@ export async function customerScope(store: Store, user: User, roles: Roles, o: {
     const member = roles.developer ? await memberApp(store, user, app.id) : undefined;
     const role = member ? await appRole(store, user, app) : null;
     const productFilter = o.product_id ? { sql: " AND $2 = ANY(e.product_ids)", params: [o.product_id] } : { sql: "", params: [] };
-    if (role === "owner" || role === "admin") return { where: `e.app_id = $1${productFilter.sql}`, params: [app.id, ...productFilter.params], refs: true, names: true, label: `app ${app.name}` };
-    if (roles.admin) return { where: `e.app_id = $1${productFilter.sql}`, params: [app.id, ...productFilter.params], refs: false, names: true, label: `app ${app.name}` };
+    if (role === "owner" || role === "admin") return { where: `e.app_id = $1${productFilter.sql}`, params: [app.id, ...productFilter.params], refs: true, label: `app ${app.name}` };
     if (member) throw new CustomerScopeError("Only the workspace's owners and admins see the app's customers");
     if (roles.licenceProvider) {
       const mine = (await sponsoredProducts(store.db, firm)).filter((p) => app.product_ids.includes(p) && (!o.product_id || p === o.product_id));
-      if (mine.length) return { where: "e.app_id = $1 AND e.product_ids && $2::text[]", params: [app.id, mine], refs: false, names: false, label: `app ${app.name}` };
+      if (mine.length) return { where: "e.app_id = $1 AND e.product_ids && $2::text[]", params: [app.id, mine], refs: false, label: `app ${app.name}` };
     }
     throw new CustomerScopeError(`No app '${o.app_id}' of yours`);
   }
   if (o.product_id) {
     const ok =
-      roles.admin ||
       (roles.builder && (await productsAnsweredBy(store, user)).some((p) => p.product.id === o.product_id)) ||
       (roles.licenceProvider && (await sponsoredProducts(store.db, firm)).includes(o.product_id));
-    if (!ok) throw new CustomerScopeError(`No product '${o.product_id}' of yours (its own firm, its licence providers and Mynt admins see its customers)`);
-    return { where: "$1 = ANY(e.product_ids)", params: [o.product_id], refs: false, names: roles.admin, label: `product ${o.product_id}` };
+    if (!ok) throw new CustomerScopeError(`No product '${o.product_id}' of yours (only its own firm and its licence providers see its customers)`);
+    return { where: "$1 = ANY(e.product_ids)", params: [o.product_id], refs: false, label: `product ${o.product_id}` };
   }
-  if (roles.admin) return { where: "true", params: [], refs: false, names: true, label: "every customer" };
   const products = new Set<string>();
   if (roles.licenceProvider) for (const p of await sponsoredProducts(store.db, firm)) products.add(p);
   if (roles.builder) for (const p of await productsAnsweredBy(store, user)) products.add(p.product.id);
   if (!products.size) throw new CustomerScopeError("Name the app (app_id) or the product (product_id) whose customers you want");
-  return { where: "e.product_ids && $1::text[]", params: [[...products]], refs: false, names: false, label: "the products you sponsor or build" };
+  return { where: "e.product_ids && $1::text[]", params: [[...products]], refs: false, label: "the products you sponsor or build" };
 }
 
 // ---- pseudonyms ----
@@ -216,8 +218,8 @@ async function actorNames(db: Q, rows: Row[]): Promise<ActorNames> {
   };
 }
 
-// What each role is shown of who did it. Firms are named to everyone (they're on Mynt by name); people only to Mynt
-// admins and the app's owners and admins; app keys and sessions by their id (a record, not a secret).
+// What each role is shown of who did it. Firms are named to everyone (they're on Mynt by name); people only to the app's
+// owners and admins; app keys and sessions by their id (a record, not a secret).
 function actorOf(r: Row, scope: Scope, names: ActorNames) {
   const type = r.actor_type as CustomerActorType;
   const id = (r.actor_id as string | null) ?? null;
@@ -226,9 +228,9 @@ function actorOf(r: Row, scope: Scope, names: ActorNames) {
   const name =
     (type === "vendor" || type === "partner") && id ? (names.firms.get(id) ?? null)
     : type === "app_key" && id && scope.refs ? (names.keys.get(id) ?? null)
-    : person && id && scope.names ? (names.users.get(id) ?? null)
+    : person && id && scope.refs ? (names.users.get(id) ?? null)
     : null;
-  return { type, label: CUSTOMER_ACTOR_LABELS[type] ?? type, id: (person && !scope.names) || consumer ? null : id, name };
+  return { type, label: CUSTOMER_ACTOR_LABELS[type] ?? type, id: (person && !scope.refs) || consumer ? null : id, name };
 }
 
 const DETAIL_KEYS = ["action", "service_type", "subject", "field", "source", "scopes", "expires_at", "contract_hash", "content_hash", "consent_purpose", "direction", "amount_cents", "settled_amount_cents", "status_detail", "status_reason", "refusal", "would_refuse", "product_version", "fields", "erased", "backfilled"];
@@ -497,9 +499,9 @@ const scopeInput = {
   product_id: z.string().optional().describe("One product's customers, across the apps that use it"),
 };
 const WHO =
-  "The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers, and Mynt admins across all, see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it).";
+  "The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it). Mynt admins have no access to end customers' data: the admin role grants nothing here, and an admin who isn't one of these parties in their own right is refused.";
 
-export function registerCustomerTools(server: McpServer, store: Store, user: User, roles: Roles) {
+export function registerCustomerTools(server: McpServer, store: Store, user: User, roles: CustomerRoles) {
   const guard = async <T>(f: () => Promise<T>) => {
     try {
       return json(await f());

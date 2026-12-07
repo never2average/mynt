@@ -1,7 +1,9 @@
 // The customers' audit trail in Mynt Studio: an app's or a product's end customers (list_customers), one customer
 // (get_customer) and what happened to them (list_customer_activity), read from Mynt as the signed-in user. Mynt decides
-// who sees what: the app's workspace owners and admins see their app's own customer references; a product's firm sees
-// pseudonyms only. Pure: the route reads Mynt's replies into these shapes, and the views and the tests share them.
+// who sees what: the app's workspace owners and admins see their app's own customer references; a product's firm and
+// its licence providers see pseudonyms only. Mynt admins have no access to end customers' data: Mynt refuses them like
+// any outsider, and the platform admin has no Customers page. Pure: the route reads Mynt's replies into these shapes,
+// and the views and the tests share them.
 // Nothing here is ever shown as 0 for want of an answer: what Mynt didn't say is "Not measured".
 
 type Obj = Record<string, unknown>;

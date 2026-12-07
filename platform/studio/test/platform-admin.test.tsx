@@ -281,6 +281,15 @@ describe("addresses", () => {
     expect(signInPathFor("/platform/settings", "")).toEqual({ pathname: "/api/auth/login", search: `?next=${encodeURIComponent("/platform/settings")}` })
   })
 
+  it("has no Customers section, page or tool: Mynt admins have no access to end customers' data", async () => {
+    const { ADMIN_TOOLS } = await import("@/lib/studio-tools")
+    expect(PLATFORM_SECTIONS.some((s) => /customer/i.test(s.label))).toBe(false)
+    for (const p of ["/platform/customers", `/platform/customers/${FIRM}`]) expect(admin.platformRouteOf(p), p).toBeNull()
+    expect(searchIndex({ admin: true }).some((i) => i.href.startsWith("/platform") && /customer/i.test(`${i.href} ${i.label ?? ""}`))).toBe(false)
+    const tools = Object.keys(ADMIN_TOOLS)
+    for (const t of ["list_customers", "list_customer_activity", "get_customer", "get_app_customers", "list_money_movements", "link_ramp_partner_customer"]) expect(tools).not.toContain(t)
+  })
+
   it("/platform and /admin are never an app's id; the studio's gates don't treat them specially any more", () => {
     expect(isAppPath("/platform")).toBe(false)
     expect(isAppPath("/admin")).toBe(false)

@@ -52,7 +52,7 @@ Further rules:
 | `list_rails` | Licence provider, Mynt admin | Its own firm's rails; a Mynt admin sees all |
 | `approve_rail` | Mynt admin | Approves a proposed rail, or puts a suspended one back. Refused, naming the states, if the firm holds no licence to transmit money in any of them. Whoever proposed the rail, or belongs to its firm, can't approve it |
 | `suspend_rail`, `revoke_rail` | Mynt admin | Stop new movements at once. Movements in flight aren't cancelled: the result lists them as `in_flight` |
-| `list_money_movements` | Mynt admin, licence provider, builder | The ledger, scoped: a Mynt admin all, a licence provider what it sponsors, a builder its firm's products |
+| `list_money_movements` | Licence provider, builder | The ledger, scoped: a licence provider what it sponsors, a builder its firm's products. Mynt admins have no access to end customers' data: an admin sees only what its own firm would, as any account does |
 
 Every rail change, and every refused approval, is in the audit log.
 

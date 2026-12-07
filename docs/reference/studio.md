@@ -596,7 +596,11 @@ The platform admin (`/platform`) is for Mynt admins only. It has its own layout,
 
 In Studio, only accounts Mynt says hold the `admin` role get the **Platform admin** entry above their name in the sidebar. For everyone else `/platform` is a 404.
 
-A regulated firm's page also has **Documents** (its drive, read-only, with Open and Download) and **Secretarial** (its calendar and totals, read-only) tabs; see [Regulated firms section](platform-admin.md#regulated-firms-section). Each section is described in [The platform admin in Studio](platform-admin.md#the-platform-admin-in-studio). Its tables all follow [the same layout](platform-admin.md#its-tables): they fit the page without scrolling sideways, in a box of the page's remaining height whose rows scroll inside it under a header row that stays put, a row holds a short name, a status and one or two facts, a click on a row opens its details, and a row's actions are one actions menu at its end. Four of its pages:
+A regulated firm's page also has **Documents** (its drive, read-only, with Open and Download) and **Secretarial** (its calendar and totals, read-only) tabs; see [Regulated firms section](platform-admin.md#regulated-firms-section).
+
+Mynt admins have no access to end customers' data. The platform admin has no Customers section or tab, and an app's or a product's Customers tab refuses an admin like any outsider unless they are, in their own right, an owner or admin of the app's workspace, a member of the product's firm or of a sponsoring licence provider (see [Who reads it](runtime-api.md#who-reads-it)).
+
+Each section is described in [The platform admin in Studio](platform-admin.md#the-platform-admin-in-studio). Its tables all follow [the same layout](platform-admin.md#its-tables): they fit the page without scrolling sideways, in a box of the page's remaining height whose rows scroll inside it under a header row that stays put, a row holds a short name, a status and one or two facts, a click on a row opens its details, and a row's actions are one actions menu at its end. Four of its pages:
 
 | Page | What it is |
 | --- | --- |

@@ -202,7 +202,7 @@ test("vault writes, vendors' services and their results, identity checks, ramp l
   assert.ok(!JSON.stringify(product).includes(consumer.id));
 });
 
-test("who sees whose customers: the app's owners by reference; its sponsor, the product's firm and Mynt admins by pseudonym; nobody else", async () => {
+test("who sees whose customers: the app's owners by reference; its sponsor and the product's firm by pseudonym; nobody else, Mynt admins included", async () => {
   const w = await world();
   const { api, key, app, ok, refused } = w;
   for (const ref of ["cust_1", "cust_2", "cust_3"]) await api("POST", "/v1/client_sessions", key.key, { product_ids: ["everyday-rd"], customer_ref: ref });
@@ -220,11 +220,11 @@ test("who sees whose customers: the app's owners by reference; its sponsor, the 
   await refused(w.otherLp.client, "list_customers", { product_id: "everyday-rd" }, /No product/);
   await refused(w.otherLp.client, "list_customers", {}, /Name the app/);
 
-  // The sponsor and Mynt admins: pseudonyms only, never the reference, here or in the trail.
+  // The sponsor and the product's own firm: pseudonyms only, never the reference, here or in the trail. (Mynt admins
+  // used to be here, reading any app's customers and every customer with neither app_id nor product_id; they have no
+  // access to end customers' data now: see the next test.)
   for (const [who, args] of [
     [w.lpConn.client, { product_id: "everyday-rd" }],
-    [w.root, { app_id: app.id }],
-    [w.root, {}],
     [w.client, { product_id: "everyday-rd" }], // the product's own firm
   ]) {
     const list = await ok(who, "list_customers", args);
@@ -236,9 +236,8 @@ test("who sees whose customers: the app's owners by reference; its sponsor, the 
     for (const ref of ["cust_1", "cust_2", "cust_3", "cust_elsewhere"]) assert.ok(!text.includes(ref), `${ref} isn't shown`);
     await refused(who, "list_customer_activity", { ...args, customer_ref: "cust_1" }, /owners and admins/);
   }
-  // The sponsor sees the product's customers across apps; the admin by app only that app's.
+  // The sponsor sees the product's customers across apps.
   assert.equal((await ok(w.lpConn.client, "list_customers", { product_id: "everyday-rd" })).customers.length, 4);
-  assert.equal((await ok(w.root, "list_customers", { app_id: app.id })).customers.length, 3);
   // A pseudonym opens the same customer for whoever may see them.
   const pseudo = customerPseudonym(app.id, "cust_2");
   const one = await ok(w.lpConn.client, "get_customer", { product_id: "everyday-rd", customer: pseudo });
@@ -292,7 +291,77 @@ test("the trail is newest first, paged without gaps or repeats, and filters by k
   assert.deepEqual((await ok(w.dev.client, "list_customers", { app_id: app.id, environment: "live" })).customers.map((c) => c.ref), ["cust_0"]);
   assert.deepEqual((await ok(w.dev.client, "list_customers", { app_id: app.id, q: "ust_2" })).customers.map((c) => c.ref), ["cust_2"]);
   const byPseudonym = customerPseudonym(app.id, "cust_1").slice(0, 10);
-  assert.deepEqual((await ok(w.root, "list_customers", { app_id: app.id, q: byPseudonym })).customers.map((c) => c.id), [customerPseudonym(app.id, "cust_1")]);
+  assert.deepEqual((await ok(w.lpConn.client, "list_customers", { app_id: app.id, q: byPseudonym })).customers.map((c) => c.id), [customerPseudonym(app.id, "cust_1")]);
+});
+
+test("Mynt admins have no access to end customers' data: an admin who isn't a party is refused by app, by product and with neither", async () => {
+  const w = await world();
+  const { api, key, app, ok, refused, store } = w;
+  for (const ref of ["cust_1", "cust_2"]) await api("POST", "/v1/client_sessions", key.key, { product_ids: ["everyday-rd"], customer_ref: ref });
+  await store.createHandoff({ id: randomUUID(), app_id: app.id, key_id: key.id, product_id: "everyday-rd", action: "deep_link", consumer_ref: "cust_1", sandbox: false, redirect_url: "https://x.example" });
+  const pseudo = customerPseudonym(app.id, "cust_1");
+  assert.ok((await ok(w.lpConn.client, "list_customers", { product_id: "everyday-rd" })).customers.length >= 2, "the customers are there for those who may read them");
+  // An admin placed at the sponsoring firm holds the licence-provider role only by implication of being an admin: that
+  // reads no sponsor's customers either.
+  const { user: atFirm } = await store.createUser("Ari", ["admin"]);
+  await store.setUserEntity(atFirm.id, (await store.getUser(w.lpConn.user.id)).entity_id);
+  for (const admin of [w.root, await w.connect(atFirm)]) {
+    for (const [args, why] of [
+      [{ app_id: app.id }, /No app/],
+      [{ product_id: "everyday-rd" }, /No product/],
+      [{}, /Name the app/],
+    ]) {
+      await refused(admin, "list_customers", args, why);
+      await refused(admin, "list_customer_activity", args, why);
+      await refused(admin, "list_customer_activity", { ...args, customer: pseudo }, why);
+      await refused(admin, "get_customer", { ...args, customer: pseudo }, why);
+      await refused(admin, "get_customer", { ...args, customer_ref: "cust_1" }, why);
+    }
+    await refused(admin, "list_customers", { app_id: app.id, product_id: "everyday-rd" }, /No app/);
+  }
+  // The tools say so.
+  const tools = (await w.root.listTools()).tools.filter((t) => ["list_customers", "list_customer_activity", "get_customer"].includes(t.name));
+  assert.equal(tools.length, 3);
+  for (const t of tools) {
+    assert.match(t.description, /Mynt admins have no access to end customers' data/);
+    assert.doesNotMatch(t.description, /Mynt admins across all|admin sees every/);
+  }
+});
+
+test("an admin who also owns an app's workspace sees that app's customers exactly as an owner does, and nothing more", async () => {
+  const w = await world();
+  const { api, key, app, ok, refused, store } = w;
+  await api("POST", "/v1/client_sessions", key.key, { product_ids: ["everyday-rd"], customer_ref: "cust_theirs" });
+  const { user: adminOwner } = await store.createUser("Ama", ["admin"]);
+  const admin = await w.connect(adminOwner);
+  const own = await ok(admin, "create_app", { name: "Ama's app", description: "An admin's own app", audience: "Savers", product_ids: ["everyday-rd"] });
+  assert.ok(own.id, JSON.stringify(own));
+  const ownKey = await ok(admin, "create_api_key", { app_id: own.id, environment: "sandbox", label: "own" });
+  for (const ref of ["cust_a", "cust_b"]) await api("POST", "/v1/client_sessions", ownKey.key, { product_ids: ["everyday-rd"], customer_ref: ref });
+  const h = await api("POST", "/v1/handoffs", ownKey.key, { product_id: "everyday-rd", action: "deep_link", consumer_ref: "cust_a" });
+  await ok(admin, "simulate_handoff", { handoff_id: h.body.handoff_id, outcome: "failed" });
+
+  // The same reads a developer who owns an app gets: references, people named, and only its own app's customers.
+  const list = await ok(admin, "list_customers", { app_id: own.id });
+  assert.equal(list.shows_references, true);
+  assert.deepEqual(list.customers.map((c) => c.ref).sort(), ["cust_a", "cust_b"]);
+  const trail = await ok(admin, "list_customer_activity", { app_id: own.id });
+  assert.ok(!JSON.stringify(trail).includes("cust_theirs"));
+  assert.equal(trail.events.find((e) => e.kind === "handoff_failed").actor.name, "Ama", "people are named to the app's owners");
+  assert.equal((await ok(admin, "get_customer", { app_id: own.id, customer_ref: "cust_b" })).customer.ref, "cust_b");
+  const devView = await ok(w.dev.client, "list_customers", { app_id: app.id });
+  assert.deepEqual(Object.keys(list).sort(), Object.keys(devView).sort(), "the same answer a developer owner gets");
+  assert.deepEqual(Object.keys(list.customers[0]).sort(), Object.keys(devView.customers[0]).sort());
+
+  // Nothing beyond its own app: not another workspace's app, not the product (it isn't the product's firm), not every customer.
+  await refused(admin, "list_customers", { app_id: app.id }, /No app/);
+  await refused(admin, "get_customer", { app_id: app.id, customer: customerPseudonym(app.id, "cust_theirs") }, /No app/);
+  await refused(admin, "list_customers", { product_id: "everyday-rd" }, /No product/);
+  await refused(admin, "list_customer_activity", {}, /Name the app/);
+  // The sponsor sees the admin's app's customers by pseudonym only, as any app's.
+  const sponsor = await ok(w.lpConn.client, "list_customers", { app_id: own.id });
+  assert.equal(sponsor.shows_references, false);
+  assert.ok(!JSON.stringify(sponsor).includes("cust_a"));
 });
 
 test("rows from before the trail are backfilled once, from their records, with the actor marked unrecorded", async () => {

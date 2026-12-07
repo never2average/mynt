@@ -581,12 +581,12 @@ export function registerRampAdapterTools(server: McpServer, store: Store, user: 
   const vendorOpts = opts.vendors ?? {};
   const audit = (action: string, target: string, details: unknown = {}) => store.audit(user.id, action, target, details);
   const entityOf = async () => ((await store.getUser(user.id)) ?? user).entity_id;
-  // Only the firm that operates the Mynt Ramp, or an admin.
-  const rampFirm = async (): Promise<string | { error: string }> => {
+  // Only the firm that operates the Mynt Ramp, or (for its adapter's settings, never a customer) an admin.
+  const rampFirm = async (adminToo = true): Promise<string | { error: string }> => {
     const ramp = await myntRampEntity(store);
     if (!ramp) return { error: "No firm operates the Mynt Ramp yet: an admin designates it with set_mynt_ramp" };
-    if (!opts.admin && (await entityOf()) !== ramp) return { error: "Only the firm that operates the Mynt Ramp (or an admin) does this" };
-    return ramp;
+    if ((await entityOf()) === ramp || (adminToo && opts.admin)) return ramp;
+    return { error: adminToo ? "Only the firm that operates the Mynt Ramp (or an admin) does this" : "Only the firm that operates the Mynt Ramp links its customers: Mynt admins have no access to end customers' data" };
   };
 
   server.registerTool(
@@ -672,7 +672,7 @@ export function registerRampAdapterTools(server: McpServer, store: Store, user: 
     {
       title: "Link a customer to the ramp partner",
       description:
-        "Mynt Ramp firm or admin: complete a link a customer asked for from their own session (ramp_link.requested gives its link_reference), once the partner has onboarded them. Mynt reads the partner's identity for partner_customer_id through the adapter and links only if it matches the name (and date of birth, when both have one) the customer gave Mynt; otherwise the request is refused. Transfers, and the payout account, are used only for a verified link. You never see the developer's customer reference.",
+        "Mynt Ramp firm: complete a link a customer asked for from their own session (ramp_link.requested gives its link_reference), once the partner has onboarded them. Mynt reads the partner's identity for partner_customer_id through the adapter and links only if it matches the name (and date of birth, when both have one) the customer gave Mynt; otherwise the request is refused. Transfers, and the payout account, are used only for a verified link. You never see the developer's customer reference. Mynt admins can't call it: they have no access to end customers' data.",
       inputSchema: {
         link_reference: z.string().uuid(),
         partner_customer_id: z.string().min(1).max(200),
@@ -680,7 +680,8 @@ export function registerRampAdapterTools(server: McpServer, store: Store, user: 
       },
     },
     async ({ link_reference, partner_customer_id, partner_payout_account_id }) => {
-      const firm = await rampFirm();
+      // A customer's identity is compared here: the ramp firm's own work, never an admin's.
+      const firm = await rampFirm(false);
       if (typeof firm !== "string") return fail(firm.error);
       const { rows } = await store.db.query(`SELECT * FROM ${T}.ramp_link_requests WHERE id = $1 AND entity_id = $2`, [link_reference, firm]);
       const req = rows[0] as { id: string; app_id: string; customer_ref: string; sandbox: boolean; status: string; created_at: string | Date } | undefined;
