@@ -66,10 +66,10 @@ const PINNED: Record<string, string[]> = {
     "'h-11 min-w-11 rounded-[0.5rem] px-0 text-sm shadow-none md:h-9 md:min-w-9'",
     "'md:hidden'",
     "'bg-background text-muted-foreground relative hidden justify-start font-normal sm:pr-12 md:flex md:w-40 md:px-3 lg:w-64'",
-    "<IconSearch className='h-4 w-4' />",
-    "<IconSearch className='mr-2 h-4 w-4' />",
+    "<IconSearch className='size-4' />",
+    "<IconSearch className='mr-2 size-4' />",
     "Search...",
-    "<kbd className='bg-muted pointer-events-none absolute top-[0.3rem] right-[0.3rem] hidden h-6 items-center gap-1 rounded border px-1.5 font-mono text-[10px] font-medium opacity-100 select-none sm:flex'>",
+    "<kbd className='bg-muted pointer-events-none absolute top-[0.3rem] right-[0.3rem] hidden h-6 items-center gap-1 rounded border px-1.5 font-mono text-xs font-medium opacity-100 select-none sm:flex'>",
     "<span className='text-xs'>⌘</span>K",
   ],
   "components/kbar/index.tsx": [
@@ -146,7 +146,7 @@ const PINNED: Record<string, string[]> = {
     "<li className='pl-1 leading-7 [&>p]:my-1' {...p} />",
     "<strong className='text-foreground font-semibold' {...p} />",
     "'bg-muted rounded-md border px-1.5 py-0.5 font-mono text-[0.85em] break-words'",
-    "'text-foreground max-w-3xl text-[15px] break-words'",
+    "'text-foreground max-w-3xl text-sm break-words'",
   ],
 };
 
@@ -192,12 +192,12 @@ describe("the search's look, pinned", () => {
     expect(phone.getAttribute("aria-label")).toBe("Search");
     expect(phone.textContent).toBe("");
     for (const c of ["h-11", "min-w-11", "rounded-[0.5rem]", "px-0", "shadow-none", "md:h-9", "md:min-w-9", "md:hidden", "border", "border-border", "bg-background"]) expect(classOf(phone)!.split(" "), c).toContain(c);
-    expect(classOf(phone.querySelector("svg"))).toBe("tabler-icon tabler-icon-search h-4 w-4");
+    expect(classOf(phone.querySelector("svg"))).toBe("tabler-icon tabler-icon-search size-4");
     expect(box.textContent).toBe("Search...⌘K");
     for (const c of ["h-11", "rounded-[0.5rem]", "md:h-9", "bg-background", "text-muted-foreground", "relative", "hidden", "justify-start", "font-normal", "sm:pr-12", "md:flex", "md:w-40", "md:px-3", "lg:w-64"])
       expect(classOf(box)!.split(" "), c).toContain(c);
-    expect(classOf(box.querySelector("svg"))).toBe("tabler-icon tabler-icon-search mr-2 h-4 w-4");
-    expect(classOf(box.querySelector("kbd"))).toBe("bg-muted pointer-events-none absolute top-[0.3rem] right-[0.3rem] hidden h-6 items-center gap-1 rounded border px-1.5 font-mono text-[10px] font-medium opacity-100 select-none sm:flex");
+    expect(classOf(box.querySelector("svg"))).toBe("tabler-icon tabler-icon-search mr-2 size-4");
+    expect(classOf(box.querySelector("kbd"))).toBe("bg-muted pointer-events-none absolute top-[0.3rem] right-[0.3rem] hidden h-6 items-center gap-1 rounded border px-1.5 font-mono text-xs font-medium opacity-100 select-none sm:flex");
     expect(box.querySelector("kbd")!.innerHTML).toBe('<span class="text-xs">⌘</span>K');
   });
 

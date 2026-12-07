@@ -42,7 +42,7 @@ export function TypeMenu({ type, onType }: { type: BuildType; onType: (t: BuildT
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 gap-1.5" aria-label={`Type: ${BUILD_TYPE_LABELS[type]}`} data-type-trigger data-type={type}>
-          <Current aria-hidden />
+          <Current aria-hidden className="size-3.5" />
           <span className="text-xs" data-type-label>
             {BUILD_TYPE_LABELS[type]}
           </span>

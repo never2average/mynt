@@ -57,7 +57,7 @@ export function linearSteps(labels: string[], current: number, stopped?: "failed
 const STEP_WORDS: Record<StepState, string> = { done: "done", current: "current step", todo: "to come", skipped: "not needed", failed: "failed", declined: "declined" }
 
 function StepMark({ step, n, small }: { step: Step; n: number; small?: boolean }) {
-  const size = small ? "size-4 text-[10px]" : "size-5 text-xs"
+  const size = small ? "size-4 text-xs" : "size-5 text-xs"
   const icon = small ? "size-2.5" : "size-3"
   const look: Record<StepState, string> = {
     done: "bg-emerald-500 text-white",

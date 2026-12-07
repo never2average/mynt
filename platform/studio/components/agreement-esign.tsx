@@ -302,7 +302,7 @@ export function AgreementTemplatesSection({ data, onChanged, fetcher = (...a) =>
     <section className="flex flex-col gap-3" aria-labelledby="agreement-templates" data-agreement-templates>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 id="agreement-templates" className="text-base font-semibold">
+          <h2 id="agreement-templates" className="text-sm font-semibold">
             Agreement templates
           </h2>
           <p className="text-sm text-muted-foreground">Your firm&apos;s program agreement, by licence, which apps sign by e-signature. The newest version of each is used.</p>

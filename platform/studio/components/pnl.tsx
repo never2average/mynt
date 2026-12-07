@@ -69,7 +69,7 @@ export function PnlStats({ state }: { state: Loaded<Pnl> }) {
           <dt className="truncate text-xs text-muted-foreground">
             {name} · {label}
           </dt>
-          <dd className={cn("truncate font-semibold", v.this_period === null ? "text-sm" : "text-xl")}>
+          <dd className={cn("truncate font-semibold", v.this_period === null ? "text-sm" : "text-lg")}>
             <Amount value={v.this_period} net={net} />
           </dd>
           <dd className="truncate text-xs text-muted-foreground" data-change>

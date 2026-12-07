@@ -300,7 +300,7 @@ function ToolStep({ step }: { step: Extract<AskStep, { kind: 'tool' }> }) {
     <li className='flex flex-col gap-1' data-step='tool' data-status={step.status}>
       <div className='flex flex-wrap items-center gap-x-2 gap-y-0.5'>
         <span className='text-foreground font-medium'>{step.label}</span>
-        <code className='bg-muted rounded-sm border px-1 font-mono text-[10px]'>{step.tool}</code>
+        <code className='bg-muted rounded-sm border px-1 font-mono text-xs'>{step.tool}</code>
       </div>
       {step.args && <span className='break-words'>{step.args}</span>}
       <span>
@@ -315,7 +315,7 @@ function ToolStep({ step }: { step: Extract<AskStep, { kind: 'tool' }> }) {
             <IconChevronRight className={cn('transition-transform', shown && 'rotate-90')} /> {shown ? 'Hide result' : 'Show result'}
           </Button>
           {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrolls: reachable by keyboard */}
-          {shown && <pre tabIndex={0} className='bg-muted max-h-48 overflow-auto rounded-md border p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap'>{step.result}</pre>}
+          {shown && <pre tabIndex={0} className='bg-muted max-h-48 overflow-auto rounded-md border p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap'>{step.result}</pre>}
         </>
       )}
     </li>
@@ -447,7 +447,7 @@ function Composer({ about, streaming, onSend, onStop, focusKey }: { about: strin
               type={streaming ? 'button' : 'submit'} disabled={!streaming && !ready} onClick={streaming ? onStop : undefined} data-send={streaming ? 'stop' : 'send'}
               className='disabled:border-muted disabled:bg-muted disabled:text-muted-foreground size-9 shrink-0 rounded-full p-0 disabled:opacity-100'
             >
-              {streaming ? <Square className='size-3.5 fill-current' aria-hidden /> : <ArrowUp className='size-[1.125rem]' aria-hidden />}
+              {streaming ? <Square className='size-3.5 fill-current' aria-hidden /> : <ArrowUp className='size-4' aria-hidden />}
               <span className='sr-only'>{name}</span>
             </Button>
           </TooltipTrigger>

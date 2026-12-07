@@ -47,7 +47,7 @@ export function PanelTabStrip({ tabs, tab, onTab, header, onCollapse }: { tabs: 
         <button
           type="button"
           onClick={onCollapse}
-          className={cn("flex size-7 shrink-0 items-center justify-center self-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none", !header && "ml-auto")}
+          className={cn("flex size-8 shrink-0 items-center justify-center self-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none", !header && "ml-auto")}
           title="Collapse tabs"
           aria-label="Collapse tabs"
           data-collapse-panel
@@ -155,7 +155,7 @@ export function ChatWorkspaceShell({
                         >
                           <Icon />
                           {t.badge ? (
-                            <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground px-1 text-[10px] font-medium text-background tabular-nums" data-tab-badge>
+                            <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground px-1 text-xs leading-none font-medium text-background tabular-nums" data-tab-badge>
                               {t.badge}
                             </span>
                           ) : null}
