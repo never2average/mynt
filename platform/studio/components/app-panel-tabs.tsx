@@ -22,6 +22,7 @@ import { EndSubscriptionSheet } from "@/components/end-subscription-sheet"
 import { marketplaceHref } from "@/lib/marketplace"
 import { StageMark, StatusDot } from "@/components/promotion-view"
 import { BuildImagesTable } from "@/components/build-images"
+import { CustomerEvents, CustomersList } from "@/components/customer-trail"
 import { ProductionReviewsSection } from "@/components/production-reviews"
 import { RiskRegisterSection, SignalSection } from "@/components/risk-register"
 import { Button } from "@/components/ui/button"
@@ -595,7 +596,7 @@ export function ProductionFlag({ missing }: { missing: string[] }) {
 
 // The customers the app is for (personas from its products' segments) and how many it has, where
 // Mynt measures that: "Not measured" otherwise, never 0. Choose personas is a labelled action.
-export function CustomersTabView({ appId, data, onChanged }: { appId: string; data: AppCustomers; onChanged?: () => void }) {
+export function CustomersTabView({ appId, data, onChanged, refresh = null }: { appId: string; data: AppCustomers; onChanged?: () => void; refresh?: unknown }) {
   const [choosing, setChoosing] = useState(false)
   const targeted = data.products.flatMap((p) => p.personas.filter((s) => s.targeted).map((s) => ({ product: p.name, ...s })))
   const kpis: Kpi[] = [
@@ -646,6 +647,11 @@ export function CustomersTabView({ appId, data, onChanged }: { appId: string; da
           <Quiet>No personas chosen yet.{data.canManage ? " Choose them from the segments this app's products declare." : ""}</Quiet>
         )}
       </Section>
+      {appId && (
+        <Section id="app-customer-list" title="Customers" description="Each customer of this app, from their first client session, hand-off or vendor service. Open one for their trail, products, consents, hand-offs and money.">
+          <CustomersList scope={{ kind: "app", id: appId }} refresh={refresh} />
+        </Section>
+      )}
       {data.canManage && <ChoosePersonasSheet appId={appId} data={data} open={choosing} onClose={() => setChoosing(false)} onDone={() => onChanged?.()} />}
     </div>
   )
@@ -766,7 +772,8 @@ export function SdkView({ data }: { data: AppSdk }) {
   )
 }
 
-export function ActivityView({ data }: { data: AppActivity }) {
+// `customers`: the app's customer events too (an app's, not a service's: a service has no customers of its own).
+export function ActivityView({ data, appId = "", customers = true, refresh = null }: { data: AppActivity; appId?: string; customers?: boolean; refresh?: unknown }) {
   return (
     <div className="flex flex-col gap-5" data-app-activity>
       <Section id="app-builds" title="Builds">
@@ -806,19 +813,25 @@ export function ActivityView({ data }: { data: AppActivity }) {
         <Events events={data.events} reason={data.eventsReason} empty="No events for this app yet." />
         <ViewAll href="/audits?tab=workspace" />
       </Section>
+      {customers && appId && (
+        <Section id="app-customer-events" title="Customer events" description="What happened to this app's customers, newest first: sessions, consents, data, hand-offs, vendor services, identity checks and money. Filter by event type, environment, who and dates.">
+          <CustomerEvents scope={{ kind: "app", id: appId }} refresh={refresh} />
+        </Section>
+      )}
     </div>
   )
 }
 
-export function InfoTabBody({ tab, data, appId = "", onChanged, signals = true }: { tab: InfoTab; data: TabData; appId?: string; onChanged?: () => void; signals?: boolean }) {
+// `refresh`: when the tab was last read, so the customers' trail is read again with it.
+export function InfoTabBody({ tab, data, appId = "", onChanged, signals = true, refresh = null }: { tab: InfoTab; data: TabData; appId?: string; onChanged?: () => void; signals?: boolean; refresh?: unknown }) {
   if (!data.available) return <NotYetNote reason={data.reason} />
   if (tab === "products") return <ProductsTabView data={data as AppProducts} appId={appId} onChanged={onChanged} />
   if (tab === "agreements") return <AgreementsTabView appId={appId} data={data as AppAgreements} onChanged={onChanged} />
-  if (tab === "customers") return <CustomersTabView appId={appId} data={data as AppCustomers} onChanged={onChanged} />
+  if (tab === "customers") return <CustomersTabView appId={appId} data={data as AppCustomers} onChanged={onChanged} refresh={refresh} />
   if (tab === "pnl") return <PnlView pnl={data as AppPnl} />
   if (tab === "security") return <SecurityView appId={appId} data={data as AppSecurity} onChanged={onChanged} signals={signals} />
   if (tab === "sdk") return <SdkView data={data as AppSdk} />
-  return <ActivityView data={data as AppActivity} />
+  return <ActivityView data={data as AppActivity} appId={appId} customers={signals} refresh={refresh} />
 }
 
 // One live tab: its content, when it was read, and a labelled Refresh.
@@ -851,7 +864,7 @@ export function AppInfoTab({ appId, tab, active, signals = true }: { appId: stri
             {state.message}
           </p>
         )}
-        {state.kind === "ready" && <InfoTabBody tab={tab} data={state.data} appId={appId} onChanged={() => void reload()} signals={signals} />}
+        {state.kind === "ready" && <InfoTabBody tab={tab} data={state.data} appId={appId} onChanged={() => void reload()} signals={signals} refresh={updatedAt} />}
       </div>
     </div>
   )

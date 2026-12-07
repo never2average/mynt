@@ -1470,4 +1470,20 @@ test("end to end: a live transfer goes through the chokepoint, and the ledger fo
   assert.equal((await store.db.query("SELECT 1 FROM financial_products.customer_vault WHERE field = 'residence_state'")).rows.length, 0, "and it's gone");
   const unreadable = (await store.db.query("SELECT old_state, new_state FROM financial_products.customer_state_history WHERE old_state_unreadable ORDER BY created_at")).rows;
   assert.deepEqual(unreadable.map((h) => [h.old_state, h.new_state]), [[null, "us-ca"], [null, null]]);
+
+  // The customer's audit trail (customer-events.ts) followed all of it at the source: the app's owner reads it by the
+  // app's reference, the sponsor by the ledger's own customer key, and neither sees what the customer gave.
+  const trail = (await must(dev, "list_customer_activity", { app_id: app.id, customer_ref: "cust_rail_1", limit: 500 })).events;
+  const seenKinds = new Set(trail.map((e) => e.kind));
+  for (const k of ["session_started", "consent_given", "data_stored", "data_erased", "service_requested", "service_completed", "identity_verified", "identity_suspended", "money_requested", "money_submitted", "money_settled", "money_failed"])
+    assert.ok(seenKinds.has(k), `${k} is in the trail`);
+  assert.ok(trail.every((e) => e.environment === "live"));
+  const settledEvent = trail.find((e) => e.kind === "money_settled" && e.record.id === row.id);
+  assert.deepEqual([settledEvent.actor.type, settledEvent.actor.name, settledEvent.details.amount_cents], ["partner", "Lena Ltd", 10_000]);
+  assert.ok(trail.some((e) => e.kind === "money_failed" && e.actor.type === "system" && e.details.status_detail === "internal_before_call"), "Mynt's own failure, not the partner's");
+  assert.ok(trail.some((e) => e.kind === "identity_verified" && e.actor.type === "partner"));
+  const sponsorView = await must(provider, "list_customer_activity", { product_id: P, customer: row.customer_key, limit: 500 });
+  assert.ok(sponsorView.events.some((e) => e.kind === "money_settled" && e.customer.id === row.customer_key), "the sponsor follows the same customer by the ledger's key");
+  const sponsorText = JSON.stringify(sponsorView);
+  assert.ok(!sponsorText.includes("cust_rail_1") && !sponsorText.includes("Avery") && !sponsorText.includes("us-ny"), "no reference, name or state");
 });

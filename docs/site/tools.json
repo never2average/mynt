@@ -16,7 +16,7 @@
       "id": "apps",
       "title": "Apps & developers",
       "summary": "Register apps, read a product's developer contract, make an app's agreements with the firms behind its products and run their oversight audits, keep apps' and products' risk registers (each risk with its scoring factors, treatment tasks, controls and links), and start from app kinds and ideas.",
-      "tools": 67
+      "tools": 70
     },
     {
       "id": "builds",
@@ -128,7 +128,7 @@
     {
       "role": "developer",
       "summary": "the builder role, under its other name: builds apps (keys, webhooks, SDKs, journeys, GTM campaigns) with coding agents Mynt verifies and hosts, and composes and publishes products too. The same tools as innovator. Also a consumer.",
-      "tools": 313,
+      "tools": 316,
       "get_started": [
         {
           "tool": "list_buildable_products",
@@ -155,7 +155,7 @@
     {
       "role": "innovator",
       "summary": "the builder role: composes, tests, publishes and versions financial products from regulated primitives, decides who may build on them, and builds apps on them. Needn't be licensed: a licence provider can sponsor a product under its licences. The same tools as developer. Also a consumer.",
-      "tools": 313,
+      "tools": 316,
       "get_started": [
         {
           "tool": "create_entity",
@@ -209,7 +209,7 @@
     {
       "role": "license_provider",
       "summary": "a firm, added by an admin, holding licences (verified by admins) that sponsor builders' products: it approves, declines or revokes sponsorship of a product's component under a held licence, in the jurisdictions it covers. A peer of builders.",
-      "tools": 126,
+      "tools": 129,
       "get_started": [
         {
           "tool": "get_my_entity",
@@ -263,7 +263,7 @@
     {
       "role": "admin",
       "summary": "runs Mynt itself: regions, the regulatory model, product categories, service types, take rates, invites and oversight. Also holds the builder, vendor and licence-provider roles (except the licence-provider tools that act as a member of the firm itself), but not the liquidity-provider role.",
-      "tools": 492,
+      "tools": 495,
       "get_started": [
         {
           "tool": "define_region",
@@ -8814,6 +8814,53 @@
       }
     },
     {
+      "name": "get_customer",
+      "title": "One customer",
+      "description": "One end customer of an app or a product: when first and last seen, in which environments, and the latest state of what the trail holds for them: products, consents (by product and purpose, with the evidence), disclosures shown, hand-offs, vendors' services, money movements and enrolments. Their full trail is list_customer_activity with customer. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers, and Mynt admins across all, see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it).",
+      "area": "apps",
+      "roles": [
+        "developer",
+        "innovator",
+        "license_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "description": "One app's customers (its workspace owners and admins see the app's own references)",
+            "type": "string"
+          },
+          "product_id": {
+            "description": "One product's customers, across the apps that use it",
+            "type": "string"
+          },
+          "customer": {
+            "description": "The customer's pseudonym",
+            "type": "string",
+            "maxLength": 100
+          },
+          "customer_ref": {
+            "description": "The app's own reference (the app's owners and admins only)",
+            "type": "string",
+            "maxLength": 100
+          },
+          "environment": {
+            "default": "all",
+            "type": "string",
+            "enum": [
+              "all",
+              "live",
+              "sandbox"
+            ]
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "get_data_dictionary",
       "title": "Mynt's data dictionary",
       "description": "Developer: the customer data fields journeys collect, with their type, validation, sensitivity (sensitive ones need a secure capture) and the ways each may be captured.",
@@ -11316,6 +11363,204 @@
           "include_deleted": {
             "default": false,
             "type": "boolean"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_customer_activity",
+      "title": "Customers' audit trail",
+      "description": "What happened to an app's or a product's end customers, newest first, as Mynt recorded it in the same transaction as the action: client sessions, disclosures, consent given and withdrawn, data stored and erased (field names only, never values), hand-offs and how they ended, vendors' services (identity checks, quotes, transfers) and their results, partners' identity verifications, ramp links, money movements requested to settled, and consumers' enrolments. Each event: when, what, who or which system (app key, the customer's session, a vendor or partner, a developer, the product's firm, a Mynt admin, Mynt), the environment, the customer, and the record that evidences it. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers, and Mynt admins across all, see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it). Filter by customer, kind or category, actor, environment and dates. Page with next_cursor.",
+      "area": "apps",
+      "roles": [
+        "developer",
+        "innovator",
+        "license_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "description": "One app's customers (its workspace owners and admins see the app's own references)",
+            "type": "string"
+          },
+          "product_id": {
+            "description": "One product's customers, across the apps that use it",
+            "type": "string"
+          },
+          "customer": {
+            "description": "One customer, by pseudonym",
+            "type": "string",
+            "maxLength": 100
+          },
+          "customer_ref": {
+            "description": "One customer, by the app's own reference (the app's owners and admins only)",
+            "type": "string",
+            "maxLength": 100
+          },
+          "kinds": {
+            "maxItems": 40,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "session_started",
+                "disclosure_shown",
+                "consent_given",
+                "consent_withdrawn",
+                "data_stored",
+                "data_erased",
+                "handoff_started",
+                "handoff_completed",
+                "handoff_failed",
+                "service_requested",
+                "service_pending",
+                "service_completed",
+                "service_failed",
+                "service_withdrawn",
+                "service_expired",
+                "service_reversed",
+                "service_discarded",
+                "identity_verified",
+                "identity_suspended",
+                "ramp_link_requested",
+                "ramp_link_linked",
+                "ramp_link_refused",
+                "ramp_link_expired",
+                "money_requested",
+                "money_submitted",
+                "money_settled",
+                "money_failed",
+                "money_reversed",
+                "enrolled",
+                "enrollment_cancelled",
+                "enrollment_upgraded"
+              ]
+            }
+          },
+          "categories": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "session",
+                "consent",
+                "data",
+                "handoff",
+                "service",
+                "identity",
+                "ramp",
+                "money",
+                "enrolment"
+              ]
+            }
+          },
+          "actor_types": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "app_key",
+                "client_session",
+                "vendor",
+                "partner",
+                "developer",
+                "firm_member",
+                "mynt_admin",
+                "consumer",
+                "system",
+                "unrecorded"
+              ]
+            }
+          },
+          "environment": {
+            "default": "all",
+            "type": "string",
+            "enum": [
+              "all",
+              "live",
+              "sandbox"
+            ]
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "description": "Before this time",
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_customers",
+      "title": "Customers",
+      "description": "The end customers of an app or a product, newest activity first: one row per customer with the environments they're in, the products they used, when they were first and last seen, their latest event and how many sessions, hand-offs and money movements the trail holds for them. A consumer enrolled directly is a customer of the product. The app's workspace owners and admins see their app's customers by the app's own reference; a product's own firm and its licence providers, and Mynt admins across all, see them by pseudonym only (the ledger's keyed customer key, as list_money_movements shows it). q searches by pseudonym (and reference, for those shown it). Page with next_cursor.",
+      "area": "apps",
+      "roles": [
+        "developer",
+        "innovator",
+        "license_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "description": "One app's customers (its workspace owners and admins see the app's own references)",
+            "type": "string"
+          },
+          "product_id": {
+            "description": "One product's customers, across the apps that use it",
+            "type": "string"
+          },
+          "environment": {
+            "default": "all",
+            "type": "string",
+            "enum": [
+              "all",
+              "live",
+              "sandbox"
+            ]
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "from": {
+            "description": "Active at or after this time",
+            "type": "string"
+          },
+          "to": {
+            "description": "Active before this time",
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
           }
         },
         "$schema": "http://json-schema.org/draft-07/schema#"

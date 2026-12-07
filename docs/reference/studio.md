@@ -228,11 +228,11 @@ Each tab is read live from Mynt for this app only: when it is opened, when the p
 | **Preview** | The app running: a build's live preview while it is being coded, else the preview Mynt made when it verified the build |
 | **Products** | The products this app uses, each with its stage and the licence providers sponsoring it, by state. An app holds no licences of its own; its products do |
 | **Agreements** | The program agreements Production needs, the app's agreements with firms, and its vendor contracts, with **Propose agreement** for owners and admins |
-| **Customers** | The customer personas this app targets, from its products, and introductions in progress |
+| **Customers** | The customer personas this app targets, from its products, and the app's customers: a list (search, Filters by environment and product, the active dates with their quick choices, **Export CSV**, pages) whose rows open a customer's page. That page has a metadata card, then tabs, each a table: Activity (their trail), Products, Consents, Hand-offs (with vendor services) and Money. See [The customers' audit trail](runtime-api.md#the-customers-audit-trail) |
 | **Security & risk** | The app's risk register (**Add risk**, **Review risk**; each risk with its inherent, control and residual scores, and a row opening [the risk's detail](risk.md#a-risks-detail)), Mynt's build checks and security events, an Images table for the newest verified build (each image's digest, size, whether Mynt's signature on it verifies, its scan and its SBOM), its [production code reviews](apps-and-builds.md#the-production-code-review) and the signals Mynt measures around the app: fraud, its vendors, conduct and its products. Code reviews is one table (Build, Kind, Status, Findings by severity, Coverage, Cost, Time, Started by, When; "Not measured" where Mynt has no figure) of the app's production and [staging](apps-and-builds.md#the-staging-code-review) code reviews, each row saying which kind it is, and a row opens that review's findings table. **Request production review** (owners and admins) opens a sheet with the build to review, how long it may take and what it costs at most; **Request staging review** (owners and admins, while the app is an idea or in Staging) opens the same sheet for the quick, advisory review, which never counts as the production one; **Stop review** is in a running review's sheet. An exception a Mynt admin recorded for a build is shown with its reason |
 | **P&L** | Money moved and costs for this app, with the statement |
 | **SDK** | Each product's integration kit: action, access, permitted actions, fields, contract and hand-off |
-| **Activity** | The app's builds and its audit events |
+| **Activity** | The app's builds, its audit events and its customer events: every customer's trail, newest first, with Filters (event type, event, environment, who), dates, **Export CSV**, and a row's details (who did it and the record behind it) in a side peek |
 
 There is no Licences tab on an app. Licence coverage is on each product's Compliance tab, and agreements are on the app's Agreements tab and the [Licences](#licences) page.
 
@@ -343,12 +343,12 @@ Each tab is a list of sections, and each section a table. A section Mynt can't f
 | Tab | Sections |
 |---|---|
 | **Terms** | From the product definition: Terms, Rates, Fees, Limits, Lifecycle events, Servicing policies and Costs |
-| **Customers** | Customer segments, and Target market and eligibility |
+| **Customers** | Customer segments, and Target market and eligibility, then the product's customers across the apps that use it, by pseudonym, as an app's Customers tab lists them |
 | **Risk** | The product's risk register first (**Add risk**, **Review risk**; each risk with its inherent, control and residual scores, and a row opening [the risk's detail](risk.md#a-risks-detail)), then Risk models, Decisioning and underwriting, Covenants, Open breaches, Sales paused by a covenant, and Product health |
 | **Compliance** | Sponsorship, Regulatory obligations, Disclosures and documents, and What the next stage needs |
 | **Integrations** | Partner hand-offs, Vendor services, Connections and Partner ledger |
 | **Apps** | Apps built on this product, each linking to its app workspace |
-| **Activity** | Versions, and Stage moves, drift and archiving |
+| **Activity** | Versions, and Stage moves, drift and archiving, then the product's customer events, as an app's Activity tab shows them |
 
 ### The product's chat
 
