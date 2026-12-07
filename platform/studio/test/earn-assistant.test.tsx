@@ -392,7 +392,7 @@ describe("the table tabs' forms", () => {
     const proposable = [{ productId: "card-credit", productName: "Card credit", componentKey: "lending", sponsorId: "s1", sponsorName: "Harbor Bank" }];
     render(<EarnTable tab="my-pools" data={{ ...builderData, builder: { ...builderData.builder!, proposable } }} actions={actions().a} />);
     await act(async () => void fireEvent.click(document.querySelector('[data-cta="propose"]')!));
-    expect(document.querySelector('[data-sheet="propose"] [data-form="propose"]')!.textContent).toContain("Harbor Bank must approve it");
+    expect(document.querySelector('[data-form-drawer="propose"] [data-consequence]')!.textContent).toContain("Harbor Bank must approve it");
   });
 });
 
@@ -673,8 +673,8 @@ describe("past conversations", () => {
     const acts: LiquidityActions = { ...actions().a, propose: async (input) => (proposed.push(input), { error: "Couldn't reach Mynt. Please try again." }) };
     render(<EarnTable tab="my-pools" data={{ ...builderData, builder: { ...builderData.builder!, proposable } }} actions={acts} />);
     const open = () => act(async () => void fireEvent.click(document.querySelector('[data-cta="propose"]')!));
-    const submit = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Propose pool" })));
-    const rename = (name: string) => act(async () => void fireEvent.change(document.querySelector('[data-sheet="propose"] [aria-label="Pool name"]')!, { target: { value: name } }));
+    const submit = () => act(async () => void fireEvent.click(document.querySelector('[data-form-drawer="propose"] [data-sheet-submit]')!));
+    const rename = (name: string) => act(async () => void fireEvent.change(document.querySelector('[data-form-drawer="propose"] [data-field="name"]')!, { target: { value: name } }));
     await open();
     await rename("Card float");
     await submit();
@@ -685,7 +685,9 @@ describe("past conversations", () => {
     await rename("Card float two");
     await submit();
     expect(proposed[2].idempotency_key).not.toBe(proposed[0].idempotency_key);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    // Cancel with changes in it asks first (Pajamas' discard prompt); discarding closes it.
+    await act(async () => void fireEvent.click(document.querySelector('[data-form-drawer="propose"] [data-sheet-cancel]')!));
+    await act(async () => void fireEvent.click(document.querySelector("[data-discard-confirm]")!));
     await act(async () => new Promise((r) => setTimeout(r, 20)));
     await open();
     await rename("Card float");

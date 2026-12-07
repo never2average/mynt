@@ -12,7 +12,7 @@
 import { useMemo, useState } from "react"
 import { CheckCircle2, Circle, CircleDot, ExternalLink, FileCheck2, FlaskConical, ListChecks, ListX, PauseCircle, Pencil, Plus, TestTube2 } from "lucide-react"
 
-import { AdminDetail, AdminList, AdminTable } from "@/components/admin-kit"
+import { AdminDetail, AdminList, AdminTable, NO_RESULTS } from "@/components/admin-kit"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
 import { ConformanceSheet, ListingSheet, PracticeSheet, ServiceSheet, TermsSheet } from "@/components/vendor-sheets"
@@ -137,11 +137,11 @@ function useSheets(initial: SheetState = null) {
   return { sheet, setSheet, dirty, setDirty }
 }
 
-function Sheets({ state, data, onClose, onDone, fetcher }: { state: SheetState; data: Pick<VendorData, "serviceTypes" | "licences">; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
+function Sheets({ state, data, onClose, onDone, onCreated = onDone, fetcher }: { state: SheetState; data: Pick<VendorData, "serviceTypes" | "licences">; onClose: () => void; onDone: () => void; onCreated?: () => void; fetcher?: typeof fetch }) {
   const of = (k: string) => (state && state.kind === k && "offering" in state ? state.offering : null)
   return (
     <>
-      <ServiceSheet mode="create" open={state?.kind === "create"} serviceTypes={data.serviceTypes} licences={data.licences} onClose={onClose} onDone={onDone} fetcher={fetcher} />
+      <ServiceSheet mode="create" open={state?.kind === "create"} serviceTypes={data.serviceTypes} licences={data.licences} onClose={onClose} onDone={onCreated} fetcher={fetcher} />
       <ServiceSheet mode="edit" open={state?.kind === "edit"} offering={of("edit")} serviceTypes={data.serviceTypes} licences={data.licences} onClose={onClose} onDone={onDone} fetcher={fetcher} />
       <TermsSheet offering={of("terms")} onClose={onClose} onDone={onDone} fetcher={fetcher} />
       <PracticeSheet offering={of("practice")} onClose={onClose} onDone={onDone} fetcher={fetcher} />
@@ -181,6 +181,12 @@ export function VendorView({
     if (dirty) onChanged()
     setDirty(false)
   }
+  const createButton = (where: "cta" | "empty") => (
+    <Button onClick={() => setSheet({ kind: "create" })} disabled={!firm} title={firm ? undefined : "Mynt adds you to your firm first"} data-create-service={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <Plus />
+      Create service
+    </Button>
+  )
   const byId = (id: string | null) => data.offerings.find((o) => o.id === id) ?? null
   return (
     <div className="flex flex-1 flex-col gap-4" data-vendor-area>
@@ -192,12 +198,7 @@ export function VendorView({
         searchLabel="Search your services by name, type, region or status"
         onExport={() => downloadCsv("my-services.csv", offeringsCsv(rows))}
         exportDisabled={!rows.length}
-        cta={
-          <Button onClick={() => setSheet({ kind: "create" })} disabled={!firm} data-create-service>
-            <Plus />
-            Create service
-          </Button>
-        }
+        cta={createButton("cta")}
         page={paged.page}
         pages={paged.pages}
         total={rows.length}
@@ -227,7 +228,7 @@ export function VendorView({
             o.status === "listed" ? "Listed" : o.status === "suspended" ? "Suspended by Mynt" : "Not listed",
             o.subscribers === null ? "Not known" : String(o.subscribers),
           ])}
-          empty={data.offerings.length ? "No services match this search." : firm ? "No services yet. Create your first one." : "Mynt hasn't added you to your firm yet."}
+          empty={data.offerings.length ? NO_RESULTS : firm ? { title: "Create your first service", body: "A service offers one of Mynt's standard service types from your endpoint; Mynt tests it before it's listed.", action: createButton("empty") } : "Mynt hasn't added you to your firm yet."}
         />
       </AdminList>
       {data.requests !== undefined && (
@@ -251,15 +252,9 @@ export function VendorView({
           </div>
         </section>
       )}
-      <Sheets state={sheet} data={data} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} />
-      <RequestServiceTypeSheet
-        open={requesting}
-        onClose={() => {
-          setRequesting(false)
-          onChanged()
-        }}
-        fetcher={fetcher}
-      />
+      {/* A new service is in the list at once (the list refreshes behind the drawer); other changes refresh on close. */}
+      <Sheets state={sheet} data={data} onClose={close} onDone={() => setDirty(true)} onCreated={onChanged} fetcher={fetcher} />
+      <RequestServiceTypeSheet open={requesting} onClose={() => setRequesting(false)} onDone={onChanged} fetcher={fetcher} />
     </div>
   )
 }

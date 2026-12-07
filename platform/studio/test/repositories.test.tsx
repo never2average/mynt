@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "@/lib/session-store";
 import { clearAll, filtersButton, headings, openFilters, toggle } from "./facet-helpers";
+import { field, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 
 // The dashboard's GitHub tile: the username, up to five connected repositories with their
 // approval, View all, and Connect repository (connect_repository), plus the route behind it.
@@ -74,19 +76,29 @@ describe("Connect repository (in Settings and the header's GitHub control; the d
     });
     const connected: string[] = [];
     render(<ConnectRepository enabled onConnected={() => connected.push("x")} />);
-    fireEvent.click(screen.getByRole("button", { name: "Connect repository" }));
-    const input = screen.getByLabelText("Repository (owner/name)");
-    fireEvent.change(input, { target: { value: "not a repo" } });
-    const submit = screen.getAllByRole("button", { name: "Connect repository" }).find((b) => b.getAttribute("type") === "submit") as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
-    fireEvent.change(input, { target: { value: "ines/cards" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Connect repository" })));
+    // The shared drawer: the label on top (no placeholder for one), the primary never disabled.
+    expect(screen.getByLabelText("Repository")).toBe(field("repository"));
+    expect(field("repository")!.getAttribute("placeholder")).toBeNull();
+    await fill("repository", "not a repo");
+    const submit = document.querySelector("[data-sheet-submit]") as HTMLButtonElement;
     expect(submit.disabled).toBe(false);
-    fireEvent.click(submit);
-    await act(async () => undefined);
+    await submitDrawer();
+    expect(sent).toEqual([]);
+    expect(fieldError("repository")).toBe("Enter it as owner/name, like octo-org/savings-app.");
+    await fill("repository", "ines/cards");
+    await submitDrawer();
     expect(sent).toEqual([{ repository: "ines/cards" }]);
-    expect(screen.getByText(/sent to an admin for approval\. Why: read-only access\./)).toBeTruthy();
+    // Sent to an admin: the list won't show it as connected, so the drawer stays open with what Mynt said and the link.
+    expect(document.querySelector("[data-sheet-result]")!.textContent).toMatch(/sent to an admin for approval\. Why: read-only access\./);
     expect(screen.getByRole("link", { name: /Link your GitHub account/ }).getAttribute("href")).toBe("https://accounts.example.test/user");
     expect(connected).toEqual(["x"]);
+  });
+
+  it("an empty tab offers Connect repository; a search that hides every row says No results found", () => {
+    const empty = renderToStaticMarkup(<RepositoriesTab state={{ kind: "ready", repos: [], connect: true }} />);
+    expect(empty).toContain("Connect your first repository");
+    expect(empty).toMatch(/data-empty-action[\s\S]*?data-connect-repository/);
   });
 });
 
@@ -150,9 +162,9 @@ describe("the Repositories tab", () => {
     expect(html).not.toMatch(/Loading/);
   });
 
-  it("the connect dialog has a short field label and no long description", () => {
+  it("the connect drawer has a short field label and no long description", async () => {
     render(<ConnectRepository enabled />);
-    fireEvent.click(screen.getByRole("button", { name: "Connect repository" }));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Connect repository" })));
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("Repository");
     expect(dialog.textContent).not.toMatch(/push branches|an admin decides/);

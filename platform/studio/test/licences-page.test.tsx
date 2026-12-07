@@ -2,6 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { check, choose, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+import { clickAction, rowMenuItems } from "./row-menu";
+stubBrowser();
 import type { Session } from "@/lib/session-store";
 
 // The Licences page: four tabs in the page body (Business Agreements, MSA, SLA, Audit Obligations), no row of
@@ -124,7 +127,7 @@ vi.mock("@/lib/use-compliance", async () => {
 const { LicencesPage } = await import("@/app/(studio)/licences/licences-page");
 const { LpAgreementsView } = await import("@/components/lp-agreements-view");
 const { lpAgreementsFrom, appAgreementsFrom, proposeTargetsFrom } = await import("@/lib/lp-agreements");
-const { ProposeView } = await import("@/components/propose-agreement-sheet");
+const { ProposeSheet } = await import("@/components/propose-agreement-sheet");
 const { fromAgreements } = await import("@/lib/app-panel");
 const { slaRequest, SlaSheet } = await import("@/components/agreement-slas-view");
 const { fromSlaList } = await import("@/lib/agreement-slas");
@@ -217,28 +220,34 @@ describe("either side proposes; the other answers", () => {
       return new Response(JSON.stringify({ message: "Accepted." }), { status: 200 });
     }) as unknown as typeof fetch;
     render(<LpAgreementsView rows={rows} fetcher={fetcher} />);
-    const labels = [...document.querySelectorAll(`[data-agreement-actions="${A_PROGRAM}"] [data-agreement-action]`)].map((b) => b.textContent);
-    expect(labels).toEqual(["Accept", "Decline"]);
-    await click(document.querySelector(`[data-agreement-actions="${A_PROGRAM}"] [data-agreement-action="accept"]`));
+    // The row's actions are its ⋯ menu.
+    expect(await rowMenuItems(`[data-lp-agreement="${A_PROGRAM}"]`)).toEqual(["Review agreement", "Accept", "Decline"]);
+    await clickAction('[data-agreement-action="accept"]');
     await click(document.querySelector('[data-agreement-action-submit="accept"]'));
     expect(requests).toEqual([{ url: `/api/agreements/${A_PROGRAM}`, body: { action: "accept" } }]);
   });
 
-  it("Propose MSA: the app is required, as for every agreement", async () => {
-    const sent: unknown[] = [];
-    render(<ProposeView targets={proposeTargetsFrom(FIRM_REPLY, "counterparty")} kinds={["msa"]} onSubmit={(b) => sent.push(b)} />);
-    fireEvent.change(document.querySelector("[data-propose-app]")!, { target: { value: "" } });
-    fireEvent.change(document.querySelector("[data-propose-terms]")!, { target: { value: "Master services terms for both" } });
-    expect((document.querySelector("[data-propose-submit]") as HTMLButtonElement).disabled).toBe(true);
-    expect(document.querySelector("[data-propose-app]")?.textContent).not.toContain("whole workspace");
-    fireEvent.change(document.querySelector("[data-propose-app]")!, { target: { value: "a1" } });
+  it("Propose MSA: one drawer titled as the tab's button; the app is required, as for every agreement", async () => {
+    const posted: unknown[] = [];
+    const fetcher = (async (_url: string, init: RequestInit) => (posted.push(JSON.parse(String(init.body))), new Response(JSON.stringify({ ok: true, message: "Proposed." }), { status: 200 }))) as unknown as typeof fetch;
+    render(<ProposeSheet open title="Propose MSA" targets={proposeTargetsFrom(FIRM_REPLY, "counterparty")} kinds={["msa"]} onClose={() => undefined} onDone={() => undefined} fetcher={fetcher} />);
+    expect(document.querySelector("[data-form-drawer=propose-agreement] [data-slot=sheet-title]")?.textContent).toBe("Propose MSA");
+    expect(document.querySelector("[data-sheet-submit]")?.textContent).toBe("Propose MSA");
+    await choose("appId", "");
+    await fill("terms", "Master services terms for both");
+    expect((document.querySelector("[data-sheet-submit]") as HTMLButtonElement).disabled).toBe(false);
+    await submitDrawer();
+    expect(posted).toEqual([]);
+    expect(fieldError("appId")).toBe("Choose the app it's for.");
+    expect(fieldError("scopes")).toBe("Choose what the agreement covers: at least one.");
+    expect(document.querySelector("[data-form-field=appId]")?.textContent).not.toContain("whole workspace");
+    await choose("appId", "a1");
     // The scope is required as well: a labelled checkbox group, at least one ticked.
-    expect([...document.querySelectorAll("[data-propose-scopes] label")].map((l) => l.textContent)).toEqual(["Technology", "Manpower", "Financial regulatory operations"]);
-    expect((document.querySelector("[data-propose-submit]") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(document.querySelector('[data-propose-scope="financial_regulatory_operations"]')!);
-    fireEvent.click(document.querySelector('[data-propose-scope="technology"]')!);
-    await click(document.querySelector("[data-propose-submit]"));
-    expect(sent).toEqual([{ side: "counterparty", target_id: "w1", app_id: "a1", kind: "msa", scopes: ["technology", "financial_regulatory_operations"], products: [], terms_summary: "Master services terms for both" }]);
+    expect([...document.querySelectorAll("[data-form-field=scopes] [data-option]")].map((l) => l.textContent)).toEqual(["Technology", "Manpower", "Financial regulatory operations"]);
+    await check("scopes", "financial_regulatory_operations");
+    await check("scopes", "technology");
+    await submitDrawer();
+    expect(posted).toEqual([{ side: "counterparty", target_id: "w1", app_id: "a1", kind: "msa", scopes: ["technology", "financial_regulatory_operations"], products: [], terms_summary: "Master services terms for both" }]);
   });
 
   it("the app's own Agreements tab lists its MSAs and SLAs too", () => {
@@ -249,14 +258,15 @@ describe("either side proposes; the other answers", () => {
   it("Propose agreement: a licence provider picks the workspace, the app and its products, and a template as the starting document", async () => {
     const sent: unknown[] = [];
     const templates = [{ id: "88888888-8888-4888-8888-888888888888", name: "Program MSA", version: 2, attachedTo: "Your firm's default", file: "msa.pdf", sha256: null, active: true, createdAt: null, notes: null }];
-    render(<ProposeView targets={proposeTargetsFrom(FIRM_REPLY, "counterparty")} kinds={["program", "data_sharing"]} templates={templates} onSubmit={(b) => sent.push(b)} />);
-    expect(document.querySelector("[data-propose-target]")?.textContent).toBe("Acme Labs");
-    fireEvent.change(document.querySelector("[data-propose-app]")!, { target: { value: "a1" } });
-    fireEvent.click(document.querySelector('[data-propose-products] input[type="checkbox"]')!);
-    fireEvent.change(document.querySelector("[data-propose-terms]")!, { target: { value: "Lead Bank's card program terms" } });
-    fireEvent.change(document.querySelector("[data-propose-template]")!, { target: { value: templates[0].id } });
-    fireEvent.click(document.querySelector('[data-propose-scope="technology"]')!);
-    await click(document.querySelector("[data-propose-submit]"));
+    const fetcher = (async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), new Response(JSON.stringify({ ok: true, message: "Proposed." }), { status: 200 }))) as unknown as typeof fetch;
+    render(<ProposeSheet open targets={proposeTargetsFrom(FIRM_REPLY, "counterparty")} kinds={["program", "data_sharing"]} templates={templates} onClose={() => undefined} onDone={() => undefined} fetcher={fetcher} />);
+    expect(document.querySelector("[data-form-field=target] [data-field=target]")?.textContent).toBe("Acme Labs");
+    await choose("appId", "a1");
+    await check("products", "p1");
+    await fill("terms", "Lead Bank's card program terms");
+    await choose("template", templates[0].id);
+    await check("scopes", "technology");
+    await submitDrawer();
     expect(sent).toEqual([{ side: "counterparty", target_id: "w1", app_id: "a1", kind: "program", scopes: ["technology"], products: ["p1"], terms_summary: "Lead Bank's card program terms", template_id: templates[0].id }]);
   });
 
@@ -307,7 +317,7 @@ describe("an SLA's commitments and breaches", () => {
 
   it("the SLA agreement's detail: Commitments and Breaches tabs, each a table, with labelled actions", async () => {
     const { container } = render(<LicencesPage initialTab="sla" />);
-    await click(container.querySelector(`[data-review="${A_SLA}"]`));
+    await clickAction(`[data-review="${A_SLA}"]`);
     const tabs = [...document.querySelectorAll("[data-detail-tab]")].map((t) => t.textContent);
     expect(tabs).toEqual(["Commitments", "Breaches", "Products", "Signatures"]);
     expect(document.querySelector('[data-detail-table="commitments"]')?.textContent).toContain("Ledger API availability");

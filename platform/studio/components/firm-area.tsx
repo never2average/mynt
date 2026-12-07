@@ -10,7 +10,7 @@
 import { useCallback, useMemo, useState } from "react"
 import { BadgeCheck, CheckCircle2, Circle, CircleDot, ClipboardCheck, FilePlus2, PauseCircle, PencilLine, ShieldOff, UserCheck, UserMinus, UserPlus } from "lucide-react"
 
-import { AdminList, AdminNotReady, AdminTable, useAdminData } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminNotReady, AdminTable, NO_RESULTS, RowActions, useAdminData } from "@/components/admin-kit"
 import { AddPartySheet, DecideMemberSheet, EndPartySheet, FirmFactsSheet, RegisterLicenceSheet, ReviewRequestSheet, RevokeSponsorshipSheet } from "@/components/firm-sheets"
 import { downloadCsv } from "@/components/licences-view"
 import { matches, usePaged } from "@/components/list-layout"
@@ -191,7 +191,7 @@ const HEADS = {
   licences: ["Licence", "Regulator", "Region", "Issued for", "Number", "Valid from", "Valid to", "Status", "Covers", "Sponsorships"],
   requests: ["Product", "Component", "Builder", "Asked for", "Approved in", "Status", "Asked on", ""],
   sponsored: ["Product", "State", "Component", "Builder", "Under", "Where", "Since"],
-  roster: ["Party", "Kind", "Roles", "Relationship", "Since", "Status", ""],
+  roster: ["Party", "Kind", "Roles", "Relationship", "Since", "Status", ACTIONS],
   people: ["Name", "Email", "Status", "Since", ""],
   notices: ["When", "What", "Details", "Read"],
 } as const
@@ -270,18 +270,19 @@ export function FirmView({
   }[tab]
 
   // Each tab's own call to action names what it adds; the read-only tabs have none.
-  const cta =
-    tab === "licences" ? (
-      <Button onClick={() => setSheet({ kind: "licence" })} disabled={!hasFirm} data-register-licence>
-        <FilePlus2 />
-        Register licence
-      </Button>
-    ) : tab === "roster" ? (
-      <Button onClick={() => setSheet({ kind: "party", role: null })} disabled={!hasFirm} data-add-party>
-        <UserPlus />
-        Add party
-      </Button>
-    ) : undefined
+  const registerLicence = (where: "cta" | "empty") => (
+    <Button onClick={() => setSheet({ kind: "licence" })} disabled={!hasFirm} data-register-licence={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <FilePlus2 />
+      Register licence
+    </Button>
+  )
+  const addParty = (where: "cta" | "empty") => (
+    <Button onClick={() => setSheet({ kind: "party", role: null })} disabled={!hasFirm} data-add-party={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <UserPlus />
+      Add party
+    </Button>
+  )
+  const cta = tab === "licences" ? registerLicence("cta") : tab === "roster" ? addParty("cta") : undefined
 
   return (
     <div className="flex flex-1 flex-col gap-4" data-firm-area>
@@ -317,7 +318,7 @@ export function FirmView({
                 coversWords(l.covers),
                 l.sponsorships === null ? "Not known" : String(l.sponsorships),
               ])}
-              empty={data.licences.length ? "No licences match this search." : hasFirm ? "No licences yet. Register the first one for Mynt to verify." : "Mynt hasn't added you to your firm yet."}
+              empty={data.licences.length ? NO_RESULTS : hasFirm ? { title: "Register your first licence", body: "Record a licence your firm holds; Mynt verifies it against the regulator's register before it counts.", action: registerLicence("empty") } : "Mynt hasn't added you to your firm yet."}
             />
           ))}
         {tab === "requests" &&
@@ -389,19 +390,17 @@ export function FirmView({
                 <span key="s" data-roster-status={r.status}>
                   {r.status === "needed" ? "Needed: nobody fills it" : r.status === "ended" ? `Ended${r.until ? ` ${r.until}` : ""}` : "Active"}
                 </span>,
-                r.status === "needed" ? (
-                  <Button key="a" size="sm" onClick={() => setSheet({ kind: "party", role: firm.needed.find((n) => r.fill && n.licenceId === r.fill.licenceId && n.stakeholder === r.fill.stakeholder) ?? null })} data-fill-role={r.key}>
-                    <UserPlus />
-                    Add party
-                  </Button>
-                ) : r.status === "active" ? (
-                  <Button key="a" size="sm" variant="outline" onClick={() => setSheet({ kind: "end", party: r })} data-end-party={r.key}>
-                    <UserMinus />
-                    End party
-                  </Button>
-                ) : null,
+                // A row's actions are its ⋯ menu: a needed role's Add party (that role already ticked), an active party's End party.
+                <RowActions
+                  key="a"
+                  name={r.name}
+                  actions={[
+                    r.status === "needed" && { label: "Add party", onSelect: () => setSheet({ kind: "party", role: firm.needed.find((n) => r.fill && n.licenceId === r.fill.licenceId && n.stakeholder === r.fill.stakeholder) ?? null }), attrs: { "data-fill-role": r.key } },
+                    r.status === "active" && { label: "End party", destructive: true, onSelect: () => setSheet({ kind: "end", party: r }), attrs: { "data-end-party": r.key } },
+                  ]}
+                />,
               ])}
-              empty={firm.roster.length ? "Nobody on your roster matches this search." : "Nobody on your roster yet. Add who fills the roles your licences require."}
+              empty={firm.roster.length ? NO_RESULTS : { title: "Add your first party", body: "Your roster says who fills the roles your licences require: people in your firm, and other firms.", action: addParty("empty") }}
             />
           ))}
         {tab === "people" && (
@@ -451,8 +450,9 @@ export function FirmView({
           ))}
       </AdminList>
       <FirmFactsSheet open={sheet?.kind === "facts"} firm={firm} check={onboarding.check} onClose={close} onDone={done} fetcher={fetcher} />
-      <RegisterLicenceSheet open={sheet?.kind === "licence"} licenceTypes={data.licenceTypes} onClose={close} onDone={done} fetcher={fetcher} />
-      <AddPartySheet open={sheet?.kind === "party"} needed={firm?.needed ?? []} role={sheet?.kind === "party" ? sheet.role : null} onClose={close} onDone={done} fetcher={fetcher} />
+      {/* The add drawers refresh the list as soon as something is added (components/form-drawer.tsx). */}
+      <RegisterLicenceSheet open={sheet?.kind === "licence"} licenceTypes={data.licenceTypes} onClose={close} onDone={onChanged} fetcher={fetcher} />
+      <AddPartySheet open={sheet?.kind === "party"} needed={firm?.needed ?? []} role={sheet?.kind === "party" ? sheet.role : null} onClose={close} onDone={onChanged} fetcher={fetcher} />
       <EndPartySheet party={sheet?.kind === "end" ? sheet.party : null} onClose={close} onDone={done} fetcher={fetcher} />
       <ReviewRequestSheet request={sheet?.kind === "review" ? sheet.request : null} check={onboarding.check} licences={data.licences ?? []} onClose={close} onDone={done} fetcher={fetcher} />
       <RevokeSponsorshipSheet sponsorship={sheet?.kind === "revoke" ? sheet.sponsorship : null} onClose={close} onDone={done} fetcher={fetcher} />

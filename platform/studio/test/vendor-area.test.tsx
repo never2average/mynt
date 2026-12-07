@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { choose, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
 
 // My services (/vendor), a service provider's own area: the sidebar's My services entry (only for the vendor role),
 // the onboarding checklist (each step's status in words, a labelled button where the studio can do it, what waits on
@@ -25,6 +26,7 @@ const { groupByStage } = await import("@/lib/workspaces");
 const { NO_ACCESS } = await import("@/lib/liquidity");
 
 beforeAll(() => {
+  stubBrowser();
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -263,16 +265,21 @@ describe("each sheet posts to its route with what was typed", () => {
   it("Create service: the service type, endpoints, price and licences; the signing secret shown once", async () => {
     const { f, calls } = fetcher({ ok: true, offering_id: OFF, signing_secret: "mvs_once", message: "Service created as a draft." });
     render(<ServiceSheet mode="create" open serviceTypes={DATA.serviceTypes} licences={DATA.licences} onClose={() => undefined} onDone={() => undefined} fetcher={f} />);
-    type("[data-service-type]", "US/identity_verification");
-    type("[data-service-name]", "KYC Works ID");
-    type("[data-service-test-url]", "http://test.example.com");
-    type("[data-service-price]", "0.4");
-    await submit("[data-service-form]");
+    // The shared Create service drawer: nothing chosen yet says so on each field, never a disabled button.
+    await submitDrawer();
     expect(calls).toEqual([]);
-    expect(document.querySelector("[data-sheet-error]")?.textContent).toBe("The test endpoint must be an https link.");
-    type("[data-service-test-url]", "https://test.example.com");
-    fireEvent.click(document.querySelector(`[data-service-licence="${LIC}"]`)!);
-    await submit("[data-service-form]");
+    expect(fieldError("typeKey")).toBe("Choose the standard service type.");
+    expect(fieldError("name")).toBe("Give the service a name.");
+    await choose("typeKey", "US/identity_verification");
+    await fill("name", "KYC Works ID");
+    await fill("testUrl", "http://test.example.com");
+    await fill("amount", "0.4");
+    await submitDrawer();
+    expect(calls).toEqual([]);
+    expect(fieldError("testUrl")).toBe("The test endpoint must be an https link.");
+    await fill("testUrl", "https://test.example.com");
+    await act(async () => void fireEvent.click(document.querySelector(`[data-form-field=licenceIds] [data-option="${LIC}"] button`)!));
+    await submitDrawer();
     expect(calls).toEqual([
       {
         url: "/api/vendor/offerings",
@@ -280,7 +287,9 @@ describe("each sheet posts to its route with what was typed", () => {
         body: { region: "US", service_type: "identity_verification", name: "KYC Works ID", test_base_url: "https://test.example.com", price: { amount: 0.4, currency: "USD" }, sla_notes: "", licence_ids: [LIC], requires_credential: false },
       },
     ]);
+    // The signing secret is shown once: the drawer stays open with it, and the new service is said to be created.
     expect(document.querySelector("[data-signing-secret] code")?.textContent).toBe("mvs_once");
+    expect(document.querySelector("[data-sheet-result]")?.textContent).toContain("Service created as a draft.");
   });
 
   it("Edit service posts to the service's own route", async () => {
@@ -411,10 +420,11 @@ describe("each sheet posts to its route with what was typed", () => {
   it("Create service without a test endpoint yet: a draft to practise on, with no endpoint sent", async () => {
     const { f, calls } = fetcher({ ok: true, offering_id: OFF, signing_secret: "mvs_once", message: "Service created as a draft." });
     render(<ServiceSheet mode="create" open serviceTypes={DATA.serviceTypes} licences={DATA.licences} onClose={() => undefined} onDone={() => undefined} fetcher={f} />);
-    type("[data-service-type]", "US/identity_verification");
-    type("[data-service-name]", "KYC Works ID");
-    type("[data-service-price]", "0.4");
-    await submit("[data-service-form]");
+    await choose("typeKey", "US/identity_verification");
+    await fill("name", "KYC Works ID");
+    await fill("amount", "0.4");
+    expect(document.querySelector("[data-form-field=testUrl] label")!.textContent).toBe("Test endpoint(optional)");
+    await submitDrawer();
     expect(calls.map((c) => c.body)).toEqual([{ region: "US", service_type: "identity_verification", name: "KYC Works ID", price: { amount: 0.4, currency: "USD" }, sla_notes: "", licence_ids: [], requires_credential: false }]);
   });
 

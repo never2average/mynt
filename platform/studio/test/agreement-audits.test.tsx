@@ -2,6 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { choose, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
+import { clickAction, rowMenuItems } from "./row-menu";
 import type { Session } from "@/lib/session-store";
 import { csvRow, filterAgreementAudits, findingsText, fromAgreementAudit, fromAgreementAuditList, NO_AGREEMENT_AUDIT_FILTERS, summariesByAgreement } from "@/lib/agreement-audits";
 import { parseStudioCall } from "@/lib/studio-tools";
@@ -209,24 +212,31 @@ describe("the audit sheet", () => {
     expect(renderToStaticMarkup(<views.AgreementAuditDetailView detail={detail({ actions: [] })} onAction={() => undefined} />)).not.toContain("data-audit-actions");
   });
 
-  it("Add audit requirement: only agreements that can take one, a first due date unless on each change", () => {
+  it("Add audit requirement: only agreements that can take one, a first due date unless on each change", async () => {
     const sent: unknown[] = [];
-    render(<views.AddRequirementView agreements={list.agreements} onSubmit={(r) => sent.push(r)} />);
-    expect([...document.querySelectorAll("[data-requirement-agreement] option")].map((o) => o.textContent)).toEqual(["Card app with Sponsor Bank"]);
-    fireEvent.change(document.querySelector("[data-requirement-name]")!, { target: { value: "Marketing material review" } });
-    fireEvent.change(document.querySelector("[data-requirement-kind]")!, { target: { value: "marketing_review" } });
-    const submit = document.querySelector("[data-add-requirement-submit]") as HTMLButtonElement;
-    expect(submit.disabled).toBe(true); // annual needs a first due date
-    fireEvent.change(document.querySelector("[data-requirement-cadence]")!, { target: { value: "on_change" } });
-    expect(document.querySelector("[data-requirement-first-due]")).toBeNull();
-    fireEvent.click(submit);
+    const fetcher = (async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), new Response(JSON.stringify({ ok: true, message: "Added." }), { status: 200 }))) as unknown as typeof fetch;
+    render(<views.AddRequirementSheet agreements={list.agreements} open onClose={() => undefined} onDone={() => undefined} fetcher={fetcher} />);
+    expect([...document.querySelectorAll("[data-form-field=agreement] select option")].map((o) => o.textContent)).toEqual(["Card app with Sponsor Bank"]);
+    await fill("name", "Marketing material review");
+    await choose("kind", "marketing_review");
+    // Annual needs a first due date: said on the field when it's sent, never a disabled button.
+    const submit = document.querySelector("[data-sheet-submit]") as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+    await submitDrawer();
+    expect(fieldError("firstDue")).toBe("Give the date the first audit is due.");
+    expect(sent).toEqual([]);
+    await choose("cadence", "on_change");
+    expect(document.querySelector("[data-field=firstDue]")).toBeNull();
+    await submitDrawer();
     expect(sent).toEqual([{ agreement_id: AG2, name: "Marketing material review", kind: "marketing_review", cadence: "on_change" }]);
-    expect(renderToStaticMarkup(<views.AddRequirementView agreements={[]} onSubmit={() => undefined} />)).toContain("data-no-agreements");
+    cleanup();
+    render(<views.AddRequirementSheet agreements={[]} open onClose={() => undefined} onDone={() => undefined} />);
+    expect(document.querySelector("[data-no-agreements]")).not.toBeNull();
   });
 });
 
 describe("the licence provider's Agreements tab (Licences page)", () => {
-  it("offers Add audit requirement as a labelled row action on open program agreements only, opening the sheet for that agreement", () => {
+  it("offers Add audit requirement as a labelled row action on open program agreements only, opening the sheet for that agreement", async () => {
     const rows = lpAgreementsFrom({
       agreements: [
         { id: AG1, kind: "program", status: "proposed", app: { id: "a1", name: "Pay app" }, workspace: { id: "w1", name: "Acme Labs" }, products: [], terms_summary: "Program", signatures: {} },
@@ -235,13 +245,15 @@ describe("the licence provider's Agreements tab (Licences page)", () => {
       ],
     })!;
     render(<lp.LpAgreementsView rows={rows} />);
-    const buttons = [...document.querySelectorAll("[data-add-audit-requirement]")];
-    expect(buttons.map((b) => [b.getAttribute("data-add-audit-requirement"), b.textContent])).toEqual([[AG1, "Add audit requirement"]]);
-    fireEvent.click(buttons[0]);
-    expect([...document.querySelectorAll("[data-requirement-agreement] option")].map((o) => o.getAttribute("value"))).toEqual([AG1]);
+    // A row's actions are its ⋯ menu: only the open program agreement's has Add audit requirement.
+    const menus: string[][] = [];
+    for (const id of [AG1, AG2, AUDIT]) menus.push(await rowMenuItems(`[data-lp-agreement="${id}"]`));
+    expect(menus.map((m) => m.includes("Add audit requirement"))).toEqual([true, false, false]);
+    await clickAction(`[data-add-audit-requirement="${AG1}"]`);
+    expect([...document.querySelectorAll("[data-form-field=agreement] select option")].map((o) => o.getAttribute("value"))).toEqual([AG1]);
     cleanup();
     render(<lp.LpAgreementsView rows={rows} auditRequirements={false} />);
-    expect(document.querySelector("[data-add-audit-requirement]")).toBeNull();
+    expect(await rowMenuItems(`[data-lp-agreement="${AG1}"]`)).not.toContain("Add audit requirement");
   });
 });
 

@@ -395,7 +395,7 @@ export function AgreementsTabView({ appId, data, onChanged }: { appId: string; d
         description="Program agreements with the licence providers sponsoring this app's products, and data sharing with them."
         action={
           data.canManage ? (
-            <Button size="sm" variant="outline" onClick={() => setProposing(true)} data-propose-agreement>
+            <Button onClick={() => setProposing(true)} data-propose-agreement>
               <FilePlus2 /> Propose agreement
             </Button>
           ) : undefined

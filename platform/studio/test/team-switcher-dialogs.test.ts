@@ -14,9 +14,13 @@ describe("the switcher's dialogs", () => {
     expect(src).not.toContain("only if you accept");
   });
 
-  it("keep their titles, and Create workspace still says when Mynt can't create one yet", () => {
+  it("keep their titles; Create workspace is the shared drawer, and its menu item says when Mynt can't create one yet", () => {
     expect(src).toContain("<DialogTitle>Invitations</DialogTitle>");
-    expect(src).toContain("<DialogTitle>Create workspace</DialogTitle>");
+    // The same drawer as the first-run step (components/create-workspace-drawer.tsx), never a dialog form of its own.
+    expect(src).toContain("<CreateWorkspaceDrawer");
+    expect(src).not.toContain("<DialogTitle>Create workspace</DialogTitle>");
+    expect(src).not.toContain('placeholder="Workspace name"');
     expect(src).toMatch(/!supported && \([\s\S]*data-unavailable[\s\S]*next update/);
+    expect(readFileSync(join(__dirname, "../components/studio-gates.tsx"), "utf8")).toContain("<CreateWorkspaceDrawer");
   });
 });

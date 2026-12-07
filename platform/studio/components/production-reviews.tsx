@@ -4,13 +4,15 @@
 // verified build, which a build needs before it goes to Production. A read view (one table: Build, Status, Findings
 // by severity, Coverage, Cost, Time, Started by, When; a row opens that review's findings table) with one labelled
 // action, Request production review, opening a sheet that says which build, how long it may take and what it costs
-// at most. Stopping a review in progress is a labelled button in its sheet. An exception a Mynt admin recorded for
+// at most (the shared add drawer, components/form-drawer.tsx). Stopping a review in progress is a labelled button in its sheet. An exception a Mynt admin recorded for
 // a build is shown as it is, with its reason. A figure Mynt didn't measure says "Not measured", never 0.
 // The views are server-renderable for the tests.
 import { useEffect, useState } from "react"
 import { FileSearch, Square } from "lucide-react"
+import { z } from "zod"
 
 import { ApprovalSummary } from "@/components/approval"
+import { FormDrawer, SelectField, send, type Outcome } from "@/components/form-drawer"
 import { StatusDot, type DotTone } from "@/components/promotion-view"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -108,12 +110,12 @@ export function ProductionReviewsView({
         </h2>
         <div className="flex flex-wrap items-center gap-2">
           {data.available && data.canRequestStaging && onRequestStaging && (
-            <Button size="sm" variant="outline" onClick={onRequestStaging} data-request-staging-review>
+            <Button variant="outline" onClick={onRequestStaging} data-request-staging-review>
               <FileSearch /> Request staging review
             </Button>
           )}
           {data.available && data.canRequest && onRequest && (
-            <Button size="sm" variant="outline" onClick={onRequest} data-request-review>
+            <Button onClick={onRequest} data-request-review>
               <FileSearch /> Request production review
             </Button>
           )}
@@ -173,30 +175,14 @@ export function ProductionReviewsView({
   )
 }
 
-/** The request sheet's body: which build, what runs, how long it may take, what it costs at most. */
-export function RequestReviewView({
-  data,
-  busy = false,
-  error = null,
-  result = null,
-  kind = "production",
-  onConfirm,
-}: {
-  data: ProductionReviews
-  kind?: ReviewKind
-  busy?: boolean
-  error?: string | null
-  result?: string | null
-  onConfirm: (buildId: string) => void
-}) {
+/** Why a review of `build` can't be requested now, or null. */
+export function requestBlock(data: ProductionReviews, kind: ReviewKind, build: string): string | null {
   const builds = data.builds ?? []
-  const [build, setBuild] = useState(builds[0]?.id ?? "")
   const staging = kind === "staging"
-  const words = staging ? stagingLimitWords(data.stagingLimits) : { ...limitWords(data.limits), what: `The build's code, in full, with Mynt's review workflows: ${limitWords(data.limits).what}` }
   const chosen = builds.find((b) => b.id === build)
   const last = (b: (typeof builds)[number]) => (staging ? b.stagingReviewStatus : b.reviewStatus)
   const running = data.reviews.find((r) => isActive(r.status))
-  const why = !data.canRun
+  return !data.canRun
     ? `${staging ? "Staging" : "Production"} code reviews can't run on this Mynt yet.`
     : !builds.length
       ? "No build has passed Mynt's verification and pushed a commit yet: a review is for a verified build."
@@ -205,9 +191,15 @@ export function RequestReviewView({
         : chosen && last(chosen) === "complete"
           ? `This build already has a complete ${staging ? "staging review" : "review"}. A new build needs its own.`
           : null
+}
+
+/** What a request runs, how long it may take and what it costs at most: the drawer's summary, above its one field. */
+export function RequestSummary({ data, kind = "production" }: { data: ProductionReviews; kind?: ReviewKind }) {
+  const staging = kind === "staging"
+  const words = staging ? stagingLimitWords(data.stagingLimits) : { ...limitWords(data.limits), what: `The build's code, in full, with Mynt's review workflows: ${limitWords(data.limits).what}` }
   const used = staging ? data.stagingUsage : data.usage
   return (
-    <div className="flex flex-col gap-4" data-request-review-view>
+    <div data-request-review-view>
       <ApprovalSummary
         rows={[
           ["What it reviews", words.what, "what"],
@@ -224,52 +216,60 @@ export function RequestReviewView({
             : ["Then", "It runs by itself; this tab shows its findings as they are recorded. A review that runs out of time or budget doesn't pass, and isn't run again by itself.", "meaning"],
         ]}
       />
-      {result === null && (
-        <form
-          className="flex flex-col gap-3"
-          data-request-review-form
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (build && !why) onConfirm(build)
-          }}
-        >
-          <label className="flex flex-col gap-1 text-sm">
-            Build to review
-            <select className="rounded-md border border-input bg-background px-2 py-1.5 text-sm" value={build} onChange={(e) => setBuild(e.target.value)} disabled={!builds.length} data-review-build>
-              {builds.map((b, i) => (
-                <option key={b.id} value={b.id}>
-                  Build {shortId(b.id)}
-                  {i === 0 ? " (latest verified)" : ""}
-                  {b.verifiedAt ? `, verified ${b.verifiedAt.slice(0, 10)}` : ""}
-                  {last(b) ? `, last ${staging ? "staging " : ""}review ${REVIEW_STATUS_LABELS[last(b)!].toLowerCase()}` : staging ? ", no staging review yet" : ", no review yet"}
-                </option>
-              ))}
-            </select>
-          </label>
-          {why && (
+    </div>
+  )
+}
+
+/** Request staging review / Request production review: the shared add drawer, titled as its button. One field, the
+ * build; why it can't be reviewed now is said on that field when it's submitted, never by a disabled button. */
+export function RequestReviewDrawer({ data, kind = "production", send: post, onAdded, onClose }: { data: ProductionReviews; kind?: ReviewKind; send: (buildId: string) => Promise<Outcome>; onAdded?: () => void; onClose: () => void }) {
+  const builds = data.builds ?? []
+  const staging = kind === "staging"
+  const last = (b: (typeof builds)[number]) => (staging ? b.stagingReviewStatus : b.reviewStatus)
+  const schema = z.object({ build: z.string() }).superRefine((v, ctx) => {
+    const why = !v.build && builds.length ? "Choose the build to review." : requestBlock(data, kind, v.build)
+    if (why) ctx.addIssue({ code: "custom", path: ["build"], message: why })
+  })
+  const block = requestBlock(data, kind, builds[0]?.id ?? "")
+  return (
+    <FormDrawer
+      id={staging ? "request-staging-review" : "request-review"}
+      title={staging ? "Request staging review" : "Request production review"}
+      description={
+        staging
+          ? "A quick, cheap code review of one verified build while it is an idea or in Staging, to find problems early. It never counts as the production review."
+          : "Mynt's full code review of one verified build. A build needs it, complete and with no critical or high finding, before it goes to Production."
+      }
+      thing={staging ? "Staging review" : "Production review"}
+      done="requested"
+      schema={schema}
+      defaultValues={{ build: builds[0]?.id ?? "" }}
+      fields={{ build_id: "build" }}
+      intro={
+        <>
+          <RequestSummary data={data} kind={kind} />
+          {block && (!builds.length || !data.canRun || data.reviews.some((r) => isActive(r.status))) && (
             <p className="text-sm text-muted-foreground" data-request-review-why>
-              {why}
+              {block}
             </p>
           )}
-          <div>
-            <Button type="submit" variant="outline" disabled={busy || !build || why !== null} data-request-review-confirm>
-              <FileSearch />
-              {busy ? "Requesting…" : staging ? "Request staging review" : "Request review"}
-            </Button>
-          </div>
-        </form>
+        </>
+      }
+      onSubmit={(v) => post(v.build)}
+      onAdded={onAdded}
+      onClose={onClose}
+    >
+      {builds.length > 0 && (
+        <SelectField
+          name="build"
+          label="Build to review"
+          options={builds.map((b, i) => ({
+            value: b.id,
+            label: `Build ${shortId(b.id)}${i === 0 ? " (latest verified)" : ""}${b.verifiedAt ? `, verified ${b.verifiedAt.slice(0, 10)}` : ""}${last(b) ? `, last ${staging ? "staging " : ""}review ${REVIEW_STATUS_LABELS[last(b)!].toLowerCase()}` : staging ? ", no staging review yet" : ", no review yet"}`,
+          }))}
+        />
       )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive" data-request-review-error>
-          {error}
-        </p>
-      )}
-      {result && (
-        <p role="status" className="text-sm font-medium" data-request-review-result>
-          {result}
-        </p>
-      )}
-    </div>
+    </FormDrawer>
   )
 }
 
@@ -465,22 +465,15 @@ export function ProductionReviewsSection({
           setOpened(r)
         }}
       />
-      {data.available && (
-        <Sheet open={requesting !== null} onOpenChange={(o) => !o && setRequesting(null)}>
-          <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-request-review-sheet>
-            <SheetHeader>
-              <SheetTitle>{requesting === "staging" ? "Request staging review" : "Request production review"}</SheetTitle>
-              <SheetDescription>
-                {requesting === "staging"
-                  ? "A quick, cheap code review of one verified build while it is an idea or in Staging, to find problems early. It never counts as the production review."
-                  : "Mynt's full code review of one verified build. A build needs it, complete and with no critical or high finding, before it goes to Production."}
-              </SheetDescription>
-            </SheetHeader>
-            <div className="px-4 pb-4">
-              <RequestReviewView key={requesting ?? "none"} data={data} kind={requesting ?? "production"} busy={busy} error={error} result={result} onConfirm={(build) => act({ action: "request", build_id: build, ...(requesting === "staging" ? { kind: "staging" } : {}) })} />
-            </div>
-          </SheetContent>
-        </Sheet>
+      {data.available && requesting !== null && (
+        <RequestReviewDrawer
+          key={requesting}
+          data={data}
+          kind={requesting}
+          send={(build) => send(url, { action: "request", build_id: build, ...(requesting === "staging" ? { kind: "staging" } : {}) }, { fetcher })}
+          onAdded={() => onChanged?.()}
+          onClose={() => setRequesting(null)}
+        />
       )}
       <Sheet open={opened !== null} onOpenChange={(o) => !o && setOpened(null)}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-2xl" data-review-sheet>

@@ -5,9 +5,13 @@
 // real-company check looks the firm up by), Register licence (register_license), Review request (Approve sponsorship or
 // Decline request), Revoke sponsorship, Add party and End party (the roster), and Decide (a member waiting to be
 // accepted). Server-renderable for the tests.
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { useFormContext } from "react-hook-form"
+import { z } from "zod"
 
 import { AdminSheet, Field, fieldClass, useAdminAction } from "@/components/admin-kit"
+import { CheckboxGroupField, FormDrawer, RadioField, SelectField, send, TextField, type Option } from "@/components/form-drawer"
+import { PickerField } from "@/components/search-picker"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -113,93 +117,84 @@ export function licenceFormProblem(f: LicenceForm, picked: LicenceTypeOption | n
   return null
 }
 
+/** Register licence: the licence type (searched from Mynt's regulatory model for the firm's regions), the state it
+ * was issued for when the type is per state, its number and dates. "Add another" for a firm with several. */
 export function RegisterLicenceSheet({ open, licenceTypes, onClose, onDone, fetcher }: SheetProps & { open: boolean; licenceTypes: LicenceTypeOption[] }) {
-  const { busy, error, result, run, reset } = useAdminAction(fetcher)
-  const [f, setF] = useState<LicenceForm>(BLANK_LICENCE)
-  const [invalid, setInvalid] = useState<string | null>(null)
-  useEffect(() => {
-    if (!open) return
-    reset()
-    setInvalid(null)
-    setF(BLANK_LICENCE)
-  }, [open, reset])
-  const set = (patch: Partial<LicenceForm>) => setF((x) => ({ ...x, ...patch }))
-  const picked = licenceTypes.find((t) => typeKeyOf(t) === f.typeKey) ?? null
+  if (!open) return null
+  const pickedOf = (key: string) => licenceTypes.find((t) => typeKeyOf(t) === key) ?? null
+  const schema = z
+    .object({ typeKey: z.string(), jurisdiction: z.string(), number: z.string().trim().max(100, "100 characters at most."), validFrom: z.string(), validTo: z.string() })
+    .superRefine((f, ctx) => {
+      const picked = pickedOf(f.typeKey)
+      const at = (path: keyof LicenceForm, message: string) => ctx.addIssue({ code: "custom", path: [path], message })
+      if (!picked) at("typeKey", "Choose the licence type.")
+      if (!f.number) at("number", "Give the licence's number, as the regulator's register shows it.")
+      if (picked?.perJurisdiction && !f.jurisdiction) at("jurisdiction", "This licence type is issued per state: choose the one it was issued for.")
+      if (f.validFrom && f.validTo && f.validTo < f.validFrom) at("validTo", "It can't end before it starts.")
+    })
   return (
-    <AdminSheet
+    <FormDrawer
       id="register-licence"
-      open={open}
-      onClose={onClose}
       title="Register licence"
       description="Record a licence your firm holds. Mynt verifies it against the regulator's register before it counts; you can sponsor under it once it's verified and in force."
-      error={invalid ?? error}
-      result={result}
-    >
-      <form
-        className="flex flex-col gap-3"
-        data-register-licence-form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          const problem = licenceFormProblem(f, picked)
-          if (problem || !picked) return setInvalid(problem)
-          setInvalid(null)
-          const r = await run("/api/firm/licences", {
+      thing="Licence"
+      done="registered"
+      schema={schema}
+      defaultValues={BLANK_LICENCE}
+      addAnother
+      fields={{ license_id: "typeKey", registration_number: "number", valid_from: "validFrom", valid_to: "validTo" }}
+      onSubmit={(f) => {
+        const picked = pickedOf(f.typeKey)!
+        return send(
+          "/api/firm/licences",
+          {
             region: picked.region,
             regulator_id: picked.regulatorId,
             license_id: picked.id,
             ...(picked.perJurisdiction ? { jurisdiction: f.jurisdiction } : {}),
-            registration_number: f.number.trim(),
+            registration_number: f.number,
             ...(f.validFrom ? { valid_from: f.validFrom } : {}),
             ...(f.validTo ? { valid_to: f.validTo } : {}),
-          })
-          if (r?.ok) onDone()
-        }}
-      >
-        <Field label="Licence type" hint="From Mynt's regulatory model for your firm's regions">
-          <select className={fieldClass} value={f.typeKey} onChange={(e) => set({ typeKey: e.target.value, jurisdiction: "" })} required data-licence-type>
-            <option value="">Choose…</option>
-            {licenceTypes.map((t) => (
-              <option key={typeKeyOf(t)} value={typeKeyOf(t)}>
-                {t.region} · {t.regulator} · {t.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {licenceTypes.length === 0 && (
-          <p className="text-xs text-muted-foreground" data-no-licence-types>
-            Mynt&apos;s regulatory model has no licence types for your firm&apos;s regions yet. Ask Mynt to add them.
-          </p>
-        )}
-        {picked?.perJurisdiction && (
-          <Field label="Issued for" hint="This licence type is issued per state: register it once for each state you hold it in">
-            <select className={fieldClass} value={f.jurisdiction} onChange={(e) => set({ jurisdiction: e.target.value })} required data-licence-jurisdiction>
-              <option value="">Choose…</option>
-              {picked.jurisdictions.map((j) => (
-                <option key={j} value={j}>
-                  {j.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        <Field label="Licence number" hint="As the regulator's register shows it">
-          <Input value={f.number} onChange={(e) => set({ number: e.target.value })} maxLength={100} required spellCheck={false} data-licence-number />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Valid from (optional)">
-            <Input type="date" value={f.validFrom} onChange={(e) => set({ validFrom: e.target.value })} data-licence-valid-from />
-          </Field>
-          <Field label="Valid to (optional)">
-            <Input type="date" value={f.validTo} onChange={(e) => set({ validTo: e.target.value })} data-licence-valid-to />
-          </Field>
-        </div>
-        <div>
-          <Button type="submit" disabled={busy || result !== null} data-register-licence-submit>
-            {busy ? "Registering…" : "Register licence"}
-          </Button>
-        </div>
-      </form>
-    </AdminSheet>
+          },
+          { fetcher },
+        )
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      {(form) => {
+        const picked = pickedOf(form.watch("typeKey"))
+        return (
+          <>
+            <LicenceTypeField options={licenceTypes.map((t) => ({ value: typeKeyOf(t), label: t.name, description: `${t.region} · ${t.regulator}` }))} onPicked={() => form.setValue("jurisdiction", "")} />
+            {picked?.perJurisdiction && <SelectField name="jurisdiction" label="Issued for" description="This licence type is issued per state: register it once for each state you hold it in" options={picked.jurisdictions.map((j) => ({ value: j, label: j.toUpperCase() }))} />}
+            <TextField name="number" label="Licence number" description="As the regulator's register shows it" maxLength={100} />
+            <TextField name="validFrom" label="Valid from" optional type="date" />
+            <TextField name="validTo" label="Valid to" optional type="date" />
+          </>
+        )
+      }}
+    </FormDrawer>
+  )
+}
+
+function LicenceTypeField({ options, onPicked }: { options: Option[]; onPicked: () => void }) {
+  const { watch } = useFormContext()
+  const key = watch("typeKey") as string
+  const seen = useRef(key)
+  useEffect(() => {
+    if (seen.current !== key) onPicked()
+    seen.current = key
+  }, [key, onPicked])
+  return (
+    <PickerField
+      name="typeKey"
+      label="Licence type"
+      description="From Mynt's regulatory model for your firm's regions"
+      options={options}
+      searchLabel="Search licence types"
+      empty={options.length ? "No licence type matches." : "Mynt's regulatory model has no licence types for your firm's regions yet. Ask Mynt to add them."}
+    />
   )
 }
 
@@ -384,87 +379,89 @@ export function partyFormProblem(f: PartyForm): string | null {
   return null
 }
 
+/** Add party: a person in the firm or another firm, the required roles it fills, and since when. "Add another" for a
+ * roster entered in one sitting. */
 export function AddPartySheet({ open, needed, role = null, onClose, onDone, fetcher }: SheetProps & { open: boolean; needed: NeededRole[]; role?: NeededRole | null }) {
-  const { busy, error, result, run, reset } = useAdminAction(fetcher)
-  const [f, setF] = useState<PartyForm>(() => partyFormOf(role))
-  const [invalid, setInvalid] = useState<string | null>(null)
-  useEffect(() => {
-    if (!open) return
-    reset()
-    setInvalid(null)
-    setF(partyFormOf(role))
-  }, [open, role, reset])
-  const set = (patch: Partial<PartyForm>) => setF((x) => ({ ...x, ...patch }))
-  const roles = needed.filter((n) => n.kind === f.kind)
+  if (!open) return null
+  const schema = z
+    .object({ kind: z.enum(["internal", "external"]), name: z.string().trim().max(200, "200 characters at most."), entityId: z.string().trim(), fills: z.array(z.string()), relationship: z.string().trim(), since: z.string() })
+    .superRefine((f, ctx) => {
+      const at = (path: keyof PartyForm, message: string) => ctx.addIssue({ code: "custom", path: [path], message })
+      if (f.kind === "internal" && !f.name) at("name", "Give the person's name.")
+      if (f.kind === "external" && !f.name && !f.entityId) at("name", "Give the other firm's legal name, or its firm id on Mynt.")
+      if (f.kind === "external" && f.name && f.entityId) at("entityId", "Give the other firm's legal name or its firm id, not both.")
+      if (f.entityId && !UUID.test(f.entityId)) at("entityId", "A firm id looks like 123e4567-e89b-42d3-a456-426614174000.")
+      if (f.relationship && !/^[a-z][a-z0-9_]*$/.test(f.relationship)) at("relationship", "The relationship is a lowercase code, like collection_agency_agreement.")
+    })
   return (
-    <AdminSheet
+    <FormDrawer
       id="add-party"
-      open={open}
-      onClose={onClose}
       title="Add party"
       description="Who fills a role at your firm: a person in it, or another firm. Each licence type names the roles its holder must fill; a gap blocks publishing the products you sponsor. Parties aren't edited: end one and add the new one."
-      error={invalid ?? error}
-      result={result}
-    >
-      <form
-        className="flex flex-col gap-3"
-        data-add-party-form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          const problem = partyFormProblem(f)
-          if (problem) return setInvalid(problem)
-          setInvalid(null)
-          const fills = roles.filter((n) => f.fills.includes(fillKey(n))).map((n) => ({ licence_id: n.licenceId, stakeholder: n.stakeholder }))
-          const r = await run("/api/firm/parties", {
+      thing="Party"
+      schema={schema}
+      defaultValues={partyFormOf(role)}
+      addAnother
+      fields={{ legal_entity_id: "entityId" }}
+      onSubmit={(f) => {
+        const roles = needed.filter((n) => n.kind === f.kind)
+        const fills = roles.filter((n) => f.fills.includes(fillKey(n))).map((n) => ({ licence_id: n.licenceId, stakeholder: n.stakeholder }))
+        return send(
+          "/api/firm/parties",
+          {
             kind: f.kind,
-            ...(f.kind === "internal" ? { person: { name: f.name.trim() } } : f.entityId.trim() ? { legal_entity_id: f.entityId.trim() } : { new_legal_entity: { name: f.name.trim() } }),
+            ...(f.kind === "internal" ? { person: { name: f.name } } : f.entityId ? { legal_entity_id: f.entityId } : { new_legal_entity: { name: f.name } }),
             fills,
-            ...(f.relationship.trim() ? { relationship: f.relationship.trim() } : {}),
+            ...(f.relationship ? { relationship: f.relationship } : {}),
             ...(f.since ? { since: f.since } : {}),
-          })
-          if (r?.ok) onDone()
-        }}
-      >
-        <Field label="Kind">
-          <select className={fieldClass} value={f.kind} onChange={(e) => set({ kind: e.target.value === "external" ? "external" : "internal", fills: [] })} data-party-kind>
-            <option value="internal">A person in your firm</option>
-            <option value="external">Another firm</option>
-          </select>
-        </Field>
-        <Field label={f.kind === "internal" ? "Person's name" : "Other firm's legal name"}>
-          <Input value={f.name} onChange={(e) => set({ name: e.target.value })} maxLength={200} data-party-name />
-        </Field>
-        {f.kind === "external" && (
-          <Field label="Or its firm id on Mynt" hint="When the other firm is already on Mynt">
-            <Input value={f.entityId} onChange={(e) => set({ entityId: e.target.value })} maxLength={36} spellCheck={false} data-party-entity />
-          </Field>
-        )}
-        <fieldset className="flex flex-col gap-1 text-sm" data-party-fills>
-          <legend className="mb-1">Required roles it fills</legend>
-          {roles.length ? (
-            roles.map((n) => (
-              <label key={fillKey(n)} className="flex items-center gap-2">
-                <input type="checkbox" checked={f.fills.includes(fillKey(n))} onChange={(e) => set({ fills: e.target.checked ? [...f.fills, fillKey(n)] : f.fills.filter((x) => x !== fillKey(n)) })} data-party-fill={fillKey(n)} />
-                {n.name} · {n.licenceType}
-              </label>
-            ))
-          ) : (
-            <span className="text-xs text-muted-foreground">No required role for {f.kind === "internal" ? "a person" : "another firm"} is unfilled. You can still add a counterparty.</span>
-          )}
-        </fieldset>
-        <Field label="Relationship (optional)" hint="For counterparties: a lowercase code, like collection_agency_agreement">
-          <Input value={f.relationship} onChange={(e) => set({ relationship: e.target.value })} maxLength={80} spellCheck={false} data-party-relationship />
-        </Field>
-        <Field label="Since (optional)">
-          <Input type="date" value={f.since} onChange={(e) => set({ since: e.target.value })} data-party-since />
-        </Field>
-        <div>
-          <Button type="submit" disabled={busy || result !== null} data-add-party-submit>
-            {busy ? "Adding…" : "Add party"}
-          </Button>
-        </div>
-      </form>
-    </AdminSheet>
+          },
+          { fetcher },
+        )
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      {(form) => {
+        const kind = form.watch("kind")
+        const roles = needed.filter((n) => n.kind === kind)
+        return (
+          <>
+            <PartyKindField onKind={() => form.setValue("fills", [])} />
+            <TextField name="name" label={kind === "internal" ? "Person's name" : "Other firm's legal name"} optional={kind === "external"} maxLength={200} />
+            {kind === "external" && <TextField name="entityId" label="Its firm id on Mynt" optional description="Instead of the name, when the other firm is already on Mynt" maxLength={36} />}
+            {roles.length ? (
+              <CheckboxGroupField name="fills" label="Required roles it fills" optional options={roles.map((n) => ({ value: fillKey(n), label: n.name, description: n.licenceType }))} />
+            ) : (
+              <p className="text-xs text-muted-foreground" data-party-no-roles>
+                No required role for {kind === "internal" ? "a person" : "another firm"} is unfilled. You can still add a counterparty.
+              </p>
+            )}
+            <TextField name="relationship" label="Relationship" optional description="For counterparties: a lowercase code, like collection_agency_agreement" maxLength={80} />
+            <TextField name="since" label="Since" optional type="date" />
+          </>
+        )
+      }}
+    </FormDrawer>
+  )
+}
+
+function PartyKindField({ onKind }: { onKind: () => void }) {
+  const { watch } = useFormContext()
+  const kind = watch("kind") as string
+  const seen = useRef(kind)
+  useEffect(() => {
+    if (seen.current !== kind) onKind()
+    seen.current = kind
+  }, [kind, onKind])
+  return (
+    <RadioField
+      name="kind"
+      label="Kind"
+      options={[
+        { value: "internal", label: "A person in your firm" },
+        { value: "external", label: "Another firm" },
+      ]}
+    />
   )
 }
 
