@@ -927,7 +927,11 @@ test("an adapter that knows the verified state: re-read before each transfer, go
   await store.setSetting("mynt_ramp", { entity_id: firm }, null);
   const linkId = randomUUID();
   await store.db.query("INSERT INTO financial_products.ramp_link_requests (id, entity_id, app_id, customer_ref, sandbox, session_id, product_id, consent_purpose) VALUES ($1, $2, $3, 'cust_linked', false, $4, 'p', 'x')", [linkId, firm, app_id, randomUUID()]);
-  await ok(w.admin, "link_ramp_partner_customer", { link_reference: linkId, partner_customer_id: "cust_p2" });
+  // Only the ramp firm links its customers: a Mynt admin has no access to end customers' data (it used to link for it).
+  assert.match(JSON.stringify((await callTool(w.admin, "link_ramp_partner_customer", { link_reference: linkId, partner_customer_id: "cust_p2" })).data), /no access to end customers' data/);
+  const { user: rampMember } = await store.createUser(`Rae ${w.tag}`, ["vendor"]);
+  await store.setUserEntity(rampMember.id, firm);
+  await ok(await connect(store, await store.getUser(rampMember.id)), "link_ramp_partner_customer", { link_reference: linkId, partner_customer_id: "cust_p2" });
   const linked = await resolve("cust_linked");
   assert.deepEqual([linked.state, linked.source, linked.verified_by], ["us-ny", "partner_verified", "verifying"]);
   delete RAMP_ADAPTERS.verifying;
@@ -993,7 +997,14 @@ test("tools: who can do what", async () => {
   assert.match(mine[0].customer_key, /^[0-9a-f]{40}$/);
   assert.ok(!JSON.stringify(mine).includes("cust_1"), "the ledger holds a pseudonymous key, not the reference");
   assert.equal((await ok(w.admin, "list_rails", {})).length >= 1, true);
-  assert.equal((await ok(w.admin, "list_money_movements", { rail_id: rail.id })).length, 1);
+  // Mynt admins have no access to end customers' data: an admin who isn't the sponsor or the product's firm sees no
+  // movement, whatever it filters by (it used to see all of them).
+  assert.deepEqual(await ok(w.admin, "list_money_movements", { rail_id: rail.id }), []);
+  assert.deepEqual(await ok(w.admin, "list_money_movements", { include_sandbox: true }), []);
+  assert.deepEqual(await ok(w.admin, "list_money_movements", { product_id: mine[0].product_id, include_sandbox: true }), []);
+  // Nor when it sits at the sponsoring firm: the licence-provider role an admin implies reads no sponsor's ledger.
+  await store.setUserEntity(w.adminUser.id, w.lpUser.entity_id);
+  assert.deepEqual(await ok(await connect(store, (await store.getUser(w.adminUser.id))), "list_money_movements", { include_sandbox: true }), []);
 });
 
 test("a movement's status only moves forward", async () => {

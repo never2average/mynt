@@ -773,7 +773,9 @@ const State = z
   .refine((s) => US_STATES.has(s), "A US state as ISO 3166-2, e.g. 'us-ny'");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function registerMoneyRailTools(server: McpServer, store: Store, user: User, roles: { admin: boolean; licenceProvider: boolean; builder: boolean }) {
+// sponsorReads: the licence-provider role held in the account's own right (server.ts ownHas), which alone reads the
+// movements of the products its firm sponsors; an admin's implied role doesn't.
+export function registerMoneyRailTools(server: McpServer, store: Store, user: User, roles: { admin: boolean; licenceProvider: boolean; sponsorReads: boolean; builder: boolean }) {
   const audit = (action: string, target: string, details: unknown = {}) => store.audit(user.id, action, target, details);
   const myFirm = async () => ((await store.getUser(user.id)) ?? user).entity_id;
   const getRail = async (id: string) => {
@@ -995,7 +997,7 @@ export function registerMoneyRailTools(server: McpServer, store: Store, user: Us
     {
       title: "Money movements",
       description:
-        "The ledger of money movements, newest first: product, sponsor, rail, direction, amount in integer US cents, customer's state, status (requested, submitted, settled, failed, reversed), external reference and timestamps. Scoped: an admin sees all; a licence provider what it sponsors; a builder its own products. Customers appear only as a pseudonymous key. Sandbox movements only with include_sandbox: their would_refuse says what live would have refused.",
+        "The ledger of money movements, newest first: product, sponsor, rail, direction, amount in integer US cents, customer's state, status (requested, submitted, settled, failed, reversed), external reference and timestamps. Scoped: a licence provider what it sponsors; a builder its own firm's products. Customers appear only as a pseudonymous key. Mynt admins have no access to end customers' data: the admin role adds nothing here, so an admin sees only what its own firm would. Sandbox movements only with include_sandbox: their would_refuse says what live would have refused.",
       inputSchema: {
         product_id: z.string().optional(),
         rail_id: z.string().uuid().optional(),
@@ -1006,19 +1008,16 @@ export function registerMoneyRailTools(server: McpServer, store: Store, user: Us
       annotations: { readOnlyHint: true },
     },
     async ({ product_id, rail_id, status, include_sandbox, limit }) => {
-      let scope = "";
+      // Every movement is a customer's (or a pool firm's): scoped to the caller's own firm, never widened for an admin.
       const params: unknown[] = [product_id ?? null, rail_id ?? null, status ?? null, include_sandbox, limit];
-      if (!roles.admin) {
-        const firm = await myFirm();
-        const products = roles.builder && firm ? (await productsAnsweredBy(store, user)).filter((p) => p.entity_id === firm).map((p) => p.product.id) : [];
-        const sponsor = roles.licenceProvider ? firm : null;
-        if (!sponsor && !products.length) return json([]);
-        params.push(sponsor, products);
-        scope = `AND (sponsor_entity_id = $6::uuid OR product_id = ANY($7::text[]))`;
-      }
+      const firm = await myFirm();
+      const products = roles.builder && firm ? (await productsAnsweredBy(store, user)).filter((p) => p.entity_id === firm).map((p) => p.product.id) : [];
+      const sponsor = roles.sponsorReads ? firm : null;
+      if (!sponsor && !products.length) return json([]);
+      params.push(sponsor, products);
       const { rows } = await store.db.query(
         `SELECT * FROM ${T}.money_movements
-         WHERE ($1::text IS NULL OR product_id = $1) AND ($2::uuid IS NULL OR rail_id = $2) AND ($3::text IS NULL OR status = $3) AND ($4 OR NOT sandbox) ${scope}
+         WHERE ($1::text IS NULL OR product_id = $1) AND ($2::uuid IS NULL OR rail_id = $2) AND ($3::text IS NULL OR status = $3) AND ($4 OR NOT sandbox) AND (sponsor_entity_id = $6::uuid OR product_id = ANY($7::text[]))
          ORDER BY created_at DESC, id LIMIT $5`,
         params,
       );

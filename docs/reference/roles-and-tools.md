@@ -207,6 +207,8 @@ See [Liquidity pools](liquidity-and-treasury.md#liquidity-pools), [The withdrawa
 
 A Mynt admin (`admin`) runs Mynt itself, from inside Mynt: regions, product types, the regulatory model, who may sign in, firms and oversight. Admin tools sit beside the builder, vendor and licence-provider tools an admin also holds, except the seven licence-provider tools named in [How roles nest](#how-roles-nest).
 
+Mynt admins have no access to end customers' data. Mynt is the platform, not the regulated firm or the app that holds the customer relationship, so the admin role widens nothing over customers: the customers' audit trail (`list_customers`, `list_customer_activity`, `get_customer`), the money ledger (`list_money_movements`) and linking a customer to the Mynt Ramp (`link_ramp_partner_customer`) refuse an admin unless they are, in their own right, a party to those customers (see [Who reads it](runtime-api.md#who-reads-it)).
+
 - Regions and product types: `define_region`, `define_product_category`, `recompute_product_derived` (see [The regulatory model](platform-admin.md#the-regulatory-model))
 - Who may sign in: `list_whitelist`, `invite_user`, `revoke_user` (see [Invite-only sign-in](workspaces-and-sign-in.md#invite-only-sign-in))
 - Firms: `register_firm`, `add_entity_member`, `remove_entity_member`, `recover_firm_member`, `run_firm_checks`, `get_regulated_firm_onboarding` (see [Firms and licence review](platform-admin.md#firms-and-licence-review))
@@ -218,7 +220,7 @@ A Mynt admin (`admin`) runs Mynt itself, from inside Mynt: regions, product type
 - Risk grading: `get_risk_grading`, `set_risk_grading` (see [Risk grading](risk.md#risk-grading))
 - App ideas for the Build page: `create_app_idea`, `update_app_idea`, `retire_app_idea`, `seed_app_ideas` (see [Coding-agent builds](apps-and-builds.md#coding-agent-builds))
 - Product ideas: `create_product_idea`, `update_product_idea`, `retire_product_idea`, `seed_product_ideas` (see [Product ideas](products.md#product-ideas))
-- Vendors: `define_service_type`, `load_service_types`, `suspend_vendor_offering`, `set_mynt_ramp`, `set_ramp_adapter`, `link_ramp_partner_customer` (see [Vendors and the marketplace](vendors-and-marketplace.md))
+- Vendors: `define_service_type`, `load_service_types`, `suspend_vendor_offering`, `set_mynt_ramp`, `set_ramp_adapter` (see [Vendors and the marketplace](vendors-and-marketplace.md))
 - Requested service types: `list_service_type_requests`, `decline_service_type_request`, and `define_service_type` with `from_request` (see [Asking for a service type](services.md#asking-for-a-service-type))
 
 The rest of an admin's work is in [Platform administration](platform-admin.md).
