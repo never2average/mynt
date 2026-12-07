@@ -249,7 +249,7 @@ export function CustomerEventsView({
                 peek.customer?.ref ? ["Pseudonym", <code key="p" className="text-xs break-all">{peek.customer.id ?? "—"}</code>] : null,
                 ["Who", actorWords(peek)],
                 peek.actor.id ? ["Who (id)", <code key="i" className="text-xs break-all">{peek.actor.id}</code>] : null,
-                ["App", peek.app?.name ?? peek.app?.id ?? "—"],
+                ["App", peek.inApp?.name ?? peek.inApp?.id ?? "—"],
                 ["Products", peek.productIds.join(", ") || "—"],
                 ["Evidence", <code key="r" className="text-xs break-all">{`${peek.record.type}: ${peek.record.id}`}</code>],
                 ...peek.details.map(([k, v]) => [k, v] as const),
@@ -292,7 +292,7 @@ export function CustomerDetailView({
       backLabel="Back to customers"
       onBack={onBack}
       title={name}
-      subtitle={detail.kind === "consumer" ? "A consumer enrolled directly" : detail.app ? `A customer of ${detail.app.name ?? detail.app.id}` : null}
+      subtitle={detail.kind === "consumer" ? "A consumer enrolled directly" : detail.inApp ? `A customer of ${detail.inApp.name ?? detail.inApp.id}` : null}
       fields={[
         ["Pseudonym", <code key="p" className="text-xs" title={detail.id ?? undefined}>{shortPseudonym(detail.id) ?? "Not available"}</code>],
         ["Environments", envWords(detail.environments)],

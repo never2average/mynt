@@ -42,7 +42,7 @@ export type CustomerRow = {
   id: string | null; // the pseudonym (null where Mynt can't make one on this server)
   ref: string | null; // the app's own reference: only for the app's workspace owners and admins
   kind: "app_customer" | "consumer";
-  app: { id: string; name: string | null } | null;
+  inApp: { id: string; name: string | null } | null;
   environments: Environment[];
   productIds: string[];
   firstSeen: string | null;
@@ -65,13 +65,13 @@ export function customerListFrom(reply: unknown): CustomerList | null {
     customers: reply.customers.filter(isObj).map((c) => {
       const id = str(c.id);
       const ref = str(c.ref);
-      const app = appOf(c.app);
+      const inApp = appOf(c["app"]);
       return {
-        key: id ?? `${app?.id ?? ""}:${ref ?? ""}`,
+        key: id ?? `${inApp?.id ?? ""}:${ref ?? ""}`,
         id,
         ref,
         kind: c.kind === "consumer" ? "consumer" : "app_customer",
-        app,
+        inApp,
         environments: envs(c.environments),
         productIds: strs(c.product_ids),
         firstSeen: str(c.first_seen),
@@ -111,7 +111,7 @@ export type CustomerEvent = {
   category: EventCategory | null;
   environment: Environment;
   customer: { id: string | null; ref: string | null; kind: string } | null;
-  app: { id: string; name: string | null } | null;
+  inApp: { id: string; name: string | null } | null;
   productIds: string[];
   actor: { type: string; label: string; name: string | null; id: string | null };
   record: { type: string; id: string };
@@ -162,7 +162,7 @@ export function customerEventsFrom(reply: unknown): CustomerEvents | null {
         category: isCategory(e.category) ? e.category : null,
         environment: e.environment === "live" ? "live" : "sandbox",
         customer,
-        app: appOf(e.app),
+        inApp: appOf(e["app"]),
         productIds: strs(e.product_ids),
         actor: { type: str(actor.type) ?? "system", label: str(actor.label) ?? "Mynt", name: str(actor.name), id: str(actor.id) },
         record: { type: str(record.type) ?? "", id: str(record.id) ?? "" },
@@ -191,7 +191,7 @@ export function filterEvents(events: CustomerEvent[], f: EventFilters): Customer
       (!f.environment.length || f.environment.includes(e.environment)) &&
       (!f.actor.length || f.actor.includes(e.actor.type)) &&
       (!q ||
-        [e.summary, e.label, actorWords(e), e.record.id, e.customer?.ref, e.customer?.id, e.app?.name, ...e.productIds, ...e.details.map(([, v]) => v)].some((x) => typeof x === "string" && x.toLowerCase().includes(q))),
+        [e.summary, e.label, actorWords(e), e.record.id, e.customer?.ref, e.customer?.id, e.inApp?.name, ...e.productIds, ...e.details.map(([, v]) => v)].some((x) => typeof x === "string" && x.toLowerCase().includes(q))),
   );
 }
 
@@ -213,7 +213,7 @@ export const eventCsvRow = (e: CustomerEvent): string[] => [
   e.environment,
   e.customer?.ref ?? "",
   e.customer?.id ?? "",
-  e.app?.name ?? e.app?.id ?? "",
+  e.inApp?.name ?? e.inApp?.id ?? "",
   e.productIds.join(" "),
   actorWords(e),
   e.record.type,
@@ -226,7 +226,7 @@ const count = (n: number | null) => (n === null ? NOT_MEASURED : String(n));
 export const customerCsvRow = (c: CustomerRow): string[] => [
   c.ref ?? "",
   c.id ?? "",
-  c.app?.name ?? c.app?.id ?? "",
+  c.inApp?.name ?? c.inApp?.id ?? "",
   c.environments.join(" "),
   c.productIds.join(" "),
   c.firstSeen ?? "",
@@ -247,7 +247,7 @@ export function filterCustomers(rows: CustomerRow[], f: CustomerFilters): Custom
     (c) =>
       (!f.environment.length || c.environments.some((e) => f.environment.includes(e))) &&
       (!f.product.length || c.productIds.some((p) => f.product.includes(p))) &&
-      (!q || [c.ref, c.id, c.app?.name, c.lastEvent, ...c.productIds].some((x) => typeof x === "string" && x.toLowerCase().includes(q))),
+      (!q || [c.ref, c.id, c.inApp?.name, c.lastEvent, ...c.productIds].some((x) => typeof x === "string" && x.toLowerCase().includes(q))),
   );
 }
 
@@ -257,7 +257,7 @@ export type CustomerDetail = {
   id: string | null;
   ref: string | null;
   kind: string;
-  app: { id: string; name: string | null } | null;
+  inApp: { id: string; name: string | null } | null;
   environments: Environment[];
   firstSeen: string | null;
   lastSeen: string | null;
@@ -280,7 +280,7 @@ export function customerDetailFrom(reply: unknown): CustomerDetail | null {
     id: str(c.id),
     ref: str(c.ref),
     kind: str(c.kind) ?? "app_customer",
-    app: appOf(reply.app),
+    inApp: appOf(reply["app"]),
     environments: envs(reply.environments),
     firstSeen: str(reply.first_seen),
     lastSeen: str(reply.last_seen),
