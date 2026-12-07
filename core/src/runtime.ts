@@ -6,6 +6,7 @@ import { isProduction, NOT_PRODUCTION, whileProduction } from "./promotion-schem
 import { licencesForProducts } from "./workspace-compliance.js";
 import { z } from "zod";
 import { accessStatus, BuildTermsSchema, productsAnsweredBy, type ExperienceCheck } from "./access.js";
+import { actorTag } from "./customer-events-schema.js";
 import { DuplicateError, type AccessRequest, type App, type Handoff, type ProductRecord, type Store, type User } from "./store.js";
 import { open } from "./vault.js";
 import { isBlockedAddress, resolveVendorUrl, safePost, type VendorCallOptions } from "./vendor-call.js";
@@ -168,8 +169,9 @@ export async function emitRequestEvent(store: Store, r: AccessRequest, type: Web
   await emitEvent(store, appIds, type, { request_id: r.id, product_id: r.product_id, ...data });
 }
 
-export async function resolveHandoff(store: Store, handoff: Handoff, outcome: "completed" | "failed") {
-  const resolved = await store.resolveHandoff(handoff.id, outcome);
+// `by`: who said how it ended (customer-events-schema.ts actorTag), kept for the customers' audit trail.
+export async function resolveHandoff(store: Store, handoff: Handoff, outcome: "completed" | "failed", by: string) {
+  const resolved = await store.resolveHandoff(handoff.id, outcome, by);
   if (!resolved) return undefined;
   await emitEvent(
     store,
@@ -636,7 +638,7 @@ export function registerRuntimeTools(server: McpServer, store: Store, user: User
     async ({ handoff_id, outcome }) => {
       const h = await store.getHandoff(handoff_id);
       if (!h || !h.sandbox || !(await ownApp(h.app_id))) return fail(`No sandbox hand-off '${handoff_id}' for your apps`);
-      const resolved = await resolveHandoff(store, h, outcome);
+      const resolved = await resolveHandoff(store, h, outcome, actorTag("developer", user.id));
       return resolved ? json(resolved) : fail(`Hand-off is already ${h.status}`);
     },
   );
@@ -908,7 +910,7 @@ export function registerRuntimeInnovatorTools(server: McpServer, store: Store, u
     async ({ handoff_id, outcome }) => {
       const h = await store.getHandoff(handoff_id);
       if (!h || h.sandbox || !(await answersFor(h.product_id))) return fail(`No hand-off '${handoff_id}' for your products`);
-      const resolved = await resolveHandoff(store, h, outcome);
+      const resolved = await resolveHandoff(store, h, outcome, actorTag("firm_member", user.id));
       if (!resolved) return fail(`Hand-off is already ${h.status}`);
       await store.audit(user.id, "report_handoff_outcome", h.id, { outcome, product_id: h.product_id });
       return json(resolved);

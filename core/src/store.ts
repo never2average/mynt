@@ -1,4 +1,5 @@
 import { COVENANT_HOOK_ELIGIBLE, COVENANT_TABLES } from "./covenant-schema.js";
+import { CUSTOMER_EVENTS_BACKFILL, CUSTOMER_EVENTS_TABLE, CUSTOMER_EVENTS_TRIGGERS } from "./customer-events-schema.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { currentLine, lineForTreasuryCategory, PRODUCT_LINES, UNDERLYINGS, WRAPPERS, type FinancialProduct } from "./catalog.js";
 import type { DeveloperContract } from "./contract.js";
@@ -2272,6 +2273,10 @@ export class Store {
     await db.exec(TABLES);
     await db.exec(BENCHMARK_MARKER_TABLES);
     await db.exec(COVENANT_TABLES);
+    // The customers' audit trail: the rows from before it, once, then the triggers that write it (customer-events.ts).
+    await db.exec(CUSTOMER_EVENTS_TABLE);
+    await db.exec(CUSTOMER_EVENTS_BACKFILL);
+    await db.exec(CUSTOMER_EVENTS_TRIGGERS);
     await db.query(
       `INSERT INTO financial_products.products (id, owner_id, status, data, published_at)
        SELECT p->>'id', NULL, 'published', p, now() FROM jsonb_array_elements($1::jsonb) AS p
@@ -2727,11 +2732,12 @@ export class Store {
     return toClientEvidence(r!);
   }
 
-  async putVaultField(v: { app_id: string; customer_ref: string; sandbox: boolean; field: string; sealed: string; source: string }): Promise<void> {
+  // `by`: who wrote it ('client_session:<id>', see customer-events.ts actorTag), for the customers' audit trail.
+  async putVaultField(v: { app_id: string; customer_ref: string; sandbox: boolean; field: string; sealed: string; source: string; by: string }): Promise<void> {
     await this.db.query(
-      `INSERT INTO financial_products.customer_vault (app_id, customer_ref, sandbox, field, sealed, source) VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT (app_id, customer_ref, sandbox, field) DO UPDATE SET sealed = EXCLUDED.sealed, source = EXCLUDED.source, updated_at = now()`,
-      [v.app_id, v.customer_ref, v.sandbox, v.field, v.sealed, v.source],
+      `INSERT INTO financial_products.customer_vault (app_id, customer_ref, sandbox, field, sealed, source, written_by) VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (app_id, customer_ref, sandbox, field) DO UPDATE SET sealed = EXCLUDED.sealed, source = EXCLUDED.source, written_by = EXCLUDED.written_by, updated_at = now()`,
+      [v.app_id, v.customer_ref, v.sandbox, v.field, v.sealed, v.source, v.by ?? null],
     );
   }
 
@@ -2745,21 +2751,32 @@ export class Store {
 
   // Erases what's held for a customer: their vault, the vendor results kept for them (and any still queued for an
   // innovator's webhook), and stops their unfinished vendor actions from filling anything later.
-  async eraseVault(appId: string, customerRef: string, sandbox: boolean): Promise<number> {
-    const n = (await this.all("DELETE FROM financial_products.customer_vault WHERE app_id = $1 AND customer_ref = $2 AND sandbox = $3 RETURNING field", [appId, customerRef, sandbox])).length;
-    await this.db.query(
-      `UPDATE financial_products.vendor_action_runs SET result_sealed = NULL,
-         status = CASE WHEN status IN ('calling', 'pending') THEN 'withdrawn' ELSE status END,
-         completed_at = CASE WHEN status IN ('calling', 'pending') THEN now() ELSE completed_at END
-       WHERE app_id = $1 AND customer_ref = $2 AND sandbox = $3`,
-      [appId, customerRef, sandbox],
-    );
-    await this.db.query(
-      `UPDATE financial_products.webhook_deliveries SET payload = payload #- '{data,result_sealed}'
-       WHERE payload->'data' ? 'result_sealed' AND payload->'data'->>'app_id' = $1 AND payload->'data'->>'customer_ref' = $2 AND sandbox = $3`,
-      [appId, customerRef, sandbox],
-    );
-    return n;
+  // `by`: who asked ('client_session:<id>'): the erasure is in the customers' audit trail, in the same transaction, with
+  // the names of the fields that went (never their values), even when nothing was held.
+  async eraseVault(appId: string, customerRef: string, sandbox: boolean, by: string): Promise<number> {
+    return inTransaction(this.db, async (tx) => {
+      const fields = (
+        await tx.query("DELETE FROM financial_products.customer_vault WHERE app_id = $1 AND customer_ref = $2 AND sandbox = $3 RETURNING field", [appId, customerRef, sandbox])
+      ).rows.map((r) => (r as { field: string }).field);
+      await tx.query(
+        `UPDATE financial_products.vendor_action_runs SET result_sealed = NULL,
+           status = CASE WHEN status IN ('calling', 'pending') THEN 'withdrawn' ELSE status END,
+           completed_at = CASE WHEN status IN ('calling', 'pending') THEN now() ELSE completed_at END
+         WHERE app_id = $1 AND customer_ref = $2 AND sandbox = $3`,
+        [appId, customerRef, sandbox],
+      );
+      await tx.query(
+        `UPDATE financial_products.webhook_deliveries SET payload = payload #- '{data,result_sealed}'
+         WHERE payload->'data' ? 'result_sealed' AND payload->'data'->>'app_id' = $1 AND payload->'data'->>'customer_ref' = $2 AND sandbox = $3`,
+        [appId, customerRef, sandbox],
+      );
+      await tx.query(
+        `SELECT financial_products.customer_event($1, '{}', $2, $3, NULL, 'data_erased', financial_products.customer_actor_type($4, 'system'), financial_products.customer_actor_id($4),
+           'customer_vault', $5, jsonb_build_object('fields', $6::text[], 'erased', $7::int), now())`,
+        [appId, sandbox, customerRef, by, `${appId}:${sandbox ? "sandbox" : "live"}`, fields.sort(), fields.length],
+      );
+      return fields.length;
+    });
   }
 
   // A coding-agent build's outcome (the builds service owns the table; it's absent when builds are off).
@@ -2833,11 +2850,12 @@ export class Store {
     return !!(await this.one("SELECT 1 FROM financial_products.api_keys WHERE status = 'active' AND $1 = ANY(allowed_origins) LIMIT 1", [origin]));
   }
 
-  async createHandoff(h: Omit<Handoff, "status" | "created_at" | "resolved_at"> & { key_id: string | null }): Promise<Handoff> {
+  // `session_id`: started from a customer's device (a client session) rather than the app's server.
+  async createHandoff(h: Omit<Handoff, "status" | "created_at" | "resolved_at"> & { key_id: string | null; session_id?: string | null }): Promise<Handoff> {
     const r = await this.one(
-      `INSERT INTO financial_products.handoffs (id, app_id, key_id, product_id, action, consumer_ref, sandbox, status, redirect_url)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'started', $8) RETURNING *`,
-      [h.id, h.app_id, h.key_id, h.product_id, h.action, h.consumer_ref, h.sandbox, h.redirect_url],
+      `INSERT INTO financial_products.handoffs (id, app_id, key_id, product_id, action, consumer_ref, sandbox, status, redirect_url, session_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'started', $8, $9) RETURNING *`,
+      [h.id, h.app_id, h.key_id, h.product_id, h.action, h.consumer_ref, h.sandbox, h.redirect_url, h.session_id ?? null],
     );
     return toHandoff(r!);
   }
@@ -2848,10 +2866,11 @@ export class Store {
   }
 
   // Resolves a hand-off that is still open; undefined if it was already resolved.
-  async resolveHandoff(id: string, status: "completed" | "failed"): Promise<Handoff | undefined> {
+  // `by`: who said how it ended ('firm_member:<user>', 'developer:<user>', 'app_key:<key>'), for the customers' trail.
+  async resolveHandoff(id: string, status: "completed" | "failed", by: string): Promise<Handoff | undefined> {
     const r = await this.one(
-      "UPDATE financial_products.handoffs SET status = $2, resolved_at = now() WHERE id::text = $1 AND status = 'started' RETURNING *",
-      [id, status],
+      "UPDATE financial_products.handoffs SET status = $2, resolved_at = now(), resolved_by = $3 WHERE id::text = $1 AND status = 'started' RETURNING *",
+      [id, status, by],
     );
     return r && toHandoff(r);
   }

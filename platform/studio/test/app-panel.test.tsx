@@ -541,25 +541,30 @@ describe("live tabs", () => {
     let hidden = false;
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
 
+    // The Activity tab's customer events (components/customer-trail.tsx) are read with the tab, every time it is.
+    const panel = () => urls.filter((u) => u.startsWith(`/api/apps/${APP}/`));
+    const trail = () => urls.filter((u) => u.startsWith("/api/customers?"));
     const { rerender, container } = render(<views.AppInfoTab appId={APP} tab="activity" active={false} />);
     await act(async () => undefined);
     expect(urls).toEqual([]);
     rerender(<views.AppInfoTab appId={APP} tab="activity" active />);
     await act(async () => undefined);
-    expect(urls).toEqual([`/api/apps/${APP}/panel?tab=activity`]);
+    expect(panel()).toEqual([`/api/apps/${APP}/panel?tab=activity`]);
+    expect(trail()).toEqual([`/api/customers?view=events&app_id=${APP}`]);
     expect(container.querySelector("[data-updated]")?.textContent).toBe("Updated 0s ago");
     await act(async () => void vi.advanceTimersByTime(30_000));
-    expect(urls).toHaveLength(2);
+    expect(panel()).toHaveLength(2);
     hidden = true;
     await act(async () => void vi.advanceTimersByTime(60_000));
-    expect(urls).toHaveLength(2);
+    expect(panel()).toHaveLength(2);
     hidden = false;
     await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
-    expect(urls).toHaveLength(3);
+    expect(panel()).toHaveLength(3);
     rerender(<views.AppInfoTab appId={APP} tab="activity" active={false} />);
     await act(async () => void vi.advanceTimersByTime(90_000));
-    expect(urls).toHaveLength(3);
-    expect(urls.every((u) => u.startsWith(`/api/apps/${APP}/`))).toBe(true);
+    expect(panel()).toHaveLength(3);
+    expect(trail().length).toBe(3);
+    expect(urls.every((u) => u.startsWith(`/api/apps/${APP}/`) || u.startsWith("/api/customers?"))).toBe(true);
   });
 
   it("says when it was last read", () => {

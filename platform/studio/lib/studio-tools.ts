@@ -371,6 +371,33 @@ export const STUDIO_TOOLS = {
     .strict(),
   list_service_type_requests: z.object({ status: z.enum(["requested", "defined", "declined"]).optional() }).strict(),
   get_app_customers: z.object({ app_id: id }).strict(),
+  // The customers' audit trail (lib/customers.ts): an app's or a product's customers, one customer, and what happened
+  // to them. Read-only; Mynt decides who sees references and who sees pseudonyms only.
+  list_customers: z
+    .object({
+      app_id: id.optional(),
+      product_id: id.optional(),
+      environment: z.enum(["all", "live", "sandbox"]).optional(),
+      from: auditDate.optional(),
+      to: auditDate.optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+    })
+    .strict(),
+  list_customer_activity: z
+    .object({
+      app_id: id.optional(),
+      product_id: id.optional(),
+      customer: z.string().trim().min(1).max(100).optional(),
+      customer_ref: z.string().trim().min(1).max(100).optional(),
+      environment: z.enum(["all", "live", "sandbox"]).optional(),
+      from: auditDate.optional(),
+      to: auditDate.optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+    })
+    .strict(),
+  get_customer: z
+    .object({ app_id: id.optional(), product_id: id.optional(), customer: z.string().trim().min(1).max(100).optional(), customer_ref: z.string().trim().min(1).max(100).optional() })
+    .strict(),
   set_app_target_segments: z.object({ app_id: id, segments: z.array(z.object({ product_id: id, segment_id: id }).strict()).max(100) }).strict(),
   // Risk registers: an app's (its Security & risk tab) and a financial product's (its Risk tab). Add risk and
   // Review risk are labelled buttons opening a sheet; Mynt decides who keeps which register (can_manage).
