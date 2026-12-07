@@ -222,6 +222,11 @@
           ]
         },
         {
+          "slug": "concepts/entities",
+          "title": "Legal entities: documents & secretarial",
+          "sources": [{ "file": "docs/reference/entities.md", "heading": "Legal entities: documents and secretarial obligations" }]
+        },
+        {
           "slug": "concepts/platform-admin",
           "title": "Platform admin",
           "sources": [
