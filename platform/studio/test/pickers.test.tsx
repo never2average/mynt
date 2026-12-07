@@ -68,3 +68,26 @@ describe("Link entity", () => {
     expect(JSON.parse(String(post[1]!.body))).toEqual({ entity_id: OTHER });
   });
 });
+
+describe("Add a service in testing", () => {
+  it("picks one of the workspace's own services in Staging from a searchable list, never by pasting its id", async () => {
+    const { AddTestingSheet } = await import("@/components/marketplace-view");
+    const OWN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const services = [
+      { id: "s1", name: "Cash-flow score", stage: "staging", offering_id: OWN, service_type: { key: "cash_flow", name: "Cash-flow score", region: "US" } },
+      { id: "s2", name: "Listed already", stage: "production", offering_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", service_type: { key: "kyc", name: "KYC", region: "US" } },
+      { id: "s3", name: "Not offered yet", stage: "staging", offering_id: null, service_type: { key: "x", name: "X", region: "US" } },
+    ];
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ supported: true, services }), { status: 200 }));
+    const went: string[] = [];
+    render(<AddTestingSheet open onClose={() => undefined} appId="app-1" navigate={(h) => void went.push(h)} fetcher={fetcher as unknown as typeof fetch} />);
+    expect(fetcher.mock.calls[0]).toBeDefined();
+    await waitFor(() => expect(options().map((o) => o[0])).toEqual([OWN]));
+    expect(document.querySelector("[data-field=id]")).toBeNull(); // no id field for your own
+    await submitDrawer();
+    expect(fieldError("offering")).toBe("Choose one of your services in testing.");
+    await pick(OWN);
+    await submitDrawer();
+    await waitFor(() => expect(went).toEqual([`/marketplace?app=app-1&offering=${OWN}`]));
+  });
+});

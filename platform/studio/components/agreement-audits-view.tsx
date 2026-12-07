@@ -11,8 +11,11 @@
 // always in words, never colour alone. The views are server-renderable for the tests.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Download, FilePlus2, Search } from "lucide-react"
+import { z } from "zod"
 
 import { DateRangeFilter, FiltersPopover, picksOf, type Facet } from "@/components/filter-controls"
+import { EmptyState, NO_RESULTS } from "@/components/admin-kit"
+import { FormDrawer, SelectField, send, TextareaField, TextField } from "@/components/form-drawer"
 import { downloadCsv } from "@/components/licences-view"
 import { ListPager, TOOLBAR_ROW, TOOLBAR_SEARCH, usePaged } from "@/components/list-layout"
 import { StatusDot, type DotTone } from "@/components/promotion-view"
@@ -186,9 +189,22 @@ export function AgreementAuditsView({
             ) : (
               <TableRow>
                 <TableCell colSpan={7} className="py-10 text-center text-muted-foreground">
-                  {list.audits.length
-                    ? "No agreement audits match these filters."
-                    : "No agreement audits yet. They appear here once a licence provider adds an audit requirement to a program agreement and its first audit is due."}
+                  {list.audits.length ? (
+                    NO_RESULTS
+                  ) : addable && onAddRequirement ? (
+                    <EmptyState
+                      title="Add your first audit requirement"
+                      body="Each requirement is an oversight audit your firm runs on an app under its program agreement; its audits appear here as they fall due."
+                      action={
+                        <Button onClick={onAddRequirement} data-empty-cta>
+                          <FilePlus2 />
+                          Add audit requirement
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    "No agreement audits yet. They appear here once a licence provider adds an audit requirement to a program agreement and its first audit is due."
+                  )}
                 </TableCell>
               </TableRow>
             )}
@@ -627,114 +643,21 @@ export function AgreementAuditSheet({
 
 export type RequirementInput = { agreement_id: string; name: string; kind: string; cadence: string; first_due?: string; description?: string; evidence_required?: string }
 
-export function AddRequirementView({ agreements, busy = false, error = null, result = null, onSubmit }: { agreements: AgreementOption[]; busy?: boolean; error?: string | null; result?: string | null; onSubmit: (r: RequirementInput) => void }) {
-  const offered = agreements.filter((a) => a.canAddRequirements)
-  const [agreement, setAgreement] = useState(offered[0]?.id ?? "")
-  const [name, setName] = useState("")
-  const [kind, setKind] = useState("compliance_review")
-  const [cadence, setCadence] = useState("annual")
-  const [firstDue, setFirstDue] = useState("")
-  const [description, setDescription] = useState("")
-  const [evidence, setEvidence] = useState("")
-  if (!offered.length)
-    return (
-      <p className="text-sm text-muted-foreground" data-no-agreements>
-        No program agreement with your firm can take an audit requirement right now. They can from the moment an app proposes one until it ends.
-      </p>
-    )
-  const onChange = cadence === "on_change"
-  const valid = Boolean(agreement) && name.trim().length >= 3 && (onChange || Boolean(firstDue))
-  return (
-    <form
-      className="flex flex-col gap-3"
-      data-add-requirement-form
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!valid || busy) return
-        onSubmit({
-          agreement_id: agreement,
-          name: name.trim(),
-          kind,
-          cadence,
-          ...(!onChange && firstDue ? { first_due: firstDue } : {}),
-          ...(description.trim() ? { description: description.trim() } : {}),
-          ...(evidence.trim() ? { evidence_required: evidence.trim() } : {}),
-        })
-      }}
-    >
-      <label className="flex flex-col gap-1 text-sm">
-        Agreement
-        <select className={field} value={agreement} onChange={(e) => setAgreement(e.target.value)} data-requirement-agreement>
-          {offered.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Name
-        <input className={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="e.g. Annual compliance review" data-requirement-name />
-      </label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="flex flex-col gap-1 text-sm">
-          Kind
-          <select className={field} value={kind} onChange={(e) => setKind(e.target.value)} data-requirement-kind>
-            {AUDIT_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {kindText(k)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Cadence
-          <select className={field} value={cadence} onChange={(e) => setCadence(e.target.value)} data-requirement-cadence>
-            {CADENCES.map((c) => (
-              <option key={c} value={c}>
-                {cadenceText(c)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {onChange ? (
-        <p className="text-sm text-muted-foreground">Each audit opens when the app&apos;s builds change its verified source, or when you open one by hand, and is due 30 days later.</p>
-      ) : (
-        <label className="flex flex-col gap-1 text-sm">
-          First due
-          <input className={field} type="date" value={firstDue} onChange={(e) => setFirstDue(e.target.value)} data-requirement-first-due />
-        </label>
-      )}
-      <label className="flex flex-col gap-1 text-sm">
-        What it covers (optional)
-        <textarea className={`${field} min-h-16`} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} data-requirement-description />
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Evidence you need (optional)
-        <textarea className={`${field} min-h-16`} value={evidence} onChange={(e) => setEvidence(e.target.value)} maxLength={4000} data-requirement-evidence />
-      </label>
-      {result === null && (
-        <div>
-          <Button type="submit" disabled={busy || !valid} data-add-requirement-submit>
-            {busy ? "Adding…" : "Add audit requirement"}
-          </Button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive" data-requirement-error>
-          {error}
-        </p>
-      )}
-      {result && (
-        <p role="status" className="text-sm font-medium" data-requirement-result>
-          {result}
-        </p>
-      )}
-    </form>
-  )
-}
+const requirementSchema = z
+  .object({
+    agreement: z.string().min(1, "Choose the program agreement."),
+    name: z.string().trim().min(3, "Name it, in 3 characters or more.").max(200, "200 characters at most."),
+    kind: z.string().min(1, "Choose what kind of audit it is."),
+    cadence: z.string().min(1, "Choose how often it runs."),
+    firstDue: z.string(),
+    description: z.string().trim().max(4000, "4,000 characters at most."),
+    evidence: z.string().trim().max(4000, "4,000 characters at most."),
+  })
+  .superRefine((v, ctx) => {
+    if (v.cadence !== "on_change" && !v.firstDue) ctx.addIssue({ code: "custom", path: ["firstDue"], message: "Give the date the first audit is due." })
+  })
 
+/** Add audit requirement: an oversight audit a licence provider runs on an app under its program agreement. */
 export function AddRequirementSheet({
   agreements,
   open,
@@ -748,37 +671,55 @@ export function AddRequirementSheet({
   onDone: () => void
   fetcher?: typeof fetch
 }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<string | null>(null)
-  const [round, setRound] = useState(0)
-  useEffect(() => {
-    if (!open) return
-    setError(null)
-    setResult(null)
-    setRound((r) => r + 1)
-  }, [open])
-  const submit = async (r: RequirementInput) => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    const res = await post("/api/agreement-audits", r, fetcher)
-    setBusy(false)
-    if (!res.ok) return setError(res.message)
-    setResult(res.message)
-    onDone()
-  }
+  if (!open) return null
+  const offered = agreements.filter((a) => a.canAddRequirements)
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-add-requirement-sheet>
-        <SheetHeader>
-          <SheetTitle>Add audit requirement</SheetTitle>
-          <SheetDescription>An oversight audit your firm runs on an app under its program agreement. Mynt opens each audit when it&apos;s due, once the agreement is signed. Recorded in the audit trail.</SheetDescription>
-        </SheetHeader>
-        <div className="px-4 pb-6">
-          <AddRequirementView key={round} agreements={agreements} busy={busy} error={error} result={result} onSubmit={(r) => void submit(r)} />
-        </div>
-      </SheetContent>
-    </Sheet>
+    <FormDrawer
+      id="add-requirement"
+      title="Add audit requirement"
+      description="An oversight audit your firm runs on an app under its program agreement. Mynt opens each audit when it's due, once the agreement is signed. Recorded in the audit trail."
+      thing="Audit requirement"
+      schema={requirementSchema}
+      defaultValues={{ agreement: offered[0]?.id ?? "", name: "", kind: "compliance_review", cadence: "annual", firstDue: "", description: "", evidence: "" }}
+      fields={{ agreement_id: "agreement", first_due: "firstDue", evidence_required: "evidence" }}
+      intro={
+        offered.length ? null : (
+          <p className="text-sm text-muted-foreground" data-no-agreements>
+            No program agreement with your firm can take an audit requirement right now. They can from the moment an app proposes one until it ends.
+          </p>
+        )
+      }
+      onSubmit={(v) => {
+        const onChange = v.cadence === "on_change"
+        const body: RequirementInput = {
+          agreement_id: v.agreement,
+          name: v.name,
+          kind: v.kind,
+          cadence: v.cadence,
+          ...(!onChange && v.firstDue ? { first_due: v.firstDue } : {}),
+          ...(v.description ? { description: v.description } : {}),
+          ...(v.evidence ? { evidence_required: v.evidence } : {}),
+        }
+        return send("/api/agreement-audits", body, { fetcher })
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      {(form) => (
+        <>
+          <SelectField name="agreement" label="Agreement" placeholder="Choose an agreement" options={offered.map((a) => ({ value: a.id, label: a.label }))} />
+          <TextField name="name" label="Name" description="For example, Annual compliance review" maxLength={200} />
+          <SelectField name="kind" label="Kind" options={AUDIT_KINDS.map((k) => ({ value: k, label: kindText(k) }))} />
+          <SelectField name="cadence" label="Cadence" options={CADENCES.map((c) => ({ value: c, label: cadenceText(c) }))} />
+          {form.watch("cadence") === "on_change" ? (
+            <p className="-mt-2 text-sm text-muted-foreground">Each audit opens when the app&apos;s builds change its verified source, or when you open one by hand, and is due 30 days later.</p>
+          ) : (
+            <TextField name="firstDue" label="First due" type="date" />
+          )}
+          <TextareaField name="description" label="What it covers" optional maxLength={4000} />
+          <TextareaField name="evidence" label="Evidence you need" optional maxLength={4000} />
+        </>
+      )}
+    </FormDrawer>
   )
 }

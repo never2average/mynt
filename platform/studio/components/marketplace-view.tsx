@@ -7,10 +7,13 @@
 // A row opens its details in a side peek: a card of the key facts on top, then tabs (Overview, Standard terms,
 // Pricing, Prerequisites, Conformance, Regions), each a table, and a labelled Subscribe button opening the Subscribe
 // sheet (components/marketplace-subscribe-sheet.tsx). Server-renderable for the tests.
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { z } from "zod"
 import { Download, ExternalLink, FileCheck2, FlaskConical, Search, Upload } from "lucide-react"
 
-import { AdminSheet, Field, fieldClass } from "@/components/admin-kit"
+import { FormDrawer, RadioField, TextField, type Option } from "@/components/form-drawer"
+import { PickerField } from "@/components/search-picker"
+import { useWorkspace } from "@/components/workspace-context"
 import { FiltersPopover, picksOf, type Facet } from "@/components/filter-controls"
 import { downloadCsv } from "@/components/licences-view"
 import { ListPager, TOOLBAR_ROW, TOOLBAR_SEARCH, usePaged } from "@/components/list-layout"
@@ -38,6 +41,9 @@ import {
   type MarketplaceFilters,
   type Offering,
 } from "@/lib/marketplace"
+
+import { servicesFrom } from "@/lib/services"
+import { withWorkspace } from "@/lib/workspaces"
 
 export const MARKETPLACE_IMPORT_NOTE = "Service providers list their own services on Mynt; there's nothing to import here."
 
@@ -96,10 +102,6 @@ export function MarketplaceView({
           <Input value={f.query} onChange={(e) => set({ query: e.target.value })} placeholder="Search provider, service, category, region or pricing" className="pl-8" aria-label="Search the marketplace" />
         </div>
         <FiltersPopover facets={facets} onClear={() => set({ region: [], category: [], service: [] })} />
-        <Button variant="outline" onClick={() => setAdding(true)} data-add-testing>
-          <FlaskConical />
-          Add a service in testing
-        </Button>
         <Button variant="outline" disabled title={MARKETPLACE_IMPORT_NOTE} aria-description={MARKETPLACE_IMPORT_NOTE} data-import>
           <Upload />
           Import
@@ -107,6 +109,10 @@ export function MarketplaceView({
         <Button variant="outline" onClick={() => downloadCsv("marketplace.csv", marketplaceCsv(shown))} disabled={!shown.length} data-export>
           <Download />
           Export CSV
+        </Button>
+        <Button onClick={() => setAdding(true)} data-add-testing>
+          <FlaskConical />
+          Add a service in testing
         </Button>
       </div>
       <div className="min-h-64 flex-1 overflow-auto rounded-lg border" data-table-view>
@@ -275,38 +281,83 @@ export function peekRows(o: Offering, tab: PeekTab): Pair[] {
   }
 }
 
-/** Add a service in testing: its builder gives the offering id; the Marketplace then shows it, marked, to subscribe to in the sandbox. */
-export function AddTestingSheet({ open, onClose, appId = null, navigate }: { open: boolean; onClose: () => void; appId?: string | null; navigate?: (href: string) => void }) {
-  const [text, setText] = useState("")
-  const id = offeringIdOf(text)
+const testingSchema = z
+  .object({ whose: z.enum(["yours", "other"]), offering: z.string(), id: z.string().trim() })
+  .superRefine((v, ctx) => {
+    if (v.whose === "yours" && !v.offering) ctx.addIssue({ code: "custom", path: ["offering"], message: "Choose one of your services in testing." })
+    if (v.whose === "other" && !offeringIdOf(v.id)) ctx.addIssue({ code: "custom", path: ["id"], message: v.id ? "That isn't an offering id. It looks like 1b4e28ba-2fa1-41d2-883f-0016d3cca427." : "Paste the offering id its builder gave you." })
+  })
+
+/** The workspace's own services in Staging that have an offering: the ones a builder tests from their other apps. */
+function useOwnTesting(fetcher?: typeof fetch): { options: Option[] | null; why: string | null } {
+  const { selected } = useWorkspace()
+  const [state, setState] = useState<{ options: Option[] | null; why: string | null }>({ options: null, why: null })
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      const res = await (fetcher ?? fetch)(withWorkspace("/api/services", selected), { cache: "no-store" }).catch(() => null)
+      const body = (await res?.json().catch(() => null)) as { supported?: boolean; services?: unknown; unavailable?: string } | null
+      if (!live) return
+      if (!res?.ok || !body) return setState({ options: [], why: "Mynt didn't list your services just now." })
+      if (body.supported === false) return setState({ options: [], why: "Services come with Mynt's next update." })
+      const options = servicesFrom(body.services)
+        .filter((s) => s.stage === "staging" && s.offeringId && !s.archived)
+        .map((s) => ({ value: s.offeringId!, label: s.name, description: `${s.typeName} · ${s.region}` }))
+      setState({ options, why: body.unavailable ?? null })
+    })()
+    return () => {
+      live = false
+    }
+  }, [fetcher, selected])
+  return state
+}
+
+/** Add a service in testing: one of the workspace's own services in Staging, from a searchable list; or, for another
+ * builder's (Mynt never lists those), the offering id they gave. The Marketplace then shows it, marked, to subscribe
+ * to in the sandbox. */
+export function AddTestingSheet({ open, ...rest }: { open: boolean; onClose: () => void; appId?: string | null; navigate?: (href: string) => void; fetcher?: typeof fetch }) {
+  return open ? <AddTestingDrawer {...rest} /> : null
+}
+
+function AddTestingDrawer({ onClose, appId = null, navigate, fetcher }: { onClose: () => void; appId?: string | null; navigate?: (href: string) => void; fetcher?: typeof fetch }) {
+  const own = useOwnTesting(fetcher)
+  const go = navigate ?? ((href: string) => window.location.assign(href))
   return (
-    <AdminSheet
+    <FormDrawer
       id="add-testing"
-      open={open}
-      onClose={onClose}
       title="Add a service in testing"
-      description="A service still in Staging isn't listed here. Its builder gives you its offering id; with it you can subscribe and call the service in the sandbox only. Once they move it to Production it is listed, and your subscription carries over."
-      error={text.trim() && !id ? "That isn't an offering id. It looks like 1b4e28ba-2fa1-41d2-883f-0016d3cca427." : null}
+      submitLabel="Show this service"
+      description="A service still in Staging isn't listed here. Pick one of yours, or use the offering id another builder gave you: you can subscribe and call it in the sandbox only. Once it moves to Production it is listed, and your subscription carries over."
+      thing="Service in testing"
+      done="added"
+      schema={testingSchema}
+      defaultValues={{ whose: "yours", offering: "", id: "" }}
+      onSubmit={async (v) => {
+        const id = v.whose === "yours" ? v.offering : offeringIdOf(v.id)!
+        // After the drawer has closed (nothing unsaved is left to warn about), the Marketplace opens with it.
+        setTimeout(() => go(testingHref(id, appId)), 50)
+        return { ok: true }
+      }}
+      onClose={onClose}
     >
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!id) return
-          ;(navigate ?? ((href: string) => window.location.assign(href)))(testingHref(id, appId))
-        }}
-      >
-        <Field label="Offering id">
-          <input className={fieldClass} value={text} onChange={(e) => setText(e.target.value)} placeholder="The id the service's builder gave you" aria-label="Offering id" data-testing-id />
-        </Field>
-        <div>
-          <Button type="submit" disabled={!id} data-testing-show>
-            <FlaskConical />
-            Show this service
-          </Button>
-        </div>
-      </form>
-    </AdminSheet>
+      {(form) => (
+        <>
+          <RadioField
+            name="whose"
+            label="Whose service"
+            options={[
+              { value: "yours", label: "One of your services", description: "Built in this workspace and in Staging" },
+              { value: "other", label: "Another builder's", description: "Mynt never lists these: its builder gives you its offering id" },
+            ]}
+          />
+          {form.watch("whose") === "yours" ? (
+            <PickerField name="offering" label="Service" options={own.options ?? []} loading={own.options === null} unavailable={own.why && !own.options?.length ? own.why : null} empty="None of your services is in Staging with an offering yet." searchLabel="Search your services in testing" />
+          ) : (
+            <TextField name="id" label="Offering id" description="The id the service's builder gave you" maxLength={64} />
+          )}
+        </>
+      )}
+    </FormDrawer>
   )
 }
 
