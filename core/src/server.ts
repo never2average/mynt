@@ -13,6 +13,7 @@ import {
 import { attributionFor, offersFor, registerGtmTools } from "./gtm.js";
 import { registerAdminTools, type AdminContext } from "./admin.js";
 import { registerCodingAgentAdminTools, registerCodingAgentTools } from "./builds.js";
+import { AppWorkspaces, registerAppWorkspaceTools } from "./app-workspaces.js";
 import { registerAppKindTools } from "./app-kinds.js";
 import { registerAppIdeaAdminTools, registerAppIdeaTools } from "./app-ideas.js";
 import { registerProductIdeaAdminTools, registerProductIdeaTools } from "./product-ideas.js";
@@ -266,6 +267,9 @@ export function createServer(store: Store, user: User | null = null, ctx: AdminC
   if (user && has("admin")) registerRiskModelTools(server, store, user);
   if (ctx.covenants && user && has("license_provider")) registerCovenantTools(server, store, user, ctx.covenants);
   if (has("developer") && ctx.builds) registerCodingAgentTools(server, store, user!, ctx.builds, ctx.identity ?? null);
+  // The builder chat's long-running workspaces, on a Mynt that has them (app-workspaces.ts).
+  const appWorkspaces = ctx.appWorkspaces ?? (ctx.builds?.workspaces instanceof AppWorkspaces ? ctx.builds.workspaces : null);
+  if (has("developer") && appWorkspaces) registerAppWorkspaceTools(server, store, user!, appWorkspaces);
   // Starting points for common finance apps, for start_build's kind (app-kinds.ts).
   if (has("developer") && ctx.builds) registerAppKindTools(server);
   // Specific app ideas on those kinds, kept in Postgres by admins (app-ideas.ts).
