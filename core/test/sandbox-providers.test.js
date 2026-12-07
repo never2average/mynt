@@ -117,3 +117,38 @@ test("Freestyle sandboxes: set up as `user` with the env, run as it, detached co
   await sb.stop("vm-1");
   assert.deepEqual(fs.calls.at(-1), ["delete", "vm-1"]);
 });
+
+test("Freestyle machines for app workspaces: no lifetime but the host's backstops, paused and resumed, metered by the time they ran", async () => {
+  const { FreestyleProvider } = await import("../dist/freestyle.js");
+  const { sandboxGone } = await import("../dist/sandbox-host.js");
+  const asked = [];
+  const created = Date.now() - 10 * 3600_000; // made ten hours ago, ran one
+  const fetch = async (url, init) => {
+    const path = url.replace("https://api.freestyle.test/v5", "");
+    asked.push([init.method, path, init.body ? JSON.parse(init.body) : null]);
+    if (init.method === "GET" && path === "/vms/vm-gone") return new Response(JSON.stringify({ code: "NOT_FOUND", message: "not found: vm vm-gone" }), { status: 404 });
+    if (init.method === "GET") return new Response(JSON.stringify({ id: "vm-1", state: "paused", totalRunSeconds: 3600, createdAt: new Date(created).toISOString() }));
+    if (init.method === "POST" && path === "/vms") return new Response(JSON.stringify({ id: "vm-1" }));
+    if (path.endsWith("/exec-await")) return new Response(JSON.stringify({ statusCode: 0, stdout: "v22.11.0\n", stderr: "" }));
+    return new Response("{}");
+  };
+  const fs = new FreestyleProvider("fs-key", { fetch, base: "https://api.freestyle.test/v5" });
+  const sb = new FreestyleSandboxes(fs, { usdPerHour: 0.3 });
+  await sb.createSandbox({ name: "mynt-ws-app", labels: { mynt_role: "workspace" }, env: {}, maxRunSeconds: 43200, idleDeleteSeconds: 90000 });
+  const body = asked.find(([m, p]) => m === "POST" && p === "/vms")[2];
+  assert.equal(body.ttlSeconds, undefined, "no fixed lifetime: Freestyle's ttl counts paused time too");
+  assert.equal(body.maxRunSeconds, 43200);
+  assert.equal(body.autoDeleteSeconds, 90000);
+  await sb.pause("vm-1");
+  await sb.resume("vm-1");
+  assert.deepEqual(asked.filter(([m, p]) => m === "POST" && /\/(pause|start)$/.test(p)).map(([, p]) => p), ["/vms/vm-1/pause", "/vms/vm-1/start"]);
+  assert.equal((await sb.getSandbox("vm-1")).state, "archived", "paused reads as archived");
+  // A workspace pays for the hour it ran; everything else is never under-counted (ten hours since it was made).
+  assert.equal(Math.round((await sb.costDollars("vm-1", { runningOnly: true })) * 100) / 100, 0.3);
+  assert.equal(Math.round(await sb.costDollars("vm-1")), 3);
+  // A machine Freestyle no longer has is told apart from a passing error.
+  const gone = await sb.getSandbox("vm-gone").catch((e) => e);
+  assert.equal(sandboxGone(gone), true);
+  assert.equal(sandboxGone(Object.assign(new Error("Freestyle POST /vms/x/exec-await: 503"), { status: 503 })), false);
+  assert.equal(sandboxGone(new Error("something not found in the log")), false);
+});

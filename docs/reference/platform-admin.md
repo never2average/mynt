@@ -767,6 +767,8 @@ The settings that aren't secrets (`core/src/platform-settings.ts`), one row each
 | `IMAGE_STORE_REGION` | `us-east-1` | A region name: lower-case letters, digits and dashes |
 | `IMAGE_MAX_MB` | 2048 | A whole number from 16 to 5000 |
 | `IMAGE_KEEP_DAYS` | 14 | A whole number from 1 to 365 |
+| `WORKSPACE_IDLE_PAUSE_MINUTES` | 10 | A whole number from 1 to 240 |
+| `WORKSPACE_IDLE_DELETE_HOURS` | 24 | A whole number from 1 to 720 |
 | `ENTITY_DOCS_BUCKET` | Not set | A bucket name: 3 to 63 lower-case letters, digits, dots and dashes |
 | `ENTITY_DOCS_MAX_MB` | 25 | A whole number from 1 to 200 |
 | `ENTITY_DOCS_TYPES` | `pdf,png,jpg,jpeg,docx,xlsx,csv,txt` | Extensions separated by commas, from those eight |

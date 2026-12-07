@@ -250,6 +250,17 @@ export interface Build {
   continued_from: string | null;
   base_branch: string | null;
   base_commit: string | null;
+  // Shipped from an app's workspace (app-workspaces.ts): the conversation it shipped from. Its sandbox is the app's
+  // long-running workspace, which outlives the build: the build never stops it, and its machine time is the
+  // workspace's (metered there), not the build's.
+  workspace_conversation_id: string | null;
+}
+
+// What builds need of app workspaces (app-workspaces.ts): their turns' proxy tokens, and what they've spent this month.
+export interface BuildWorkspaceHooks {
+  agentRun(token: string): Promise<AgentRun | null>;
+  monthSpend(developerId: string): Promise<number>;
+  workspaceMonthSpend(workspaceId: string): Promise<number>;
 }
 
 // Apps' repositories and the managed repositories' names (exported so other services' tests build the same tables).
@@ -343,6 +354,8 @@ const TABLES = `
   -- What produced each check (tool, version, command, bar, when), kept when the checks ended: with readiness, the
   -- build's pipeline record can be written again later, for its production code review (pipeline-evidence.ts).
   ALTER TABLE financial_products.build_runs ADD COLUMN IF NOT EXISTS pipeline_runs jsonb;
+  -- A build shipped from an app's workspace: the conversation it shipped from (its sandbox is the workspace's).
+  ALTER TABLE financial_products.build_runs ADD COLUMN IF NOT EXISTS workspace_conversation_id uuid;
   CREATE TABLE IF NOT EXISTS financial_products.build_events (
     id uuid PRIMARY KEY,
     build_id uuid NOT NULL REFERENCES financial_products.build_runs(id),
@@ -419,7 +432,10 @@ const toBuild = ({ agent_token_hash: _, audit_token_hash: __, ...r }: Row): Buil
   solana_toolchain: (r.solana_toolchain as ToolchainRecord | null) ?? null,
   activity_offset: Number(r.activity_offset ?? 0),
   kind: (r.kind as string | null) ?? null,
+  workspace_conversation_id: (r.workspace_conversation_id as string | null) ?? null,
 });
+// The build's own coding sandbox, which it may stop and whose machine time is its own: not a workspace's.
+const ownSandbox = (b: Pick<Build, "sandbox_id" | "workspace_conversation_id">) => (b.workspace_conversation_id ? null : b.sandbox_id);
 
 // What builds need of Mynt's Solana programs (src/solana/): the addresses reserved for an app, so the agent
 // declares them, and a place for the programs Mynt itself built while verifying.
@@ -585,7 +601,7 @@ export class BuildService {
 
   // The build has just ended: its sandboxes' totals now are the baseline its later time counts from.
   private async baselineSandboxes(id: string) {
-    const b = (await this.db.query("SELECT app_id::text AS app_id, sandbox_id, verify_sandbox_id FROM financial_products.build_runs WHERE id = $1", [id])).rows[0] as Row | undefined;
+    const b = (await this.db.query("SELECT app_id::text AS app_id, CASE WHEN workspace_conversation_id IS NULL THEN sandbox_id END AS sandbox_id, verify_sandbox_id FROM financial_products.build_runs WHERE id = $1", [id])).rows[0] as Row | undefined;
     if (!b?.app_id) return;
     for (const sid of [b.sandbox_id, b.verify_sandbox_id]) if (sid) await this.sampleSandbox(sid as string, b.app_id as string).catch(() => undefined);
   }
@@ -596,7 +612,7 @@ export class BuildService {
     await this.usage.start("sandbox");
     const rows = (
       await this.db.query(
-        `SELECT app_id::text AS app_id, sandbox_id, verify_sandbox_id, box_sandbox_id, finished_at FROM financial_products.build_runs
+        `SELECT app_id::text AS app_id, CASE WHEN workspace_conversation_id IS NULL THEN sandbox_id END AS sandbox_id, verify_sandbox_id, box_sandbox_id, finished_at FROM financial_products.build_runs
          WHERE app_id IS NOT NULL AND ((status = ANY($1) AND finished_at > now() - make_interval(secs => $2)) OR (box_sandbox_id IS NOT NULL AND box_until > now() - interval '1 hour'))`,
         [TERMINAL, this.config.ttlSeconds + 3600],
       )
@@ -628,12 +644,16 @@ export class BuildService {
   // The run a live agent token belongs to, for the proxy's meter. The coding agent (with whatever it starts)
   // spends against the build's cap; Mynt's auditor against its own budget, on its own model.
   meter: AgentMeter | null = null;
+  // App workspaces, once they're open (app-workspaces.ts): their turns' tokens and spend.
+  workspaces: BuildWorkspaceHooks | null = null;
   async agentRun(token: string): Promise<AgentRun | null> {
     const h = hashToken(token);
     const r = await this.one("SELECT id, cap_usd FROM financial_products.build_runs WHERE agent_token_hash = $1 AND status <> ALL($2)", [h, TERMINAL]);
     if (r) return { key: `build:${r.id}`, capUsd: Number(r.cap_usd) };
     const a = await this.one("SELECT id FROM financial_products.build_runs WHERE audit_token_hash = $1 AND status <> ALL($2)", [h, TERMINAL]);
-    return a ? { key: `audit:${a.id}`, capUsd: this.config.audit.capUsd, model: this.config.audit.model } : null;
+    if (a) return { key: `audit:${a.id}`, capUsd: this.config.audit.capUsd, model: this.config.audit.model };
+    // A turn in an app's workspace (app-workspaces.ts).
+    return this.workspaces ? this.workspaces.agentRun(token) : null;
   }
 
   // Mynt's auditor: its own token (the coding agent's is retired), budget and model.
@@ -758,7 +778,7 @@ export class BuildService {
        WHERE a.workspace_id = $1 AND b.created_at >= date_trunc('month', now())`,
       [workspaceId, TERMINAL],
     );
-    return Number(r?.s ?? 0);
+    return Number(r?.s ?? 0) + (this.workspaces ? await this.workspaces.workspaceMonthSpend(workspaceId) : 0);
   }
 
   // Someone leaving a workspace: their running builds of its apps stop, and sandboxes they reopened close.
@@ -877,7 +897,8 @@ export class BuildService {
       "SELECT COALESCE(SUM(cost_usd), 0) AS s FROM financial_products.build_runs WHERE developer_id = $1 AND created_at >= date_trunc('month', now())",
       [developerId],
     );
-    return Number(r?.s ?? 0);
+    // With what the developer's turns in app workspaces have spent (a running turn counts at its cap).
+    return Number(r?.s ?? 0) + (this.workspaces ? await this.workspaces.monthSpend(developerId) : 0);
   }
 
   // A developer's connection waits for an admin's approval (repo-approvals.ts), unless it's one of Mynt's managed
@@ -1017,6 +1038,20 @@ export class BuildService {
     if (stored.managed && stored.repository === created.repository) await this.connectRepository(developer.id, stored.repository, created.access, true);
     else if (stored.managed && !(await this.installation(developer.id, stored.repository))) await this.connectManaged(developer.id, stored.repository);
     return stored.repository;
+  }
+
+  // An app workspace's access to the app's repository (app-workspaces.ts), as a build of the app gets it: the app's
+  // repository (Mynt-managed unless the developer chose theirs), checked as approved for this developer, and a
+  // short-lived token to push with. Null when the deployment has no repositories.
+  async repoAccessFor(developer: User, appId: string): Promise<{ repository: string; token: string } | null> {
+    if (!this.repos) return null;
+    const repository = await this.repositoryForApp(developer, appId);
+    if (!repository) return null;
+    if (!(await this.installation(developer.id, repository)))
+      throw new Error(`Repository '${repository}' isn't connected; run connect_repository first`);
+    await this.requireApprovedConnection(developer.id, repository);
+    const { token } = await this.repos.tokenFor(repository, (await this.installation(developer.id, repository))!);
+    return { repository: repository.toLowerCase(), token };
   }
 
   // A teammate deploying a build of the app gets the same approved access to the app's own managed repository its
@@ -1188,6 +1223,39 @@ export class BuildService {
     return { finishing: true, since: iso(claimed.finish_requested_at)! };
   }
 
+  // Ships an app workspace's tree (app-workspaces.ts): the workspace's ship turn has reviewed, checked and committed
+  // the work; Mynt pushes it to the build's own branch and verifies it in a clean sandbox exactly as any build. The
+  // build's sandbox is the workspace's, which the build never stops. Returns the build, verifying (or failed, saying
+  // why).
+  async shipFromWorkspace(
+    developer: User,
+    o: { app_id: string; conversation_id: string; sandbox_id: string; goal: string; repository: string | null; solana?: boolean; cap_usd?: number; push: (branch: string) => Promise<void> },
+  ) {
+    const cap = Math.min(o.cap_usd ?? this.config.capUsd, this.config.capUsd);
+    const id = randomUUID();
+    const branch = o.repository && this.repos ? `mynt/build-${id.slice(0, 8)}` : null;
+    if (o.repository && this.repos) await this.requireApprovedConnection(developer.id, o.repository);
+    await this.db.query(
+      `INSERT INTO financial_products.build_runs (id, developer_id, app_id, goal, repository, status, cap_usd, solana, mode, sandbox_id, sandbox_started_at, branch, workspace_conversation_id, phase_message)
+       VALUES ($1, $2, $3, $4, $5, 'pushing', $6, $7, 'session', $8, now(), $9, $10, 'Shipping from the app workspace')`,
+      [id, developer.id, o.app_id, o.goal, o.repository?.toLowerCase() ?? null, cap, !!o.solana, o.sandbox_id, branch, o.conversation_id],
+    );
+    await this.event(id, "pushing", "Shipping the app workspace's work: Mynt verifies it in a clean sandbox", { conversation_id: o.conversation_id });
+    const b = (await this.get(id))!;
+    try {
+      if (branch) {
+        await o.push(branch);
+        await this.event(id, "pushing", `Pushed the workspace's work to ${branch}`);
+      }
+      await this.startVerification(b);
+    } catch (e) {
+      const error = failureMessage(e);
+      await this.update(id, { status: "failed", error, next_step: "Ship again from the workspace; nothing was verified." });
+      await this.event(id, "failed", error);
+    }
+    return (await this.get(id))!;
+  }
+
   private async deliverFinish(buildId: string, sandbox: string, reason: string) {
     await this.toInbox(sandbox, { finish: true, reason, message: SESSION_FINISH_PROMPT }, "-finish");
     await this.db.query("UPDATE financial_products.build_runs SET finish_delivered_at = now() WHERE id = $1", [buildId]);
@@ -1252,8 +1320,10 @@ export class BuildService {
     this.previewTicks.delete(build.id); // stopped, or over budget (stop is how a build goes over budget)
     // What the agent did last, read before its sandbox goes, briefly: a stuck sandbox mustn't hold up a stop.
     if (AGENT_PHASES.includes(build.status)) await this.collectActivitySafely((await this.get(build.id)) ?? build, { maxChunks: 4, timeoutSeconds: 10, toEnd: true });
-    if (build.sandbox_id && this.sandboxes) {
-      await this.sandboxes.stop(build.sandbox_id).catch(() => {});
+    // A workspace's sandbox outlives the build shipped from it.
+    const own = ownSandbox(build);
+    if (own && this.sandboxes) {
+      await this.sandboxes.stop(own).catch(() => {});
     }
     if (build.verify_sandbox_id && this.sandboxes) await this.sandboxes.stop(build.verify_sandbox_id).catch(() => {});
     await this.update(build.id, { status, error: reason });
@@ -1589,7 +1659,7 @@ export class BuildService {
         // What the agent did up to the failure, read before its sandbox goes.
         if (AGENT_PHASES.includes(current.status)) await this.collectActivitySafely(current, { maxChunks: ACTIVITY_CHUNKS_AT_END, timeoutSeconds: 30, toEnd: true });
         // Don't leave a failed build's machines running until their TTL.
-        for (const id of [current.sandbox_id, current.verify_sandbox_id]) if (id) await this.sandboxes.stop(id).catch(() => {});
+        for (const id of [ownSandbox(current), current.verify_sandbox_id]) if (id) await this.sandboxes.stop(id).catch(() => {});
         const error = failureMessage(e);
         await this.update(build.id, { status: "failed", error });
         await this.event(build.id, "failed", error);
@@ -1599,6 +1669,8 @@ export class BuildService {
 
   private async advance(b: Build) {
     const sandboxes = this.sandboxes!;
+    // Shipped from a workspace: shipFromWorkspace hands it to verification; nothing else drives its agent.
+    if (b.workspace_conversation_id && b.status !== "verifying") return;
     if (b.status === "queued") {
       const env: Record<string, string> = { MYNT_BUILD_ID: b.id };
       // A sandbox key for the app, so the agent tests against Mynt's sandbox (simulated hand-offs).
@@ -1785,12 +1857,15 @@ export class BuildService {
     // Both sandboxes' machine time, plus what the coding agent spent on the model. Mynt's audit is on Mynt: its model
     // spend (its own meter key and budget) and, from the moment it starts, the sandboxes' machine time, which the
     // cap counts only up to then. So nothing the audit spends can push a build over its cap.
-    const coder = parseJson<AgentState>(await sandboxes.readFile(b.sandbox_id!, `${AGENT_DIR}/state.json`));
+    // Shipped from a workspace: its turns' model spend and the workspace's machine time are the workspace's own (each
+    // turn is metered and capped there), so the build is its verification alone.
+    const own = ownSandbox(b);
+    const coder = own ? parseJson<AgentState>(await sandboxes.readFile(own, `${AGENT_DIR}/state.json`)) : null;
     const auditing = b.verify_step === "audit" && b.audit_state !== null;
     const auditor = auditing ? await this.agentState(vid, b.verify_prompt_id!) : null;
-    const machineUsd = (await sandboxes.costDollars(b.sandbox_id!)) + (await sandboxes.costDollars(vid));
+    const machineUsd = (own ? await sandboxes.costDollars(own) : 0) + (await sandboxes.costDollars(vid));
     const sandboxUsd = auditing ? Math.min(machineUsd, b.audit_state!.sandbox_base_usd) : machineUsd;
-    const agentUsd = Math.max(coder?.cost_usd ?? 0, await this.metered(b.id));
+    const agentUsd = own ? Math.max(coder?.cost_usd ?? 0, await this.metered(b.id)) : 0;
     const cost = sandboxUsd + agentUsd;
     // The audit's own spend, for the record only (not the cap): its model spend over all its attempts, and the
     // sandboxes' machine time while it ran.
@@ -2523,6 +2598,35 @@ export class BuildService {
     };
   }
 
+  // An app workspace's job files (app-workspaces.ts), written before each of its turns: the same build.json, SDK and
+  // service contract a build of the app gets, fresh each turn (the app's products may have changed), with mode
+  // "workspace" (CLAUDE.md's "Workspace mode": Mynt has the tree checked out, and saves and ships it).
+  async workspaceJobFiles(developer: User, appId: string, o: { conversation_id: string; repository: string | null; branch: string | null; solana: boolean }) {
+    const b = {
+      id: o.conversation_id,
+      developer_id: developer.id,
+      app_id: appId,
+      repository: o.repository,
+      branch: o.branch,
+      mode: "session",
+      goal: "",
+      kind: null,
+      solana: o.solana,
+      base_branch: null,
+      base_commit: null,
+      continued_from: null,
+    } as unknown as Build;
+    const spec = await this.spec(b);
+    const { goal: _goal, ...rest } = spec;
+    const files: Record<string, string> = {
+      "job/build.json": JSON.stringify({ ...rest, build: { ...spec.build, mode: "workspace", base: null, workspace: "~/workspace/app" } }, null, 2),
+    };
+    for (const file of await this.sdkFiles(b)) files[`job/sdk/${file.path}`] = file.content;
+    const contract = await this.serviceContract(b);
+    if (contract) files[contract.path] = JSON.stringify(contract.contract, null, 2);
+    return files;
+  }
+
   // A typed SDK for the app's products, generated fresh for this build.
   private async sdkFiles(b: Build) {
     if (!b.app_id) return [];
@@ -2793,6 +2897,7 @@ export function developerBuild(b: Build) {
     mode: b.mode,
     ...(b.mode === "session" ? { finish_requested_at: b.finish_requested_at } : {}),
     continued_from: b.continued_from,
+    ...(b.workspace_conversation_id ? { workspace_conversation_id: b.workspace_conversation_id } : {}),
     solana: b.solana,
     ...(b.solana && b.solana_toolchain ? { solana_toolchain: b.solana_toolchain } : {}),
     created_at: b.created_at,
