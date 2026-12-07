@@ -3,7 +3,7 @@
 // expect), with the sandbox's env loaded from a 0600 file. Previews and downloads are served at unguessable
 // style.dev names, so a URL is its own credential, like boat's token-gated links.
 import { createHash, randomBytes } from "node:crypto";
-import type { SandboxHost, SandboxState } from "../sandbox-host.js";
+import type { SandboxCreateOptions, SandboxHost, SandboxState } from "../sandbox-host.js";
 import { shellQuote } from "../boxes.js";
 import { FreestyleProvider } from "../freestyle.js";
 
@@ -71,7 +71,7 @@ export class FreestyleSandboxes implements SandboxHost {
     return this.fs.run(id, wrap(command), { ...opts, linuxUser: USER });
   }
 
-  async createSandbox(opts: { name: string; type?: string; ttlSeconds?: number; labels?: Record<string, string>; env?: Record<string, string>; snapshot?: string }) {
+  async createSandbox(opts: SandboxCreateOptions) {
     const slug = opts.name.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 63).replace(/-$/, "");
     // Agents need the open Internet (packages, GitHub, Mynt's API and agent proxy), as on boat.
     const vm = await this.fs.call<{ id: string }>("POST", "/vms", {
@@ -80,6 +80,10 @@ export class FreestyleSandboxes implements SandboxHost {
       // A snapshot Mynt took of its own pre-built environment (see build-env.ts); setup below runs again on it.
       ...(opts.snapshot ? { snapshotId: opts.snapshot } : {}),
       ...(opts.ttlSeconds ? { ttlSeconds: opts.ttlSeconds } : {}),
+      // Freestyle's own backstops for a long-running machine: paused after running this long in one go, deleted after
+      // being paused or stopped this long (its maxRunSeconds and autoDeleteSeconds).
+      ...(opts.maxRunSeconds ? { maxRunSeconds: opts.maxRunSeconds } : {}),
+      ...(opts.idleDeleteSeconds ? { autoDeleteSeconds: opts.idleDeleteSeconds } : {}),
       metadata: Object.fromEntries(Object.entries(opts.labels ?? {}).map(([k, v]) => [k.slice(0, 63), v.slice(0, 63)])),
       firewall: { rules: [{ action: "allow", source: {}, destination: { public: true } }] },
     });
@@ -172,6 +176,16 @@ export class FreestyleSandboxes implements SandboxHost {
 
   async deleteSnapshot(snapshotId: string) {
     await this.fs.call("DELETE", `/snapshots/${encodeURIComponent(snapshotId)}`);
+  }
+
+  // Freestyle's pause keeps the VM's memory and disk (its processes carry on where they were) and bills only its
+  // storage while paused; start resumes it. Routes to it stay, and a request to one wakes it.
+  async pause(id: string) {
+    await this.fs.pause(id);
+  }
+
+  async resume(id: string) {
+    await this.fs.start(id);
   }
 
   // Stopping a sandbox ends it: the VM and everything routed to it go.

@@ -474,6 +474,55 @@ Mynt Studio's chat asks for it and shows it as a collapsible Reasoning block abo
 
 The runner passes Claude Code a settings file with `showThinkingSummaries: true`, Claude Code's documented setting for thinking summaries in place of redacted blocks. Its documentation describes the setting for interactive sessions and says nothing about `-p` runs. Whether a given model's thinking arrives with text in a headless run hasn't been confirmed on a live build.
 
+### App workspaces
+
+Each app (a Service too) has one long-running coding workspace, and Mynt Studio's builder chat is a continuing conversation with the coding agent in it (`core/src/app-workspaces.ts`). Builds as above still exist, and old builds stay as history; a workspace ships through the same verification.
+
+**What the workspace holds.** One sandbox machine per app, holding the app's working tree in `~/workspace/app`, its installed dependencies, its dev servers (the live preview, `scripts/dev_preview.sh`) and the coding agent's own Claude Code session. It has no fixed lifetime: Mynt pauses and deletes it itself.
+
+**A conversation, one turn per message.** `send_workspace_message` is the developer's next message.
+
+- Each message is a turn: Mynt runs Claude Code once in the machine, continuing the conversation's session with `claude --resume`, so the agent has everything said before. The first turn of a conversation starts a new session.
+- A message sent while the agent is mid-turn in that conversation steers it: the runner interrupts the turn and sends it as the next message. One that arrives as the turn is ending (the agent has stopped reading) becomes the next turn, never lost.
+- `stop_workspace_turn` (Stop) interrupts the turn under way. Its work so far stays in the workspace and is saved; queued messages are dropped.
+- `new_workspace_conversation` (/clear) starts a new conversation on the same machine and tree, the agent's context fresh. `resume_workspace_conversation` (/resume) reopens an earlier one; its session is put back onto the machine at its next turn if the machine doesn't have it. `list_workspace_conversations` lists them.
+- How the agent works in a workspace is its workspace folder's: `core/workspaces/coding-build/CLAUDE.md`, "Workspace mode". `job/build.json` says `mode: "workspace"`, fresh each turn.
+
+**Saved outside the machine, after every turn.** So a machine can go at any time without losing anything:
+
+- the working tree: uncommitted work as a WIP commit (`refs/mynt/wip`, the index left at HEAD), every ref in a git bundle kept in Mynt (up to 32 MB; a bigger tree is kept only on its pushed branch), and HEAD pushed to the workspace's own branch in the app's repository, `mynt/workspace-<app id prefix>` (Mynt's branch: it follows the tree, rewritten if the agent rewrote its history; never the default branch);
+- per conversation, the agent's session: Claude Code's transcript (`~/.claude/projects/<cwd>/<session>.jsonl`), scrubbed of secrets value by value (every line stays valid JSON, so it still resumes; thinking signatures are left as they are) and gzipped, up to 16 MB; and its todo lists (`~/.claude/todos/`);
+- the turn log (`workspace_turns`) and the conversation's activity, the developer's messages included.
+
+A tree with a file holding a key Mynt gave the machine (its sandbox key, its push token) isn't saved: the last save stands, and the workspace's timeline says which file.
+
+**Warm, paused, saved.**
+
+| State | Shown as | What it means |
+| --- | --- | --- |
+| `warm` | Warm, or Rebuilt from saved state | The machine is running. |
+| `paused` | Paused | Idle for `WORKSPACE_IDLE_PAUSE_MINUTES` (default 10): saved, then paused. Memory and disk are kept and only storage is billed; the next message resumes it as it was. A visit to the preview wakes it on Freestyle. |
+| `saved` | Saved | Paused for `WORKSPACE_IDLE_DELETE_HOURS` (default 24), or its machine is gone (expired, evicted): no machine; everything is in Mynt. |
+| `provisioning`, `restoring`, `resuming` | Starting, or Restoring | A machine is being made or resumed. |
+
+A message to a `saved` workspace rebuilds it: a new machine, the tree from the saved bundle (else the workspace's branch, else the app's repository), dependencies reinstalled in the background (`npm ci`), and the conversation's session restored before the agent resumes. A machine found gone while warm is noticed within a minute; a turn running on it fails ("its work since the last save is lost"), and queued messages carry on on a new machine. On a host that can't pause machines (boat.dev), idle saves the workspace and deletes its machine instead.
+
+The machine is created without a time limit; the host's own backstops (Freestyle's `maxRunSeconds`, 12 hours in one run, and `autoDeleteSeconds`, a day past Mynt's delete) catch a machine Mynt doesn't get to. Freestyle's `ttlSeconds` isn't used: it counts paused time too.
+
+**Ship.** `ship_workspace` (Ship, /ship) waits for the turn under way, then runs the agent's ship turn in the conversation (steps 2 to 4 and 6 of CLAUDE.md: self-review, readiness, preview, `job/result.json`; it commits but doesn't push). Mynt then commits anything left, pushes the tree to a build branch (`mynt/build-<id prefix>`) and verifies it in a clean sandbox exactly as any build (`BuildService.shipFromWorkspace`). The build's sandbox is the workspace's: the build never stops it, and its machine time and model spend are the workspace's own, metered there. While the build is verified the workspace stays as it is (messages wait, it isn't paused); afterwards the conversation carries on.
+
+**Costs and caps.** A turn spends the sender's monthly build budget (`BUILD_MONTHLY_CAP_USD`, and the workspace's `BUILD_WORKSPACE_MONTHLY_CAP_USD`) as builds do, with a cap of `BUILD_CAP_USD` each (a running turn reserves it), and is stopped once its model spend plus its machine time pass it. The machine's time is metered from its host about once a minute at `FREESTYLE_USD_PER_HOUR`, charged to whoever sent the last message. A workspace whose developer's month is used up is paused. `get_app_workspace` says what the app's workspaces spent this month.
+
+| Tool | Does |
+| --- | --- |
+| `get_app_workspace` | The state and its label, the preview, the conversation and turn, a ship under way, what was last saved, when it pauses and is deleted |
+| `send_workspace_message` | The next turn, or a steer |
+| `get_workspace_activity` | A conversation's activity, with a cursor to follow it |
+| `stop_workspace_turn` | Stop |
+| `list_workspace_conversations`, `new_workspace_conversation`, `resume_workspace_conversation` | /resume and /clear |
+| `ship_workspace` | Ship |
+| `pause_app_workspace` | Save and pause now |
+
 ### Session builds
 
 `start_build` with `mode: "session"` works like a chat with the coding agent.
@@ -657,6 +706,8 @@ Pushing to repositories is disabled without `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE
 | `BUILD_AUDIT_WORKFLOWS` | `probe-cicd-env` |
 | `BUILD_MAXWELL_COMMIT` | The Maxwell commit pinned in `core/src/builds.ts` |
 | `FREESTYLE_USD_PER_HOUR` | 0.2 |
+| `WORKSPACE_IDLE_PAUSE_MINUTES` | 10 |
+| `WORKSPACE_IDLE_DELETE_HOURS` | 24 |
 
 ## Repositories
 

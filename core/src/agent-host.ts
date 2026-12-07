@@ -98,6 +98,10 @@ export async function launchAgent(
     // The second model backend this run's role is set to: its own agent CLI and runner, pointed at that backend's
     // path on Mynt's proxy. One turn only: no held session, no steering, no MCP server.
     backend?: SecondBackendKind;
+    // One turn of an app workspace's conversation (app-workspaces.ts): the run starts clean (the last turn's log, state
+    // and inbox gone), continues the Claude Code session `resume` when there is one, and first puts back that session's
+    // transcript and todo lists when Mynt restores them onto this machine (`restore`).
+    turn?: { resume?: string | null; restore?: { session: string; todos?: Record<string, string> } | null };
   },
 ) {
   const second = o.backend ? BACKEND_RUNNERS[o.backend] : null;
@@ -111,7 +115,26 @@ export async function launchAgent(
     if (sandboxes.writeFiles) await sandboxes.writeFiles(sandbox, files);
     else for (const [path, content] of Object.entries(files)) await sandboxes.writeFile(sandbox, path, content);
   }
-  const run = { prompt: o.prompt, cwd, model: o.model ?? config.model, budgetUsd, version: second?.version ?? CLAUDE_CODE_VERSION, ...(o.finishPrompt ? { finishPrompt: o.finishPrompt } : {}) };
+  if (o.turn && second) throw new Error("A workspace turn runs on Claude Code");
+  if (o.turn) {
+    const r = await sandboxes.exec(sandbox, `rm -rf ${AGENT_DIR}/agent.jsonl ${AGENT_DIR}/state.json ${AGENT_DIR}/state.tmp ${AGENT_DIR}/inbox ${AGENT_DIR}/agent.err ${AGENT_DIR}/restore; mkdir -p ${AGENT_DIR}/inbox`, { timeoutSeconds: 60 });
+    if (r.exitCode !== 0) throw new Error("Couldn't clear the last turn's files");
+    if (o.turn.restore) {
+      const files: Record<string, string> = { [`${AGENT_DIR}/restore/session.jsonl`]: o.turn.restore.session };
+      for (const [name, content] of Object.entries(o.turn.restore.todos ?? {})) if (/^[A-Za-z0-9_.-]+\.json$/.test(name)) files[`${AGENT_DIR}/restore/todos/${name}`] = content;
+      if (sandboxes.writeFiles) await sandboxes.writeFiles(sandbox, files);
+      else for (const [path, content] of Object.entries(files)) await sandboxes.writeFile(sandbox, path, content);
+    }
+  }
+  const run = {
+    prompt: o.prompt,
+    cwd,
+    model: o.model ?? config.model,
+    budgetUsd,
+    version: second?.version ?? CLAUDE_CODE_VERSION,
+    ...(o.finishPrompt ? { finishPrompt: o.finishPrompt } : {}),
+    ...(o.turn ? { turn: true, ...(o.turn.resume ? { resume: o.turn.resume } : {}) } : {}),
+  };
   await sandboxes.writeFile(sandbox, `${AGENT_DIR}/runner.mjs`, second?.script ?? AGENT_RUNNER);
   await sandboxes.writeFile(sandbox, `${AGENT_DIR}/config.json`, JSON.stringify(run));
   await sandboxes.writeFile(sandbox, `${AGENT_DIR}/auth.json`, JSON.stringify(second ? { token: o.token, baseUrl: `${config.publicUrl}${BACKEND_PROXY_PATH[o.backend!]}` } : agentAuth(config, o.token, { mcp: o.mcp })));
