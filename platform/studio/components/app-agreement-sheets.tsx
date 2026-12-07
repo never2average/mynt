@@ -1,20 +1,21 @@
 "use client"
 
 // The two actions of an app's information tabs, each a labelled button opening a sheet (tabs only show):
-// - Propose agreement (Agreements tab): an agreement between the app's workspace and another firm. The
-//   counterparty is picked from the licence providers sponsoring the app's products; then the kind, its scope
-//   (one or more, required), the products it covers, a summary of the terms, and optionally a link to the document and the dates it
-//   runs between. Mynt tells the other firm, which accepts or declines; then both sign.
+// - Propose agreement (Agreements tab): the one Propose agreement drawer (components/propose-agreement-sheet.tsx), for
+//   an agreement between the app's workspace and a firm sponsoring its products. Mynt tells the other firm, which
+//   accepts or declines; then both sign.
 // - Choose personas (Customers tab): which of its products' customer segments the app targets.
 // Mynt checks everything again and may refuse; its reason is shown in its own words. The views are
 // server-renderable for the tests.
 import { useEffect, useMemo, useState } from "react"
 import { FilePlus2 } from "lucide-react"
 
-import { ScopeField } from "@/components/agreement-scope-field"
+import { Drawer, send } from "@/components/form-drawer"
+import { ProposeAgreementDrawer } from "@/components/propose-agreement-sheet"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { AGREEMENT_ACTION_LABELS, AGREEMENT_KIND_LABELS, sponsorsFromCoverage, type AgreementAction, type AgreementScope, type AppAgreements, type AppCustomers } from "@/lib/app-panel"
+import { AGREEMENT_ACTION_LABELS, sponsorsFromCoverage, type AgreementAction, type AgreementScope, type AppAgreements, type AppCustomers } from "@/lib/app-panel"
+import type { ProposeTarget } from "@/lib/lp-agreements"
 import { coverageText, type AgreementCoverage } from "@/lib/promotions"
 
 const field = "rounded-md border border-input bg-background px-2 py-1.5 text-sm"
@@ -42,135 +43,11 @@ export type Proposal = {
 // A shortcut's pre-fill: the sponsor and the products a missing program agreement is for.
 export type ProposalStart = { counterparty: string; products: string[] }
 
-export function ProposeAgreementView({
-  data,
-  initial,
-  busy = false,
-  error = null,
-  result = null,
-  onSubmit,
-}: {
-  data: Pick<AppAgreements, "sponsors" | "products">
-  initial?: ProposalStart
-  busy?: boolean
-  error?: string | null
-  result?: string | null
-  onSubmit: (p: Proposal) => void
-}) {
-  const start = initial && data.sponsors.some((s) => s.entityId === initial.counterparty) ? initial : null
-  const [counterparty, setCounterparty] = useState(start?.counterparty ?? data.sponsors[0]?.entityId ?? "")
-  const [kind, setKind] = useState<Proposal["kind"]>("program")
-  const sponsor = data.sponsors.find((s) => s.entityId === counterparty)
-  const [products, setProducts] = useState<string[]>(start ? start.products.filter((p) => sponsor?.productIds.includes(p)) : (sponsor?.productIds ?? []))
-  const [scopes, setScopes] = useState<AgreementScope[]>([])
-  const [terms, setTerms] = useState("")
-  const [doc, setDoc] = useState("")
-  const [from, setFrom] = useState("")
-  const [to, setTo] = useState("")
-  // A program agreement covers only products the chosen firm sponsors.
-  const offered = useMemo(() => (kind === "program" ? data.products.filter((p) => sponsor?.productIds.includes(p.id)) : data.products), [kind, data.products, sponsor])
-  if (!data.sponsors.length)
-    return (
-      <p className="text-sm text-muted-foreground" data-no-sponsors>
-        None of this app&apos;s products has a licence provider sponsoring it yet, so there&apos;s no one to propose a program agreement to. Agreements are made with the firms behind the app&apos;s products.
-      </p>
-    )
-  const done = result !== null
-  return (
-    <form
-      className="flex flex-col gap-3"
-      data-propose-agreement-form
-      onSubmit={(e) => {
-        e.preventDefault()
-        onSubmit({
-          counterparty_entity_id: counterparty,
-          kind,
-          scopes,
-          products: products.filter((p) => offered.some((o) => o.id === p)),
-          terms_summary: terms.trim(),
-          ...(doc.trim() ? { document_url: doc.trim() } : {}),
-          ...(from ? { effective_from: from } : {}),
-          ...(to ? { effective_to: to } : {}),
-        })
-      }}
-    >
-      <label className="flex flex-col gap-1 text-sm">
-        With
-        <select
-          className={field}
-          value={counterparty}
-          onChange={(e) => {
-            setCounterparty(e.target.value)
-            setProducts(data.sponsors.find((s) => s.entityId === e.target.value)?.productIds ?? [])
-          }}
-          data-agreement-counterparty
-        >
-          {data.sponsors.map((s) => (
-            <option key={s.entityId} value={s.entityId}>
-              {s.name} (sponsors {s.productIds.map((id) => data.products.find((p) => p.id === id)?.name ?? id).join(", ")})
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Kind
-        <select className={field} value={kind} onChange={(e) => setKind(e.target.value as Proposal["kind"])} data-agreement-kind>
-          {(["program", "vendor", "data_sharing"] as const).map((k) => (
-            <option key={k} value={k}>
-              {AGREEMENT_KIND_LABELS[k]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <ScopeField value={scopes} onChange={setScopes} />
-      <fieldset className="flex flex-col gap-1 text-sm" data-agreement-products>
-        <legend className="mb-1">Products it covers</legend>
-        {offered.map((p) => (
-          <label key={p.id} className="flex items-center gap-2">
-            <input type="checkbox" checked={products.includes(p.id)} onChange={(e) => setProducts((cur) => (e.target.checked ? [...cur, p.id] : cur.filter((x) => x !== p.id)))} data-agreement-product={p.id} />
-            {p.name}
-          </label>
-        ))}
-      </fieldset>
-      <label className="flex flex-col gap-1 text-sm">
-        Summary of the terms
-        <textarea className={`${field} min-h-24`} value={terms} onChange={(e) => setTerms(e.target.value)} maxLength={4000} required data-agreement-terms />
-      </label>
-      <label className="flex flex-col gap-1 text-sm">
-        Link to the document (optional, https)
-        <input className={field} type="url" value={doc} onChange={(e) => setDoc(e.target.value)} placeholder="https://" data-agreement-document />
-      </label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="flex flex-col gap-1 text-sm">
-          Effective from (optional)
-          <input className={field} type="date" value={from} onChange={(e) => setFrom(e.target.value)} data-agreement-from />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Until (optional)
-          <input className={field} type="date" value={to} onChange={(e) => setTo(e.target.value)} data-agreement-to />
-        </label>
-      </div>
-      {!done && (
-        <div>
-          <Button type="submit" disabled={busy || !counterparty || !scopes.length || terms.trim().length < 10 || (kind === "program" && !products.length)} data-propose-agreement-submit>
-            {busy ? "Proposing…" : "Propose agreement"}
-          </Button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive" data-agreement-error>
-          {error}
-        </p>
-      )}
-      {result && (
-        <p role="status" className="text-sm font-medium" data-agreement-result>
-          {result}
-        </p>
-      )}
-    </form>
-  )
-}
+const APP_KINDS = ["program", "vendor", "data_sharing"] as const
 
+/** Propose agreement on an app's own tabs: the Licences page's drawer (components/propose-agreement-sheet.tsx), the app
+ * fixed, the other party one of the firms sponsoring its products; a program agreement covers only what that firm
+ * sponsors, the other kinds any of the app's products. */
 export function ProposeAgreementSheet({
   appId,
   data,
@@ -178,7 +55,7 @@ export function ProposeAgreementSheet({
   open,
   onClose,
   onDone,
-  fetcher = (...a) => fetch(...a),
+  fetcher,
 }: {
   appId: string
   data: Pick<AppAgreements, "sponsors" | "products">
@@ -188,38 +65,44 @@ export function ProposeAgreementSheet({
   onDone: () => void
   fetcher?: typeof fetch
 }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<string | null>(null)
-  const [round, setRound] = useState(0)
-  useEffect(() => {
-    if (!open) return
-    setError(null)
-    setResult(null)
-    setRound((r) => r + 1)
-  }, [open])
-  const submit = async (p: Proposal) => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    const r = await post(`/api/apps/${encodeURIComponent(appId)}/agreements`, p, fetcher)
-    setBusy(false)
-    if (!r.ok) return setError(r.message)
-    setResult(r.message)
-    onDone()
-  }
+  if (!open) return null
+  if (!data.sponsors.length)
+    return (
+      <Drawer id="propose-agreement" title="Propose agreement" onRequestClose={onClose}>
+        <p className="text-sm text-muted-foreground" data-no-sponsors>
+          None of this app&apos;s products has a licence provider sponsoring it yet, so there&apos;s no one to propose a program agreement to. Agreements are made with the firms behind the app&apos;s products.
+        </p>
+      </Drawer>
+    )
+  const name = (id: string) => data.products.find((p) => p.id === id)?.name ?? id
+  const targets: ProposeTarget[] = data.sponsors.map((s) => ({ side: "app", id: s.entityId, name: s.name, apps: [{ id: appId, name: "This app", productIds: s.productIds }] }))
   return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-propose-agreement-sheet>
-        <SheetHeader>
-          <SheetTitle>Propose agreement</SheetTitle>
-          <SheetDescription>An agreement between this app&apos;s workspace and a firm behind its products. They accept or decline it; then both sides sign. Recorded in the audit trail.</SheetDescription>
-        </SheetHeader>
-        <div className="px-4 pb-6">
-          <ProposeAgreementView key={round} data={data} initial={initial} busy={busy} error={error} result={result} onSubmit={(p) => void submit(p)} />
-        </div>
-      </SheetContent>
-    </Sheet>
+    <ProposeAgreementDrawer
+      description="An agreement between this app's workspace and a firm behind its products. They accept or decline it; then both sides sign. Recorded in the audit trail."
+      targets={targets}
+      kinds={APP_KINDS}
+      initial={initial ? { target: initial.counterparty, products: initial.products } : undefined}
+      fixedApp
+      productName={name}
+      productKinds={APP_KINDS}
+      productsFor={(t, _app, kind) => (kind === "program" ? (data.sponsors.find((s) => s.entityId === t.id)?.productIds ?? []) : data.products.map((p) => p.id))}
+      targetLabel={(t) => `${t.name} (sponsors ${(data.sponsors.find((s) => s.entityId === t.id)?.productIds ?? []).map(name).join(", ")})`}
+      send={(b) => {
+        const body: Proposal = {
+          counterparty_entity_id: b.target_id,
+          kind: b.kind as Proposal["kind"],
+          scopes: b.scopes,
+          products: b.products,
+          terms_summary: b.terms_summary,
+          ...(b.document_url ? { document_url: b.document_url } : {}),
+          ...(b.effective_from ? { effective_from: b.effective_from } : {}),
+          ...(b.effective_to ? { effective_to: b.effective_to } : {}),
+        }
+        return send(`/api/apps/${encodeURIComponent(appId)}/agreements`, body, { fetcher })
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    />
   )
 }
 

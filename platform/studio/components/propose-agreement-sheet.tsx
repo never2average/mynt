@@ -1,21 +1,25 @@
 "use client"
 
-// Propose agreement, on the Licences page's Business agreements, MSA and SLA tabs, from either side: a developer
-// managing the workspace proposes to a firm sponsoring its apps' products; a licence provider proposes to a workspace
-// whose apps use products its firm sponsors. The other side accepts or declines; it's in force once both have signed.
-// The sheet asks for the other party, the app (every agreement is for one app, MSAs and SLAs too), the kind
-// (the tab's kinds), its scope (one or more of AGREEMENT_SCOPES, required), the products a program agreement covers, a summary of the terms, the document (a link, or for a
-// licence provider one of its firm's templates as the starting document) and the dates. Mynt checks everything again.
-import { useEffect, useState } from "react"
+// Propose agreement: ONE drawer (components/form-drawer.tsx) for every place an agreement is proposed.
+// - The Licences page's Business agreements, MSA and SLA tabs (ProposeSheet), from either side: a developer
+//   managing the workspace proposes to a firm sponsoring its apps' products; a licence provider proposes to a
+//   workspace whose apps use products its firm sponsors. Its title is the tab's button: Propose agreement, Propose
+//   MSA, Propose SLA.
+// - An app's Agreements tab and its production shortcut (components/app-agreement-sheets.tsx ProposeAgreementSheet):
+//   the app is fixed, the other party one of the firms sponsoring its products.
+// The drawer asks for the other party, the app (every agreement is for one app, MSAs and SLAs too), the kind (the
+// tab's kinds), its scope (one or more of AGREEMENT_SCOPES), the products a program agreement covers, a summary of the
+// terms, the document (a link, or for a licence provider one of its firm's templates as the starting document) and the
+// dates. The other side accepts or declines; it's in force once both have signed. Mynt checks everything again.
+import { useEffect, useRef } from "react"
+import { useFormContext } from "react-hook-form"
+import { z } from "zod"
 
-import { ScopeField } from "@/components/agreement-scope-field"
-import { Button } from "@/components/ui/button"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { CheckboxGroupField, FormDrawer, RadioField, SelectField, send, TextareaField, TextField, type Option, type Outcome } from "@/components/form-drawer"
 import type { TemplateRow } from "@/lib/agreement-esign"
-import { AGREEMENT_KIND_LABELS, type AgreementScope } from "@/lib/app-panel"
+import { AGREEMENT_KIND_LABELS, AGREEMENT_SCOPES, type AgreementScope } from "@/lib/app-panel"
 import type { AgreementSide, ProposeTarget } from "@/lib/lp-agreements"
 
-const field = "rounded-md border border-input bg-background px-2 py-1.5 text-sm"
 const SIDE_WORD: Record<AgreementSide, string> = { app: "Your workspace (the app's side)", counterparty: "Your firm (the licence provider)" }
 
 export type ProposalBody = {
@@ -32,232 +36,212 @@ export type ProposalBody = {
   effective_to?: string
 }
 
-export function ProposeView({
+// Which kinds cover products: a program agreement needs at least one; data sharing may name some; by default the rest
+// none (an app's own tab lets a vendor agreement name some too: productKinds).
+const PRODUCT_KINDS = ["program", "data_sharing"]
+
+const proposalSchema = z
+  .object({
+    side: z.string(),
+    target: z.string().min(1, "Choose who the agreement is with."),
+    kind: z.string().min(1, "Choose the kind of agreement."),
+    appId: z.string().min(1, "Choose the app it's for."),
+    scopes: z.array(z.string()).min(1, "Choose what the agreement covers: at least one."),
+    products: z.array(z.string()),
+    terms: z.string().trim().min(10, "Summarise the terms, in 10 characters or more.").max(4000, "4,000 characters at most."),
+    template: z.string(),
+    document: z
+      .string()
+      .trim()
+      .refine((u) => u === "" || /^https:\/\/\S+$/.test(u), "A link that starts with https://"),
+    from: z.string(),
+    to: z.string(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.kind === "program" && !v.products.length) ctx.addIssue({ code: "custom", path: ["products"], message: "A program agreement covers at least one product." })
+    if (v.from && v.to && v.to < v.from) ctx.addIssue({ code: "custom", path: ["to"], message: "It ends after it starts." })
+  })
+type ProposalValues = z.input<typeof proposalSchema>
+
+/** The drawer itself. `send` posts what was filled in; `productName` names a product id; `fixedApp` hides the App
+ * field (an app's own tab: every target offers the one app). */
+export function ProposeAgreementDrawer({
+  title = "Propose agreement",
+  description = "The other side accepts or declines it; it's in force once both sides have signed. Recorded in the audit trail.",
   targets,
   kinds,
   templates = [],
-  busy = false,
-  error = null,
-  result = null,
-  onSubmit,
+  initial,
+  fixedApp = false,
+  productName = (id) => id,
+  productsFor,
+  targetLabel,
+  productKinds = PRODUCT_KINDS,
+  send: post,
+  onAdded,
+  onClose,
 }: {
+  title?: string
+  description?: string
   targets: ProposeTarget[]
   kinds: readonly string[]
   templates?: TemplateRow[]
-  busy?: boolean
-  error?: string | null
-  result?: string | null
-  onSubmit: (b: ProposalBody) => void
+  initial?: { target: string; products: string[] }
+  fixedApp?: boolean
+  productName?: (id: string) => string
+  /** The products the kind can cover for this target's app; by default the app's, for kinds that take products. */
+  productsFor?: (target: ProposeTarget, appId: string, kind: string) => string[]
+  targetLabel?: (t: ProposeTarget) => string
+  productKinds?: readonly string[]
+  send: (body: ProposalBody) => Promise<Outcome>
+  onAdded?: () => void
+  onClose: () => void
 }) {
   const sides = [...new Set(targets.map((t) => t.side))]
-  const [side, setSide] = useState<AgreementSide>(sides[0] ?? "app")
-  const mine = targets.filter((t) => t.side === side)
-  const [targetId, setTargetId] = useState(mine[0]?.id ?? "")
-  const target = mine.find((t) => t.id === targetId) ?? mine[0]
-  const [kind, setKind] = useState(kinds[0] ?? "program")
-  const [appId, setAppId] = useState(target?.apps[0]?.id ?? "")
-  const app = target?.apps.find((a) => a.id === appId)
-  const [products, setProducts] = useState<string[]>([])
-  const [scopes, setScopes] = useState<AgreementScope[]>([])
-  const [terms, setTerms] = useState("")
-  const [doc, setDoc] = useState("")
-  const [template, setTemplate] = useState("")
-  const [from, setFrom] = useState("")
-  const [to, setTo] = useState("")
-  const usable = templates.filter((t) => t.active)
-  // Every agreement is for one app: program, data sharing, MSA and SLA alike.
-  const ready = Boolean(target) && Boolean(app) && scopes.length > 0 && terms.trim().length >= 10 && (kind !== "program" || products.length > 0)
-  if (!targets.length)
-    return (
-      <p className="text-sm text-muted-foreground" data-propose-nobody>
-        There&apos;s nobody to propose to yet: a firm must sponsor one of your apps&apos; products, or a workspace&apos;s apps must use a product your firm sponsors.
-      </p>
-    )
+  const start = initial ? targets.find((t) => t.id === initial.target) : undefined
+  const first = start ?? targets.find((t) => t.side === sides[0])
+  const offered = (target: ProposeTarget | undefined, appId: string, kind: string) => {
+    if (!target) return []
+    if (productsFor) return productsFor(target, appId, kind)
+    return productKinds.includes(kind) ? (target.apps.find((a) => a.id === appId)?.productIds ?? []) : []
+  }
+  const firstKind = kinds[0] ?? "program"
+  const firstApp = first?.apps[0]?.id ?? ""
+  const firstProducts = initial && start ? initial.products.filter((p) => offered(start, firstApp, firstKind).includes(p)) : []
+  if (!targets.length) return null
   return (
-    <form
-      className="flex flex-col gap-3"
-      data-propose-form
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!ready || !target) return
-        onSubmit({
-          side,
+    <FormDrawer
+      id="propose-agreement"
+      title={title}
+      description={description}
+      thing={kinds.length === 1 && kinds[0] === "msa" ? "MSA" : kinds.length === 1 && kinds[0] === "sla" ? "SLA" : "Agreement"}
+      done="proposed"
+      schema={proposalSchema}
+      defaultValues={{ side: first?.side ?? "app", target: first?.id ?? "", kind: firstKind, appId: firstApp, scopes: [], products: firstProducts, terms: "", template: "", document: "", from: "", to: "" }}
+      fields={{ target_id: "target", counterparty_entity_id: "target", app_id: "appId", terms_summary: "terms", document_url: "document", template_id: "template", effective_from: "from", effective_to: "to" }}
+      onSubmit={(v) => {
+        const target = targets.find((t) => t.id === v.target && t.side === v.side) ?? targets.find((t) => t.id === v.target)!
+        const can = offered(target, v.appId, v.kind)
+        return post({
+          side: target.side,
           target_id: target.id,
-          ...(app ? { app_id: app.id } : {}),
-          kind,
-          scopes,
-          products: kind === "program" || kind === "data_sharing" ? products : [],
-          terms_summary: terms.trim(),
-          ...(doc.trim() ? { document_url: doc.trim() } : {}),
-          ...(side === "counterparty" && template ? { template_id: template } : {}),
-          ...(from ? { effective_from: from } : {}),
-          ...(to ? { effective_to: to } : {}),
+          app_id: v.appId,
+          kind: v.kind,
+          // In the fixed list's order, whatever order they were ticked in.
+          scopes: AGREEMENT_SCOPES.map((x) => x.key).filter((k) => v.scopes.includes(k)),
+          products: v.products.filter((p) => can.includes(p)),
+          terms_summary: v.terms,
+          ...(v.document ? { document_url: v.document } : {}),
+          ...(target.side === "counterparty" && v.template ? { template_id: v.template } : {}),
+          ...(v.from ? { effective_from: v.from } : {}),
+          ...(v.to ? { effective_to: v.to } : {}),
         })
       }}
+      onAdded={onAdded}
+      onClose={onClose}
     >
-      {sides.length > 1 && (
-        <label className="flex flex-col gap-1 text-sm">
-          Propose as
-          <select className={field} value={side} onChange={(e) => { const s = e.target.value as AgreementSide; setSide(s); setTargetId(targets.find((t) => t.side === s)?.id ?? ""); setAppId("") }} data-propose-side>
-            {sides.map((s) => (
-              <option key={s} value={s}>
-                {SIDE_WORD[s]}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label className="flex flex-col gap-1 text-sm">
-        {side === "app" ? "Firm" : "Workspace"}
-        <select className={field} value={target?.id ?? ""} onChange={(e) => { setTargetId(e.target.value); setAppId(""); setProducts([]) }} data-propose-target>
-          {mine.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {kinds.length > 1 && (
-        <label className="flex flex-col gap-1 text-sm">
-          Kind
-          <select className={field} value={kind} onChange={(e) => setKind(e.target.value)} data-propose-kind>
-            {kinds.map((k) => (
-              <option key={k} value={k}>
-                {AGREEMENT_KIND_LABELS[k] ?? k}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label className="flex flex-col gap-1 text-sm">
-        App
-        <select className={field} value={app?.id ?? ""} onChange={(e) => { setAppId(e.target.value); setProducts([]) }} data-propose-app>
-          <option value="">Choose an app</option>
-          {(target?.apps ?? []).map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <ScopeField value={scopes} onChange={setScopes} />
-      {(kind === "program" || kind === "data_sharing") && app && (
-        <fieldset className="flex flex-col gap-1 text-sm" data-propose-products>
-          <legend>Products it covers{kind === "program" ? "" : " (optional)"}</legend>
-          {app.productIds.length ? (
-            app.productIds.map((p) => (
-              <label key={p} className="flex items-center gap-2">
-                <input type="checkbox" checked={products.includes(p)} onChange={() => setProducts(products.includes(p) ? products.filter((x) => x !== p) : [...products, p])} />
-                {p}
-              </label>
-            ))
-          ) : (
-            <span className="text-muted-foreground">No products of this app are sponsored by this firm.</span>
-          )}
-        </fieldset>
-      )}
-      <label className="flex flex-col gap-1 text-sm">
-        Summary of the terms
-        <textarea className={`${field} min-h-24`} value={terms} onChange={(e) => setTerms(e.target.value)} maxLength={4000} required minLength={10} data-propose-terms />
-      </label>
-      {side === "counterparty" && usable.length > 0 && (
-        <label className="flex flex-col gap-1 text-sm">
-          Starting document (optional)
-          <select className={field} value={template} onChange={(e) => setTemplate(e.target.value)} data-propose-template>
-            <option value="">None: a link below, or none</option>
-            {usable.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}, version {t.version}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label className="flex flex-col gap-1 text-sm">
-        Document link (optional, https)
-        <input className={field} type="url" value={doc} onChange={(e) => setDoc(e.target.value)} placeholder="https://" data-propose-document />
-      </label>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="flex flex-col gap-1 text-sm">
-          Effective from (optional)
-          <input className={field} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Until (optional)
-          <input className={field} type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
-      </div>
-      {result === null && (
-        <div>
-          <Button type="submit" disabled={busy || !ready} data-propose-submit>
-            {busy ? "Proposing…" : "Propose agreement"}
-          </Button>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive" data-propose-error>
-          {error}
-        </p>
-      )}
-      {result && (
-        <p role="status" className="text-sm font-medium" data-propose-result>
-          {result}
-        </p>
-      )}
-    </form>
+      <ProposalFields targets={targets} sides={sides} kinds={kinds} templates={templates} fixedApp={fixedApp} productName={productName} offered={offered} targetLabel={targetLabel} productKinds={productKinds} />
+    </FormDrawer>
   )
 }
 
+function ProposalFields({
+  targets,
+  sides,
+  kinds,
+  templates,
+  fixedApp,
+  productName,
+  offered,
+  targetLabel,
+  productKinds,
+}: {
+  targets: ProposeTarget[]
+  sides: AgreementSide[]
+  kinds: readonly string[]
+  templates: TemplateRow[]
+  fixedApp: boolean
+  productName: (id: string) => string
+  offered: (target: ProposeTarget | undefined, appId: string, kind: string) => string[]
+  targetLabel?: (t: ProposeTarget) => string
+  productKinds: readonly string[]
+}) {
+  const { watch, setValue, getValues } = useFormContext<ProposalValues>()
+  const side = watch("side") as AgreementSide
+  const targetId = watch("target")
+  const kind = watch("kind")
+  const appId = watch("appId")
+  const mine = targets.filter((t) => t.side === side)
+  const target = mine.find((t) => t.id === targetId)
+  const products = offered(target, appId, kind)
+  // Another side, party, app or kind: what was picked under the old one no longer applies.
+  const last = useRef({ side, targetId, appId, kind })
+  useEffect(() => {
+    const was = last.current
+    last.current = { side, targetId, appId, kind }
+    if (was.side !== side) {
+      const t = targets.find((x) => x.side === side)
+      setValue("target", t?.id ?? "")
+      setValue("appId", t?.apps[0]?.id ?? "")
+    } else if (was.targetId !== targetId) {
+      const t = targets.find((x) => x.id === targetId && x.side === side)
+      setValue("appId", t?.apps[0]?.id ?? "")
+      setValue("products", [])
+    } else if (was.appId !== appId || was.kind !== kind) {
+      setValue("products", getValues("products").filter((p) => products.includes(p)))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [side, targetId, appId, kind])
+  const usable = templates.filter((t) => t.active)
+  const scopeOptions: Option[] = AGREEMENT_SCOPES.map((s) => ({ value: s.key, label: s.label }))
+  return (
+    <>
+      {sides.length > 1 && <RadioField name="side" label="Propose as" options={sides.map((s) => ({ value: s, label: SIDE_WORD[s] }))} />}
+      <SelectField name="target" label={side === "app" ? "Firm" : "Workspace"} options={mine.map((t) => ({ value: t.id, label: targetLabel ? targetLabel(t) : t.name }))} placeholder={side === "app" ? "Choose a firm" : "Choose a workspace"} />
+      {kinds.length > 1 && <RadioField name="kind" label="Kind" options={kinds.map((k) => ({ value: k, label: AGREEMENT_KIND_LABELS[k] ?? k }))} />}
+      {!fixedApp && <SelectField name="appId" label="App" description="Every agreement is for one app." options={(target?.apps ?? []).map((a) => ({ value: a.id, label: a.name }))} placeholder="Choose an app" />}
+      <CheckboxGroupField name="scopes" label="Scope" description="What the agreement covers: at least one." options={scopeOptions} />
+      {productKinds.includes(kind) &&
+        (products.length ? (
+          <CheckboxGroupField name="products" label="Products it covers" optional={kind !== "program"} options={products.map((p) => ({ value: p, label: productName(p) }))} />
+        ) : (
+          (fixedApp || appId) && (
+            <p className="text-sm text-muted-foreground" data-propose-no-products>
+              No products of this app are sponsored by this firm.
+            </p>
+          )
+        ))}
+      <TextareaField name="terms" label="Summary of the terms" rows={4} maxLength={4000} />
+      {side === "counterparty" && usable.length > 0 && (
+        <SelectField name="template" label="Starting document" optional none="None: a link below, or none" options={usable.map((t) => ({ value: t.id, label: `${t.name}, version ${t.version}` }))} />
+      )}
+      <TextField name="document" label="Document link" optional type="url" description="A link that starts with https://" />
+      <TextField name="from" label="Effective from" optional type="date" />
+      <TextField name="to" label="Until" optional type="date" />
+    </>
+  )
+}
+
+/** The Licences page's Propose agreement / MSA / SLA: posts to /api/agreements. `title` is the tab's button. */
 export function ProposeSheet({
   targets,
   kinds,
   templates,
   open,
+  title,
   onClose,
   onDone,
-  fetcher = (...a) => fetch(...a),
+  fetcher,
 }: {
   targets: ProposeTarget[]
   kinds: readonly string[]
   templates?: TemplateRow[]
   open: boolean
+  title?: string
   onClose: () => void
   onDone: () => void
   fetcher?: typeof fetch
 }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<string | null>(null)
-  const [round, setRound] = useState(0)
-  useEffect(() => {
-    if (!open) return
-    setError(null)
-    setResult(null)
-    setRound((r) => r + 1)
-  }, [open])
-  const submit = async (b: ProposalBody) => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    const res = await fetcher("/api/agreements", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).catch(() => null)
-    const body = (await res?.json().catch(() => null)) as { message?: string } | null
-    setBusy(false)
-    if (res?.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("mynt:signed-out"))
-    if (!res?.ok) return setError(body?.message ?? "Couldn't reach Mynt. Please try again.")
-    setResult(body?.message ?? "Agreement proposed.")
-    onDone()
-  }
-  return (
-    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-propose-agreement-sheet>
-        <SheetHeader>
-          <SheetTitle>Propose agreement</SheetTitle>
-          <SheetDescription>The other side accepts or declines it; it&apos;s in force once both sides have signed. Recorded in the audit trail.</SheetDescription>
-        </SheetHeader>
-        <div className="px-4 pb-6">
-          <ProposeView key={round} targets={targets} kinds={kinds} templates={templates} busy={busy} error={error} result={result} onSubmit={(b) => void submit(b)} />
-        </div>
-      </SheetContent>
-    </Sheet>
-  )
+  if (!open) return null
+  return <ProposeAgreementDrawer title={title} targets={targets} kinds={kinds} templates={templates} send={(b) => send("/api/agreements", b, { fetcher })} onAdded={onDone} onClose={onClose} />
 }

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { clickAction, rowMenuItems } from "./row-menu";
 import type { Session } from "@/lib/session-store";
 
 // The licence provider's side of app agreements: the Licences page's Agreements tab (what apps' workspaces proposed
@@ -78,23 +79,32 @@ describe("the provider's agreements", () => {
     expect(isLicenceProvider(["developer"])).toBe(false);
   });
 
-  it("the tab: one table with labelled actions per row (Review agreement, Accept, Decline, Sign, End agreement), never icon-only", () => {
+  it("the tab: one table, each row's labelled actions (Review agreement, Accept, Decline, Sign, End agreement) in its ⋯ menu", async () => {
     const html = renderToStaticMarkup(<view.LpAgreementsView rows={ROWS} />);
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect([...doc.querySelectorAll("th")].map((h) => h.textContent)).toEqual(["App", "Other party", "Products", "Kind", "Scope", "Status", "Effective", "Document", "Actions"]);
-    const labels = (id: string) => [...doc.querySelectorAll(`[data-agreement-actions="${id}"] [data-agreement-action]`)].map((b) => b.textContent);
-    expect(labels(PROPOSED)).toEqual(["Accept", "Decline"]);
-    expect(labels(ACCEPTED)).toEqual(["Sign", "End agreement"]);
-    expect(labels(SIGNED)).toEqual(["End agreement"]);
-    expect(labels(ENDED)).toEqual([]);
-    // The Business agreements tab lists program and data-sharing agreements: all four here.
-    expect(doc.querySelectorAll("[data-review]").length).toBe(4);
-    expect(doc.querySelector(`[data-review="${PROPOSED}"]`)?.textContent).toBe("Review agreement");
+    // The Business agreements tab lists program and data-sharing agreements: all four here, each with one menu.
+    expect(doc.querySelectorAll("[data-row-actions]").length).toBe(4);
     expect(doc.querySelector(`[data-lp-document="${PROPOSED}"]`)?.getAttribute("href")).toBe("https://docs.example.com/p.pdf");
     expect(doc.querySelector("[data-lp-waiting]")?.textContent).toContain("2 agreements wait for you");
     expect(html).toContain('aria-label="Search agreements"');
     expect(html).toContain("Export CSV");
     expect(renderToStaticMarkup(<view.LpAgreementsView rows={[]} />)).toContain("No agreements yet");
+    render(<view.LpAgreementsView rows={ROWS} />);
+    const menu = (id: string) => rowMenuItems(`[data-lp-agreement="${id}"]`);
+    // A licence provider's own program agreement, still open, also takes an oversight audit requirement; the destructive actions come last.
+    expect(await menu(PROPOSED)).toEqual(["Review agreement", "Accept", "Add audit requirement", "Decline"]);
+    expect(await menu(ACCEPTED)).toEqual(["Review agreement", "Sign", "Add audit requirement", "End agreement"]);
+    expect(await menu(SIGNED)).toEqual(["Review agreement", "End agreement"]);
+    expect(await menu(ENDED)).toEqual(["Review agreement"]);
+  });
+
+  it("an empty list with someone to propose to: a title, one sentence and the same Propose button", () => {
+    const targets = [{ side: "counterparty" as const, id: "w1", name: "Acme Labs", apps: [{ id: "a1", name: "Cards", productIds: [] }] }];
+    const doc = new DOMParser().parseFromString(renderToStaticMarkup(<view.LpAgreementsView rows={[]} targets={targets} ctaLabel="Propose MSA" />), "text/html");
+    expect(doc.querySelector("[data-empty-title]")?.textContent).toBe("Propose your first MSA");
+    expect(doc.querySelector("[data-empty-action] button")?.textContent).toBe(doc.querySelector("[data-propose-agreement]")?.textContent);
+    expect(renderToStaticMarkup(<view.LpAgreementsView rows={ROWS} targets={targets} />)).not.toContain("data-empty-state");
   });
 
   it("search and the status filter narrow the rows; Export CSV writes what's shown", () => {
@@ -113,7 +123,7 @@ describe("the provider's agreements", () => {
     }) as unknown as typeof fetch;
     let changed = 0;
     render(<view.LpAgreementsView rows={ROWS} onChanged={() => changed++} fetcher={fetcher} />);
-    await act(async () => void fireEvent.click(document.querySelector(`[data-review="${PROPOSED}"]`)!));
+    await clickAction(`[data-review="${PROPOSED}"]`);
     expect(screen.getByRole("heading", { name: "Review agreement" })).toBeTruthy();
     expect(document.querySelector("[data-agreement-terms]")?.textContent).toBe("Lead Bank's card program, standard terms");
     const inReview = document.querySelector(`[data-review-agreement="${PROPOSED}"] [data-agreement-action="accept"]`) as HTMLButtonElement;
@@ -133,7 +143,7 @@ describe("the provider's agreements", () => {
       return new Response(JSON.stringify({ ok: true, message: "Ended." }), { status: 200 });
     }) as unknown as typeof fetch;
     render(<view.LpAgreementsView rows={ROWS} fetcher={fetcher} />);
-    await act(async () => void fireEvent.click(document.querySelector(`[data-agreement-actions="${SIGNED}"] [data-agreement-action="end"]`)!));
+    await clickAction('[data-agreement-action="end"]', `[data-lp-agreement="${SIGNED}"]`);
     const submit = document.querySelector('[data-agreement-action-submit="end"]') as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     fireEvent.change(document.querySelector("[data-agreement-reason]")!, { target: { value: "Program wound down" } });
@@ -171,7 +181,7 @@ describe("each agreement's scope", () => {
     expect(facet.textContent).toContain("Not set");
     cleanup();
     render(<view.LpAgreementsView rows={ROWS} />);
-    await act(async () => void fireEvent.click(document.querySelector(`[data-review="${SIGNED}"]`)!));
+    await clickAction(`[data-review="${SIGNED}"]`);
     expect(document.querySelector(`[data-review-agreement="${SIGNED}"] [data-agreement-scope]`)?.textContent).toBe("Manpower");
   });
 
@@ -186,7 +196,7 @@ describe("each agreement's scope", () => {
       return new Response(JSON.stringify({ ok: true, message: "Scope changed." }), { status: 200 });
     }) as unknown as typeof fetch;
     render(<view.LpAgreementsView rows={[mine]} fetcher={fetcher} />);
-    await act(async () => void fireEvent.click(document.querySelector(`[data-review="${PROPOSED}"]`)!));
+    await clickAction(`[data-review="${PROPOSED}"]`);
     const change = document.querySelector(`[data-change-scope="${PROPOSED}"]`) as HTMLButtonElement;
     expect(change.textContent).toBe("Change scope");
     await act(async () => void fireEvent.click(change));

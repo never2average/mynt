@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { choose, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
 stubBrowser();
+import { clickAction, rowMenuItems } from "./row-menu";
 import type { Session } from "@/lib/session-store";
 import { csvRow, filterAgreementAudits, findingsText, fromAgreementAudit, fromAgreementAuditList, NO_AGREEMENT_AUDIT_FILTERS, summariesByAgreement } from "@/lib/agreement-audits";
 import { parseStudioCall } from "@/lib/studio-tools";
@@ -235,7 +236,7 @@ describe("the audit sheet", () => {
 });
 
 describe("the licence provider's Agreements tab (Licences page)", () => {
-  it("offers Add audit requirement as a labelled row action on open program agreements only, opening the sheet for that agreement", () => {
+  it("offers Add audit requirement as a labelled row action on open program agreements only, opening the sheet for that agreement", async () => {
     const rows = lpAgreementsFrom({
       agreements: [
         { id: AG1, kind: "program", status: "proposed", app: { id: "a1", name: "Pay app" }, workspace: { id: "w1", name: "Acme Labs" }, products: [], terms_summary: "Program", signatures: {} },
@@ -244,13 +245,15 @@ describe("the licence provider's Agreements tab (Licences page)", () => {
       ],
     })!;
     render(<lp.LpAgreementsView rows={rows} />);
-    const buttons = [...document.querySelectorAll("[data-add-audit-requirement]")];
-    expect(buttons.map((b) => [b.getAttribute("data-add-audit-requirement"), b.textContent])).toEqual([[AG1, "Add audit requirement"]]);
-    fireEvent.click(buttons[0]);
+    // A row's actions are its ⋯ menu: only the open program agreement's has Add audit requirement.
+    const menus: string[][] = [];
+    for (const id of [AG1, AG2, AUDIT]) menus.push(await rowMenuItems(`[data-lp-agreement="${id}"]`));
+    expect(menus.map((m) => m.includes("Add audit requirement"))).toEqual([true, false, false]);
+    await clickAction(`[data-add-audit-requirement="${AG1}"]`);
     expect([...document.querySelectorAll("[data-form-field=agreement] select option")].map((o) => o.getAttribute("value"))).toEqual([AG1]);
     cleanup();
     render(<lp.LpAgreementsView rows={rows} auditRequirements={false} />);
-    expect(document.querySelector("[data-add-audit-requirement]")).toBeNull();
+    expect(await rowMenuItems(`[data-lp-agreement="${AG1}"]`)).not.toContain("Add audit requirement");
   });
 });
 

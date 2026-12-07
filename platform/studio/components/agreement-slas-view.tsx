@@ -7,6 +7,9 @@
 // commitment), Resolve breach (on an open breach). Mynt checks each again; its refusal is shown in its own words.
 import { useEffect, useState } from "react"
 
+import { z } from "zod"
+
+import { FormDrawer, SelectField, send, TextareaField, TextField } from "@/components/form-drawer"
 import type { DetailTable } from "@/components/licences-kit"
 import { dayOf } from "@/components/licences-kit"
 import { Button } from "@/components/ui/button"
@@ -153,6 +156,45 @@ export function SlaFormView({ mode, busy = false, error = null, result = null, o
   )
 }
 
+const commitmentSchema = z.object({
+  metric: z.string().trim().min(3, "Name the metric, in 3 characters or more.").max(200, "200 characters at most."),
+  target: z.string().trim().min(1, "Give the target, for example 99.9.").max(200, "200 characters at most."),
+  unit: z.string().trim().max(40, "40 characters at most."),
+  window: z.string().min(1, "Choose how often it's measured."),
+  source: z.string().trim().min(3, "Say where it's measured from, in 3 characters or more.").max(500, "500 characters at most."),
+  remedy: z.string().trim().max(2000, "2,000 characters at most."),
+})
+
+/** Add commitment: one commitment of a service level agreement, before it's signed (the shared add drawer). "Add
+ * another" for an SLA's several commitments in one sitting. */
+export function AddCommitmentDrawer({ agreementId, title, onClose, onDone, fetcher }: { agreementId: string; title: string; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
+  return (
+    <FormDrawer
+      id="add-commitment"
+      title="Add commitment"
+      description={title}
+      thing="Commitment"
+      schema={commitmentSchema}
+      defaultValues={{ metric: "", target: "", unit: "", window: "monthly", source: "", remedy: "" }}
+      addAnother
+      fields={{ measurement_window: "window", measurement_source: "source" }}
+      onSubmit={(v) => {
+        const { url, body } = slaRequest({ kind: "add", agreementId, title }, v)
+        return send(url, body, { fetcher })
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <TextField name="metric" label="Metric" description="For example, Ledger API availability" maxLength={200} />
+      <TextField name="target" label="Target" description="For example, 99.9" maxLength={200} />
+      <TextField name="unit" label="Unit" optional description="For example, %" maxLength={40} />
+      <SelectField name="window" label="Measured" options={SLA_WINDOWS.map((w) => ({ value: w, label: WINDOW_LABELS[w] }))} />
+      <TextField name="source" label="Measured from" description="For example, the provider's status page" maxLength={500} />
+      <TextareaField name="remedy" label="Remedy when it's missed" optional maxLength={2000} />
+    </FormDrawer>
+  )
+}
+
 export function SlaSheet({ mode, onClose, onDone, fetcher = (...a) => fetch(...a) }: { mode: SlaSheetMode | null; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -177,12 +219,13 @@ export function SlaSheet({ mode, onClose, onDone, fetcher = (...a) => fetch(...a
     setResult(data?.message ?? "Done.")
     onDone()
   }
+  if (mode?.kind === "add") return <AddCommitmentDrawer agreementId={mode.agreementId} title={mode.title} onClose={onClose} onDone={onDone} fetcher={fetcher} />
   return (
     <Sheet open={mode !== null} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg" data-sla-sheet={mode?.kind}>
         <SheetHeader>
           <SheetTitle>{mode ? TITLES[mode.kind] : "SLA"}</SheetTitle>
-          <SheetDescription>{mode?.kind === "add" ? mode.title : "Recorded in the audit trail; the other side is told."}</SheetDescription>
+          <SheetDescription>Recorded in the audit trail; the other side is told.</SheetDescription>
         </SheetHeader>
         <div className="px-4 pb-6">{mode && <SlaFormView key={round} mode={mode} busy={busy} error={error} result={result} onSubmit={(v) => void submit(v)} />}</div>
       </SheetContent>
