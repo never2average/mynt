@@ -158,8 +158,8 @@ export class FreestyleSandboxes implements SandboxHost {
   }
 
   // Machine time, at the configured hourly rate; the agent's model spend is tracked by Mynt's runner.
-  async costDollars(id: string) {
-    return ((await this.fs.usage(id)).seconds / 3600) * (this.opts.usdPerHour ?? 0.2);
+  async costDollars(id: string, opts: { runningOnly?: boolean } = {}) {
+    return ((await this.fs.usage(id, opts)).seconds / 3600) * (this.opts.usdPerHour ?? 0.2);
   }
 
   // The VM's exact state, memory and disk, as a private snapshot new VMs can boot from (Freestyle's

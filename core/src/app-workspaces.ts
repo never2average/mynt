@@ -523,7 +523,9 @@ export class AppWorkspaces {
     if (!w.sandbox_id || !this.sandboxes || !w.developer_id) return;
     if (!force && this.opts.now() - (this.lastSample.get(w.app_id) ?? 0) < SAMPLE_MS) return;
     this.lastSample.set(w.app_id, this.opts.now());
-    const total = await this.sandboxes.costDollars(w.sandbox_id);
+    // Only the time it ran: a paused workspace isn't billed for compute (its storage, a fraction of a cent an hour,
+    // isn't metered).
+    const total = await this.sandboxes.costDollars(w.sandbox_id, { runningOnly: true });
     const delta = total - w.sandbox_usd_seen;
     if (!(delta > 0)) return;
     const running = (await this.openTurns(w.app_id)).find((t) => t.status === "running");
