@@ -231,6 +231,8 @@ The `program_agreements` check's "waiting for your signature" or "waiting for <s
 
 Without client sessions in an environment, its counts are `null` with the reason, never 0.
 
+Each customer, and what happened to them, is in [the customers' audit trail](runtime-api.md#the-customers-audit-trail) (`list_customers`, `get_customer`, `list_customer_activity`).
+
 `set_app_target_segments({ app_id, segments: [{ product_id, segment_id }] })`, for owners and admins, replaces the app's choice. Each entry is a segment its product declares. It is audited as `set_app_target_segments`.
 
 ## E-signature

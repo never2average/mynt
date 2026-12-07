@@ -14,6 +14,7 @@ import { normalizeModel } from "./regulatory.js";
 import { checkWebhookUrl, emitFirmEvent, emitEvent, FIRM_WEBHOOK_EVENTS } from "./runtime.js";
 import type { Db } from "./db.js";
 import type { HeldLicense, ProductRecord, Store, User, VendorBinding } from "./store.js";
+import { actorTag } from "./customer-events-schema.js";
 import { fixtureValue, open, seal, validateValue, vaultAvailable } from "./vault.js";
 import { rampCustomerKey, refreshVerifiedCustomerState, serveRampAdapter } from "./ramp-adapters/index.js";
 import {
@@ -1281,7 +1282,7 @@ async function finishRun(store: Store, run: RunRow, t: ServiceType | null, end: 
     for (const f of t.fills) {
       const v = output[f];
       if (f === CUSTOMER_STATE_FIELD || v == null || validateValue(f, v)) continue; // a stored type can't set where they live
-      await store.putVaultField({ app_id: run.app_id, customer_ref: run.customer_ref, sandbox: run.sandbox, field: f, sealed: seal(String(v).trim(), run.sandbox), source: PREFILL_SOURCE[t.category] ?? "vendor" });
+      await store.putVaultField({ app_id: run.app_id, customer_ref: run.customer_ref, sandbox: run.sandbox, field: f, sealed: seal(String(v).trim(), run.sandbox), source: PREFILL_SOURCE[t.category] ?? "vendor", by: actorTag("vendor", run.entity_id) });
     }
   // A live identity check: one that passed and says where the customer lives is a verified state, for the sponsors
   // that accept this provider (see resolveCustomerState); one that didn't pass suspends what this provider said.

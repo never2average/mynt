@@ -367,6 +367,44 @@ A hosted action refuses to start (`data_required`) until the personal data it se
 
 An action served by a vendor's standard service (`served_by` in the contract) answers with `{ reference, action, status, sandbox }` and only what the service type allows, such as a `redirect_url` to the provider's page for e-sign and e-mandate. It never returns the vendor's result: that goes to the product's builder. See [Calling a vendor's service](vendors-and-marketplace.md#calling-a-vendors-service).
 
+## The customers' audit trail
+
+Everything that happens to an app's customers is recorded in `customer_events`, one append-only row per event. The database writes each row in the same transaction as the action itself: every table that holds a customer's records has a trigger. So no code path can change a customer's records without the trail saying so, and an action that is rolled back leaves no event.
+
+| Event | Written when | Who did it |
+|---|---|---|
+| `session_started` | `POST /v1/client_sessions` | the app key |
+| `disclosure_shown`, `consent_given`, `consent_withdrawn` | `POST /v1/client/evidence` | the customer's client session |
+| `data_stored` | a vault field is written (`/v1/client/fields`, `/v1/client/prefill`, a vendor's prefill): its name and source, never its value | the client session, or the vendor |
+| `data_erased` | `DELETE /v1/client/fields`, with the names of the fields that went, even when nothing was held | the client session |
+| `handoff_started`, `handoff_completed`, `handoff_failed` | `POST /v1/handoffs`, a hosted action, and how the hand-off ended | the app key or the client session; then the app key (sandbox), the developer (`simulate_handoff`) or the product's firm (`report_handoff_outcome`) |
+| `service_requested`, `service_pending`, `service_completed`, `service_failed`, `service_withdrawn`, `service_expired`, `service_reversed`, `service_discarded` | a vendor's standard service (an identity check, a quote, a transfer) is called, answers, or is withdrawn by an erasure | the client session; then the vendor |
+| `identity_verified`, `identity_suspended` | an identity provider's verification of the customer is recorded | the partner firm |
+| `ramp_link_requested`, `ramp_link_linked`, `ramp_link_refused`, `ramp_link_expired` | `POST /v1/client/ramp_links`, and the ramp firm's answer | the client session; then the partner firm |
+| `money_requested`, `money_submitted`, `money_settled`, `money_failed`, `money_reversed` | a money movement is requested (with its vendor run) and changes status | the client session; then the partner, Mynt itself (a stale sweep, giving up, a call never sent) or a Mynt admin closing it |
+| `enrolled`, `enrollment_cancelled`, `enrollment_upgraded` | a consumer enrols in a product directly | the consumer |
+
+Each row has the time, the environment (`sandbox` or live), the app and products, the customer, who did it (`actor_type` and its id) and the record that evidences it (`record_type`, `record_id`: the session, evidence, hand-off, vendor run, movement or enrolment). Its details hold field names, consent purposes, statuses and amounts, never a value the customer gave, a secret or a redirect address. Live rows can't be changed or deleted. Sandbox rows go with a sandbox app that is removed.
+
+Mynt has no complaint intake for end customers yet, so complaints aren't in the trail.
+
+### Who reads it
+
+- **The app's workspace owners and admins** see the app's customers by the app's own `customer_ref`, and their pseudonym.
+- **The product's own firm, its licence providers and Mynt admins** see customers by pseudonym only. The pseudonym is the money ledger's keyed customer key (the one `list_money_movements` shows), so a sponsor can follow one customer from the trail to the ledger. It needs `MYNT_VAULT_KEY` (or else `MYNT_PSEUDONYM_SECRET`); without either, events still appear but customers can't be named, and the list says why.
+- **A licence provider** reading an app sees only the products it sponsors there.
+- Reading by product shows the events about that product. Events about the customer alone (data stored or erased, an identity provider's verification) are read by app, by its owners and admins and by Mynt admins. A product's firm and its sponsors still see the identity check itself, as the vendor service run for their product.
+- **A plain workspace member**, another workspace or a firm that doesn't sponsor the product is refused.
+- People are named as actors only to Mynt admins and the app's owners and admins. Firms are named to everyone.
+
+### Customer tools
+
+- `list_customers({ app_id | product_id, environment?, q?, from?, to?, cursor?, limit? })` lists one row per customer, newest activity first: environments, products, first and last seen, the latest event, and how many sessions, hand-offs and money movements the trail holds for them. A consumer enrolled directly is a customer of the product.
+- `list_customer_activity({ app_id | product_id, customer? | customer_ref?, kinds?, categories?, actor_types?, environment?, from?, to?, cursor?, limit? })` is the trail, newest first, ordered by time and then the order rows were written. It is paged with `next_cursor`, without gaps or repeats.
+- `get_customer({ app_id | product_id, customer | customer_ref })` is one customer with the latest state of each thing the trail holds for them: products, consents by product and purpose (with the evidence), disclosures, hand-offs, vendor services, money movements and enrolments.
+
+Rows from before the trail existed were copied in once from their records, marked `backfilled`, with who resolved a hand-off marked `unrecorded`.
+
 ## Developer modules
 
 Builders publish reusable modules under their own namespace: `check_module`, `publish_module`, `list_modules`. A module is something like an EMI planner component, a journey step or a webhook handler, built on products' developer contracts.

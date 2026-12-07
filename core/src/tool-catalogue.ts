@@ -38,6 +38,7 @@ export const AREA_OF_REGISTRAR: Record<string, ToolAreaId> = {
   registerConsumerTools: "catalogue",
   registerProductRequestTools: "catalogue",
   registerInnovatorTools: "products",
+  registerCustomerTools: "apps",
   registerVersioningTools: "products",
   registerProductStageTools: "products",
   registerDefinitionTools: "products",

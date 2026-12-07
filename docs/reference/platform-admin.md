@@ -503,7 +503,7 @@ It is refused when:
 - it has live money movements;
 - it has any mainnet program, even one only reserved.
 
-Live customer data means any non-sandbox row in `client_sessions`, `client_evidence`, `customer_vault`, `handoffs`, `app_events`, `ramp_link_requests`, `vendor_action_runs` or its webhooks' `webhook_deliveries`, or any row in `customer_verified_states` or `customer_state_erasures`.
+Live customer data means any non-sandbox row in `client_sessions`, `client_evidence`, `customer_vault`, `handoffs`, `app_events`, `ramp_link_requests`, `vendor_action_runs`, `customer_events` or its webhooks' `webhook_deliveries`, or any row in `customer_verified_states` or `customer_state_erasures`.
 
 It is also refused, naming the table, when a table can't be cleaned safely:
 
@@ -520,7 +520,7 @@ It is also refused, naming the table, when a table can't be cleaned safely:
 
 Customer-facing and runtime tables:
 
-`webhook_deliveries`, `webhooks`, `vendor_action_runs`, `ramp_link_requests`, `money_movements` (sandbox only), `client_evidence`, `handoffs`, `client_sessions`, `api_keys`, `app_events`, `customer_vault`, `test_consumers`, `app_journeys`, `app_releases`, `requests` (access requests), `hosting_commands`, `hosted_candidates` (the record of a service's builds that were tested beside the serving one; removal is refused while one of them still has a VM on Mynt's hosting).
+`webhook_deliveries`, `webhooks`, `vendor_action_runs`, `ramp_link_requests`, `money_movements` (sandbox only), `client_evidence`, `handoffs`, `client_sessions`, `api_keys`, `app_events`, `customer_vault`, `test_consumers`, `customer_events` (the sandbox customers' trail), `app_journeys`, `app_releases`, `requests` (access requests), `hosting_commands`, `hosted_candidates` (the record of a service's builds that were tested beside the serving one; removal is refused while one of them still has a VM on Mynt's hosting).
 
 Solana tables:
 
