@@ -265,7 +265,9 @@ There are eight agent workspace folders under `core/workspaces/`:
 | `program-audit/` | The white-box audit of a Solana program before mainnet | Part of the mainnet program gate, with Mynt's own static analysis and hard rules. A Mynt admin signs off | `core/src/solana/mainnet-gate.ts` |
 | `program-red-team/` | The black-box red team of a Solana program before mainnet | Part of the same gate | `core/src/solana/mainnet-gate.ts`, `core/src/solana/gate-scripts.ts` |
 
-See [Coding-agent builds](reference/apps-and-builds.md#coding-agent-builds) and [Agent workspaces](reference/apps-and-builds.md#agent-workspaces).
+**App workspaces.** The builder chat runs the coding team in each app's long-running workspace (`core/src/app-workspaces.ts`): one sandbox machine per app holding its tree, dependencies, dev servers and the agent's Claude Code session, paused when idle and deleted after a day, with everything needed to carry on (the tree as a git bundle and a pushed branch, each conversation's scrubbed session transcript) saved in Mynt after every turn, so a gone machine is rebuilt and the agent resumes (`claude --resume`). Each developer message is one turn. Ship sends the tree through the same verification as any build (`BuildService.shipFromWorkspace`): the agent still never grades its own work.
+
+See [Coding-agent builds](reference/apps-and-builds.md#coding-agent-builds), [App workspaces](reference/apps-and-builds.md#app-workspaces) and [Agent workspaces](reference/apps-and-builds.md#agent-workspaces).
 
 ## Hosting
 
@@ -356,6 +358,7 @@ There are about 165 tables. `core/src/store.ts` creates the core ones; each feat
 | Agreements and risk | `core/src/app-agreements-schema.ts`, `core/src/agreement-esign-schema.ts`, `core/src/agreement-audits-schema.ts`, `core/src/agreement-slas-schema.ts`, `core/src/risk-register-schema.ts`, `core/src/risk-models-schema.ts` | `app_agreements`, `app_target_segments`, `agreement_templates`, `app_agreement_documents`, `agreement_audits`, `agreement_slas`, `risk_register`, `risk_factors`, `risk_treatments`, `risk_controls`, `risk_links`, `risk_grading_versions`, `risk_models` |
 | Money and liquidity | `core/src/store.ts`, `core/src/liquidity-schema.ts`, `core/src/covenant-schema.ts`, `core/src/product-health.ts` | `money_rails`, `money_movements`, `customer_verified_states`, `partner_ledger_sources`, `liquidity_pools`, `pool_commitments`, `pool_withdrawals`, `covenants`, `covenant_breaches`, `product_health_snapshots` |
 | On-chain | `core/src/solana/service.ts`, `core/src/solana/mainnet-gate.ts`, `core/src/treasury.ts`, `core/src/build-env.ts` | `solana_programs`, `solana_program_versions`, `solana_keys`, `solana_mainnet_reviews`, `treasury_pools`, `treasury_deposits`, `treasury_builds`, `solana_build_envs` |
+| App workspaces | `core/src/app-workspaces.ts` | `app_workspaces`, `app_workspace_trees`, `workspace_conversations`, `workspace_turns`, `workspace_activity`, `workspace_spend`, `app_workspace_events` |
 | Agents | `core/src/builds.ts`, `core/src/agent-meter.ts`, `core/src/desk.ts`, `core/src/explore.ts`, `core/src/review.ts`, `core/src/repo-approvals.ts` | `build_runs`, `build_events`, `agent_spend`, `repo_connections`, `app_repositories`, `desk_jobs`, `desk_workspaces`, `desk_reports`, `explore_jobs`, `explore_variants`, `review_cases` |
 | Hosting | `core/src/hosting.ts`, `core/src/usage-meter.ts` | `hosting_tenants`, `hosted_apps`, `hosting_commands`, `usage_samples` |
 | Connector | `core/src/bd.ts` | `bd_prospects`, `bd_contacts`, `bd_messages`, `bd_consents`, `bd_intros`, `bd_runs`, `bd_suppressions`, `bd_erasures`, `bd_settings` |
@@ -370,6 +373,7 @@ There are about 165 tables. `core/src/store.ts` creates the core ones; each feat
 | Loop | Interval | Setting | Does |
 |---|---|---|---|
 | Build worker | 5 seconds | `BUILD_POLL_MS` | Starts, steers, meters, verifies and finishes coding-agent builds (`core/src/builds.ts`) |
+| App workspace worker | 5 seconds | `WORKSPACE_POLL_MS` (else `BUILD_POLL_MS`) | Brings apps' workspaces up, runs and meters their turns, saves their state, pauses and deletes idle machines, rebuilds lost ones, hands ships to the build worker (`core/src/app-workspaces.ts`) |
 | Production review worker | 15 seconds | `PRODUCTION_REVIEW_POLL_MS` | Starts, meters, ends and reads production code reviews (`core/src/production-reviews.ts`) |
 | Product desk worker | 5 seconds | `DESK_POLL_MS` | Runs desk jobs (`core/src/desk.ts`) |
 | Exploration worker | 5 seconds | `DESK_POLL_MS` | Runs algorithm explorations (`core/src/explore.ts`) |

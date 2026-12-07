@@ -22,7 +22,7 @@ const IMAGES = "Build verification and hosting (build once, deploy by digest)";
 export interface PlatformSettingSpec {
   key: string;
   default: string; // "" where Mynt has none: the setting is not set until an admin (or the environment) sets it
-  kind: "usd" | "usd_per_hour" | "usd_per_mtok" | "minutes" | "count" | "megabytes" | "days" | "share" | "text" | "list";
+  kind: "usd" | "usd_per_hour" | "usd_per_mtok" | "minutes" | "hours" | "count" | "megabytes" | "days" | "share" | "text" | "list";
   description: string;
   used_by: string;
   check: Check;
@@ -216,6 +216,23 @@ export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
     description: "How long a verified build's images are kept when nothing runs them. What is online, the build that was online before it, and each app's newest verified build are kept whatever their age",
     used_by: IMAGES,
     check: { type: "number", min: 1, max: 365, integer: true },
+  },
+  // App workspaces (app-workspaces.ts): how long one stays warm, and paused, with nothing happening.
+  {
+    key: "WORKSPACE_IDLE_PAUSE_MINUTES",
+    default: "10",
+    kind: "minutes",
+    description: "How long an app's coding workspace stays warm with nothing happening before Mynt saves it and pauses its machine",
+    used_by: "App workspaces",
+    check: { type: "number", min: 1, max: 240, integer: true },
+  },
+  {
+    key: "WORKSPACE_IDLE_DELETE_HOURS",
+    default: "24",
+    kind: "hours",
+    description: "How long a paused workspace's machine is kept before Mynt deletes it (everything is saved first; the next message rebuilds it)",
+    used_by: "App workspaces",
+    check: { type: "number", min: 1, max: 720, integer: true },
   },
 ];
 const SPEC = new Map(PLATFORM_SETTINGS.map((s) => [s.key, s]));

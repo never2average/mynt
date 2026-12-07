@@ -763,6 +763,8 @@ The settings that aren't secrets (`core/src/platform-settings.ts`), one row each
 | `IMAGE_STORE_REGION` | `us-east-1` | A region name: lower-case letters, digits and dashes |
 | `IMAGE_MAX_MB` | 2048 | A whole number from 16 to 5000 |
 | `IMAGE_KEEP_DAYS` | 14 | A whole number from 1 to 365 |
+| `WORKSPACE_IDLE_PAUSE_MINUTES` | 10 | A whole number from 1 to 240 |
+| `WORKSPACE_IDLE_DELETE_HOURS` | 24 | A whole number from 1 to 720 |
 
 The five `IMAGE_` settings, with the two image store keys in the key vault, turn on [build once, deploy by digest](apps-and-builds.md#build-once-the-release): with the address, the bucket and both keys set, the next build's images are stored and signed and hosting stops building on machines. Half set up counts as not set up, and `ops_status` names what is missing.
 

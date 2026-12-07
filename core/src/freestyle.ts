@@ -28,7 +28,8 @@ export interface DirectHostingProvider {
   // SSH logins for one Linux user on these VMs, valid until expiresAt (one identity, one token, a grant per VM).
   grantAccess(vmIds: string[], linuxUser: string, expiresAt: Date): Promise<{ ssh: Record<string, string>; expires_at: string; identity: string }>;
   // Machine time so far, never under-counted.
-  usage(vmId: string): Promise<{ seconds: number }>;
+  // `runningOnly`: Freestyle's own count of the seconds the VM ran (paused time left out) where it reports one.
+  usage(vmId: string, opts?: { runningOnly?: boolean }): Promise<{ seconds: number }>;
   // Ends a login. An identity the provider says it no longer has (deleted in its dashboard, or by an earlier revoke
   // whose answer was lost) is already ended: { alreadyGone: true }, never an error. Anything else that fails throws.
   revokeAccess(identity: string): Promise<{ alreadyGone?: boolean } | void>;
@@ -160,9 +161,12 @@ export class FreestyleProvider implements DirectHostingProvider {
 
   // Freestyle's own run-seconds can lag (it reads 0 on a VM that has been running), so the larger of that and the
   // time since the VM was created is what spend caps see.
-  async usage(vmId: string) {
+  async usage(vmId: string, opts: { runningOnly?: boolean } = {}) {
     const vm = await this.call<{ totalRunSeconds?: number | null; createdAt?: string }>("GET", `/vms/${encodeURIComponent(vmId)}`).catch(() => ({}) as { totalRunSeconds?: number; createdAt?: string });
     const since = vm.createdAt ? Math.max(0, (Date.now() - Date.parse(vm.createdAt)) / 1000) : 0;
+    // A machine that is paused when idle (an app workspace) runs far less than it exists: its own run count, when
+    // Freestyle gives one. Without one, the time since it was made, as for everything else.
+    if (opts.runningOnly && typeof vm.totalRunSeconds === "number" && Number.isFinite(vm.totalRunSeconds)) return { seconds: Math.max(0, vm.totalRunSeconds) };
     return { seconds: Math.max(vm.totalRunSeconds ?? 0, since) };
   }
 

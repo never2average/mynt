@@ -362,6 +362,9 @@ const WORKSPACE = [
   "product_unarchived",
   "start_build",
   "finish_build",
+  // an app's long-running workspace (app-workspaces.ts)
+  "ship_workspace",
+  "pause_app_workspace",
   "connect_repository",
   "connect_desk_repository",
   "get_app_repository",
