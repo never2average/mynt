@@ -116,7 +116,7 @@ describe("a regulated firm's page: the real-company check", () => {
     expect(card).toContain(RULE);
     expect(card).toContain("gleif_lei: not_found (No LEI record); fincen_msb: not_found");
     expect(card).toMatch(/data-run-checks[^>]*>[\s\S]*?<\/svg>Run checks<\/button>/);
-    expect(FIRM_DETAIL_TABS).toEqual(["members", "licences", "offerings", "products", "onboarding", "checks"]);
+    expect(FIRM_DETAIL_TABS).toEqual(["members", "licences", "offerings", "products", "onboarding", "checks", "documents", "secretarial"]);
     for (const t of ["Onboarding", "Checks"]) expect(html).toMatch(new RegExp(`data-detail-tab="${t.toLowerCase()}"[^>]*>${t}<`));
   });
 

@@ -161,4 +161,4 @@ The tools are `list_secretarial_obligation_types`, `list_secretarial_obligations
 
 ## In Mynt Studio
 
-Workspace Settings has an **Entities** tab, and each entity opens on its own page with four tabs: Documents, Secretarial, Licences and Members. The platform admin's Regulated firms page shows each firm's drive and its secretarial status. See [Settings](studio.md#settings).
+Workspace Settings has an **Entities** tab, and each entity opens on its own page with four tabs: Documents, Secretarial, Licences and Members. The platform admin's Regulated firms page shows each firm's drive and its secretarial status. See [Settings](studio.md#settings) and [Entities](studio.md#entities).

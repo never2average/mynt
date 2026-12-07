@@ -248,13 +248,13 @@ describe("the Settings page (once Workspace)", () => {
     expect(html).toMatch(/role="tablist" aria-label="Settings" data-slot="tabs-list" data-variant="line"/);
   });
 
-  it("has Members, Invitations, Apps and Repositories tabs, from ?tab=", () => {
-    expect([tabOf("members"), tabOf("invitations"), tabOf("apps"), tabOf("repositories"), tabOf("nope"), tabOf(undefined)]).toEqual(["members", "invitations", "apps", "repositories", "members", "members"]);
+  it("has Members, Invitations, Apps, Repositories and Entities tabs, from ?tab=", () => {
+    expect([tabOf("members"), tabOf("invitations"), tabOf("apps"), tabOf("repositories"), tabOf("entities"), tabOf("nope"), tabOf(undefined)]).toEqual(["members", "invitations", "apps", "repositories", "entities", "members", "members"]);
     const view = (tab: "members" | "invitations" | "apps") =>
       renderToStaticMarkup(<WorkspaceView tab={tab} onTab={noop} info={info} members={membersData} apps={appsRows} memberActions={actions} />);
     const html = view("apps");
     const tabs = [...html.matchAll(/role="tab" aria-selected="(true|false)" data-tab="(\w+)"/g)].map((m) => [m[2], m[1]]);
-    expect(tabs).toEqual([["members", "false"], ["invitations", "false"], ["apps", "true"], ["repositories", "false"]]);
+    expect(tabs).toEqual([["members", "false"], ["invitations", "false"], ["apps", "true"], ["repositories", "false"], ["entities", "false"]]);
     expect(html).toContain('role="tablist" aria-label="Settings"');
     expect(html).toContain('data-tab-panel="apps"');
     expect(html).toContain('href="/a1/b1"');
