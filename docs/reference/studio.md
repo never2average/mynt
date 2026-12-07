@@ -603,3 +603,30 @@ Type a question in the command bar and **Ask AI** is the first result: a few wor
 - With no model configured the bar has no Ask AI entry, and search keeps working.
 
 The platform admin's search has its own Ask AI, for Mynt admins. See [Search and Ask AI](platform-admin.md#search-and-ask-ai).
+
+## Type and icon sizes
+
+Studio and the sample chat each keep one small scale, so a role always has the same size on every page. In Studio the sizes are Tailwind's (`text-xs` is 12px, `size-4` is 16px); a new page picks the role, not a size. Nothing is smaller than 12px, and nothing uses a pixel or rem size outside the scale (`test/type-scale.test.ts` checks).
+
+| Role | Studio | Sample chat |
+|---|---|---|
+| Page title (the header's name) | 16px medium (`text-base font-medium`) | 20px (the brand) |
+| Welcome heading on an empty chat | 24px, 30px from `md` (`text-2xl md:text-3xl`), the only display size | `clamp()` from 22–28px |
+| An entity's title on its detail card | 18px semibold (`text-lg`) | 18px |
+| A headline figure (the dashboard's KPIs) | 24px semibold; a figure in a stat strip (P&L, Earn) 18px | `clamp()` from 28px |
+| Sheet, dialog and card title | 16px semibold | 16px |
+| Section heading | 14px semibold (`text-sm font-semibold`) | 18px |
+| Body, table cells, buttons, tabs, menu and sidebar items, chat messages | 14px (`text-sm`) | 15–16px (16px in every input) |
+| Helper and muted text, labels, badges, table captions, tooltips, keys (⌘K) | 12px (`text-xs`) | 12–13px |
+| Code | 12px in blocks and tool names; inline code is 0.85em of its text | 13px blocks, 14px inline |
+| Markdown in a chat message | headings 18, 16, then 14px semibold | |
+
+Docs pages keep Fumadocs' own typography.
+
+| Icon | Size |
+|---|---|
+| In a button, menu item, sidebar item, tab or table action | 16px (`size-4`, what `Button`, the menus and the sidebar give an unsized icon) |
+| Beside 12px text (a composer chip, a status with its words, a badge's chevron) | 14px (`size-3.5`); 12px inside a badge |
+| A floating button on a phone, an empty state or a loading placeholder | 20–24px (`size-5`, `size-6`), and nowhere else |
+
+Every icon-only button is 32px (`size-8`): the sidebar toggle, the rail's buttons, a row's actions, the chat's copy and send. A smaller mark inside a line of text (Earn's info mark) keeps a 32px target around it. Icons are sized with `size-*`, never `h-* w-*`.

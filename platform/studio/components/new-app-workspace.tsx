@@ -174,7 +174,7 @@ export function ProductPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" size="sm" variant="ghost" className="h-8 max-w-56 gap-1.5" aria-label={`Products: ${pickerLabel(picked, products)}`} data-product-picker>
-          <Package />
+          <Package className="size-3.5" />
           <span className="truncate text-xs" data-product-picker-label>
             {pickerLabel(picked, products)}
           </span>

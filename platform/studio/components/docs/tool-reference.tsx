@@ -151,7 +151,7 @@ function InputsTable({ tool }: { tool: DocsTool }) {
                 {r.values.length > 0 && (
                   <p className="mt-1 flex flex-wrap gap-1" data-enum>
                     {r.values.map((v) => (
-                      <code key={v} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.75rem]">
+                      <code key={v} className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
                         {v}
                       </code>
                     ))}

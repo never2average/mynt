@@ -486,7 +486,7 @@ export const DeploymentStatusToolCard: ToolCallMessagePartComponent = ({
         {domain ? `${domain}${path}` : path}
       </span>
       {commitSha && (
-        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
           {commitSha.slice(0, 7)}
         </span>
       )}

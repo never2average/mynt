@@ -24,7 +24,7 @@ export function Calendar({ className, classNames, showOutsideDays = true, ...pro
         caption_label: "text-sm font-medium",
         month_grid: "w-full border-collapse",
         weekdays: "flex",
-        weekday: "flex-1 text-[0.75rem] font-normal text-muted-foreground select-none",
+        weekday: "flex-1 text-xs font-normal text-muted-foreground select-none",
         week: "mt-1 flex w-full",
         day: "relative aspect-square size-(--cell-size) p-0 text-center text-sm select-none",
         day_button:

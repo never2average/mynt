@@ -53,7 +53,7 @@ export function EarnDisclosure() {
       {EARN_DISCLOSURE}
       <Tooltip>
         <TooltipTrigger asChild>
-          <button type="button" className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none" aria-label="About Earn and your money" data-earn-disclosure-info>
+          <button type="button" className="relative inline-flex size-4 items-center justify-center rounded-full after:absolute after:-inset-2 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none" aria-label="About Earn and your money" data-earn-disclosure-info>
             <Info className="size-3.5" />
           </button>
         </TooltipTrigger>

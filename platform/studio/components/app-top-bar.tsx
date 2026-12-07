@@ -60,7 +60,7 @@ export function withPreviewQuery(previewUrl: string, next: string): string {
 }
 
 const iconButton =
-  "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none";
 
 export type AppTopBarProps = {
   /** The app's id once it has loaded: the stage control (promotions) needs it. */

@@ -65,7 +65,7 @@ export function StepStatusMark({ status }: { status: StepStatus }) {
   const Icon = STATUS_ICON[status]
   return (
     <span className={`inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${STATUS_TONE[status]}`} data-step-status={status}>
-      <Icon aria-hidden className="size-4" />
+      <Icon aria-hidden className="size-3.5" />
       {STEP_STATUS_WORDS[status]}
     </span>
   )
