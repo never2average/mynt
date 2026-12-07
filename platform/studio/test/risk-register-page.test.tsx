@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 import { renderToStaticMarkup } from "react-dom/server";
 import { useState } from "react";
 
@@ -479,11 +481,11 @@ describe("Add risk and Review risk", () => {
     const { f, calls } = fetcher();
     const { AddRiskSheet } = await import("@/components/risk-register");
     render(<AddRiskSheet subject={{ type: "platform", id: "mynt" }} owners={[]} open onClose={() => undefined} onDone={() => undefined} fetcher={f} area="third_party" />);
-    expect((document.querySelector('[data-risk-field="risk_area"]') as HTMLSelectElement).value).toBe("third_party");
-    expect((document.querySelector('[data-risk-field="category"]') as HTMLSelectElement).value).toBe("vendor");
-    expect([...document.querySelectorAll('[data-risk-field="risk_area"] option')].map((o) => o.textContent)).toEqual(RISK_AREAS.map((a) => RISK_AREA_LABELS[a]));
-    change('[data-risk-field="title"]', "Card processor outage");
-    await submit("[data-add-risk-form]");
+    expect(document.querySelector('[data-field="riskArea"]')!.textContent).toBe(RISK_AREA_LABELS.third_party);
+    expect(document.querySelector('[data-field="category"]')!.textContent).toBe("Vendor");
+    expect([...document.querySelectorAll('[data-form-field="riskArea"] select option')].map((o) => o.textContent)).toEqual(RISK_AREAS.map((a) => RISK_AREA_LABELS[a]));
+    await fill("title", "Card processor outage");
+    await submitDrawer();
     expect(calls).toEqual([{ url: "/api/admin/risks", body: { action: "add", title: "Card processor outage", category: "vendor", risk_area: "third_party", likelihood: 3, impact: 3 } }]);
   });
 
@@ -504,6 +506,6 @@ describe("Add risk and Review risk", () => {
   it("an app's and a product's sheets don't ask for an area (Mynt gives the category's)", async () => {
     const { AddRiskSheet } = await import("@/components/risk-register");
     render(<AddRiskSheet subject={{ type: "app", id: "app-1" }} owners={[]} open onClose={() => undefined} onDone={() => undefined} />);
-    expect(document.querySelector('[data-risk-field="risk_area"]')).toBeNull();
+    expect(document.querySelector('[data-field="riskArea"]')).toBeNull();
   });
 });

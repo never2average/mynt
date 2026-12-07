@@ -80,6 +80,8 @@ const fetcher = () => {
   })
   return { f: f as unknown as typeof fetch, calls }
 }
+import { field, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers"
+stubBrowser()
 const click = async (sel: string) => act(async () => void fireEvent.click(document.querySelector(sel)!))
 const type = (sel: string, value: string) => fireEvent.change(document.querySelector(sel)!, { target: { value } })
 
@@ -211,7 +213,10 @@ describe("each tab", () => {
     const list = renderToStaticMarkup(<FirmsListView firms={[FIRM_ROW]} onOpen={() => undefined} />)
     for (const s of ["Acme Trust", "Licence provider", "Register regulated firm", "Search regulated firms by name, member email or id"]) expect(list).toContain(s)
     expect(list).not.toContain(">Register firm<")
-    expect(renderToStaticMarkup(<FirmsListView firms={[]} onOpen={() => undefined} />)).toContain("No regulated firms yet. Register the first one.")
+    // Empty: a title, one sentence and the same Register regulated firm button as the toolbar (Pajamas' empty states).
+    const empty = renderToStaticMarkup(<FirmsListView firms={[]} onOpen={() => undefined} />)
+    expect(empty).toContain("Register your first regulated firm")
+    expect(empty).toMatch(/data-empty-cta[^>]*>[\s\S]*?Register regulated firm<\/button>/)
     // A vendor-only firm stays listed, its type in words.
     expect(renderToStaticMarkup(<FirmsListView firms={[{ ...FIRM_ROW, members: [{ id: "v", name: null, email: "v@example.com", roles: ["vendor"] }], types: ["vendor"] }]} onOpen={() => undefined} />)).toContain(">Vendor<")
     // The section's own tabs, in the page: Regulated firms and Licences, on the shared line tabs.
@@ -391,21 +396,32 @@ describe("each action sheet posts to its route", () => {
   it("Register regulated firm", async () => {
     const { f, calls } = fetcher()
     render(<RegisterFirmSheet open onClose={() => undefined} onDone={() => undefined} fetcher={f} />)
-    type("[data-firm-name]", "Acme Trust")
-    type("[data-firm-lei]", "5493001KJTIIGC8Y1R12")
-    expect(document.querySelector('[data-admin-sheet="register-firm"]')!.textContent).toContain("Register regulated firm")
-    expect(document.querySelector("[data-register-firm-submit]")!.textContent).toBe("Register regulated firm")
-    await act(async () => void fireEvent.submit(document.querySelector("[data-register-firm-form]")!))
+    await fill("name", "Acme Trust")
+    await fill("lei", "5493001KJTIIGC8Y1R12")
+    expect(document.querySelector('[data-admin-sheet="register-firm"] [data-slot=sheet-title]')!.textContent).toBe("Register regulated firm")
+    expect(document.querySelector("[data-sheet-submit]")!.textContent).toBe("Register regulated firm")
+    expect(document.querySelector("[data-form-field=lei] label")!.textContent).toBe("LEI(optional)")
+    await submitDrawer()
     expect(calls).toEqual([{ url: "/api/admin/firms", body: { name: "Acme Trust", incorporation: { country: "us" }, regions: ["US"], identifiers: [{ scheme: "lei", value: "5493001KJTIIGC8Y1R12" }] } }])
-    expect(document.querySelector("[data-sheet-result]")?.textContent).toBe("Done by Mynt.")
+  })
+
+  it("Register regulated firm checks its fields on submit, and an LEI's shape", async () => {
+    const { f, calls } = fetcher()
+    render(<RegisterFirmSheet open onClose={() => undefined} onDone={() => undefined} fetcher={f} />)
+    await fill("lei", "nope")
+    await submitDrawer()
+    expect(calls).toEqual([])
+    expect(fieldError("name")).toBe("Give the firm's legal name.")
+    expect(fieldError("lei")).toBe("An LEI is 20 letters and digits, ending in two digits.")
+    expect(document.activeElement).toBe(field("name"))
   })
 
   it("Invite member, with the firm's role picked (only what the firm is)", async () => {
     const { f, calls } = fetcher()
     render(<InviteFirmMemberSheet firm={FIRM_ROW} open onClose={() => undefined} onDone={() => undefined} fetcher={f} />)
     expect(document.querySelector('[data-role="vendor"]')).toBeNull()
-    type("[data-member-email]", "new@example.com")
-    await act(async () => void fireEvent.submit(document.querySelector("[data-invite-member-form]")!))
+    await fill("email", "New@example.com")
+    await submitDrawer()
     expect(calls).toEqual([{ url: `/api/admin/firms/${FIRM}/members`, body: { action: "invite", email: "new@example.com", roles: ["license_provider"] } }])
   })
 
@@ -435,15 +451,17 @@ describe("each action sheet posts to its route", () => {
   it("Add service type, with its schemas as JSON", async () => {
     const { f, calls } = fetcher()
     render(<AddServiceTypeSheet open onClose={() => undefined} onDone={() => undefined} fetcher={f} />)
-    type("[data-type-key]", "bank_account_check")
-    type("[data-type-name]", "Bank account check")
-    type("[data-type-consent]", "account_check")
-    type("[data-type-input]", "not json")
-    await act(async () => void fireEvent.submit(document.querySelector("[data-service-type-form]")!))
+    await fill("key", "bank_account_check")
+    await fill("name", "Bank account check")
+    await fill("consent", "account_check")
+    await fill("input", "not json")
+    await submitDrawer()
     expect(calls).toEqual([])
-    expect(document.querySelector("[data-sheet-error]")?.textContent).toContain("Input schema")
-    type("[data-type-input]", '{"type":"object","required":["pan"]}')
-    await act(async () => void fireEvent.submit(document.querySelector("[data-service-type-form]")!))
+    // The schema's error is on the schema's own field.
+    expect(fieldError("input")).toBe("That isn't valid JSON.")
+    expect(document.querySelector("[data-add-another]")).not.toBeNull()
+    await fill("input", '{"type":"object","required":["pan"]}')
+    await submitDrawer()
     expect(calls[0].url).toBe("/api/admin/vendors/service-types")
     expect(calls[0].body).toMatchObject({ service_type: { region: "US", key: "bank_account_check", category: "identity", consent_purpose: "account_check", moves_money: false, input_schema: { type: "object", required: ["pan"] } } })
   })

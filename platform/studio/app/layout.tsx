@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { DM_Sans, Geist_Mono, Space_Grotesk } from "next/font/google";
 import { headers } from "next/headers";
 import { ThemeProvider } from "@/components/theme-switcher";
+import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BRAND, SITE_DESCRIPTION, SITE_NAME, TITLE_TEMPLATE, SHORT_NAME } from "@/lib/brand";
 import { appUrl } from "@/lib/config";
@@ -67,6 +68,8 @@ export default async function RootLayout({
             anyone else straight to sign-in. */}
         <ThemeProvider nonce={nonce}>
           <TooltipProvider delayDuration={0}>{children}</TooltipProvider>
+          {/* What a drawer added, when the page behind it shows it (components/form-drawer.tsx). */}
+          <Toaster position="bottom-right" />
         </ThemeProvider>
       </body>
     </html>

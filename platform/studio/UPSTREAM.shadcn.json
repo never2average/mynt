@@ -23,6 +23,15 @@
     "components/nav-folders.tsx": "sidebar-07's nav-main (collapsible groups) as the Production, Staging and Ideas folders of the workspace's apps under an Apps label, each with its own icon, exactly one open at a time",
     "components/pnl.tsx": "dashboard-01's chart (shadcn chart and recharts) as the P&L chart: revenue and costs as bars, net as a line, month or week over 3, 6 or 12 periods, gaps for unmeasured periods",
     "components/ui/popover.tsx": "the registry popover (new-york-v4, radix-ui), with its cn import pointed at lib/utils",
-    "components/ui/tabs.tsx": "after the registry tabs and its line variant: the same list/trigger classes (line and default variants via cva), as a controlled TabList of Tab buttons with arrow-key movement instead of Radix Tabs with content panels, since each page keeps its tab in the address"
+    "components/ui/tabs.tsx": "after the registry tabs and its line variant: the same list/trigger classes (line and default variants via cva), as a controlled TabList of Tab buttons with arrow-key movement instead of Radix Tabs with content panels, since each page keeps its tab in the address",
+    "components/ui/label.tsx": "the registry label (new-york-v4, radix-ui), with its cn import pointed at lib/utils",
+    "components/ui/textarea.tsx": "the registry textarea (new-york-v4), with its cn import pointed at lib/utils",
+    "components/ui/checkbox.tsx": "the registry checkbox (new-york-v4, radix-ui), with its cn import pointed at lib/utils and its check icon on the 14px scale",
+    "components/ui/radio-group.tsx": "the registry radio group (new-york-v4, radix-ui), with its cn import pointed at lib/utils",
+    "components/ui/select.tsx": "the registry select (new-york-v4, radix-ui), with its cn import pointed at lib/utils",
+    "components/ui/sonner.tsx": "the registry sonner toaster (new-york-v4, next-themes), its toasts' text on the studio's type scale",
+    "components/ui/field.tsx": "the registry field (new-york-v4), trimmed to the vertical layout the studio's forms use: label, description, control, error",
+    "components/ui/alert-dialog.tsx": "the registry alert dialog (new-york-v4, radix-ui), with its cn and button imports pointed at lib/utils and components/ui/button, and a destructive action variant",
+    "components/ui/alert.tsx": "the registry alert (new-york-v4), with its cn import pointed at lib/utils"
   }
 }

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { fieldError, fill, pick, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { clickAction, rowMenuItems } from "./row-menu";
@@ -239,7 +241,7 @@ describe("the list", () => {
     change('input[aria-label^="Search regulated product risk models"]', "fixed deposit");
     expect(names()).toEqual(["PD scorecard"]);
     change('input[aria-label^="Search regulated product risk models"]', "nothing like it");
-    expect(names()).toEqual(["No models match this search and these filters."]);
+    expect(names()).toEqual(["No results found"]); // Pajamas: a search that empties a list says so, with no button
     change('input[aria-label^="Search regulated product risk models"]', "");
     await click("[data-filters-menu-button]");
     expect([...document.querySelectorAll("[data-facet-heading]")].map((h) => h.textContent)).toEqual(["Source", "Status"]);
@@ -276,25 +278,27 @@ describe("the list", () => {
     const html = renderToStaticMarkup(<RiskModelsAreaView data={{ ...data(), models: { available: false, reason: "Mynt didn't answer with its risk models." } }} />);
     expect(html).toContain("Not available. Mynt didn&#x27;t answer with its risk models.");
     const empty = renderToStaticMarkup(<RiskModelsAreaView data={{ ...data("technology"), models: { available: true, models: [], counts: { draft: 0, active: 0, retired: 0, overdue: 0 } } }} />);
-    expect(empty).toContain("No technology risk models yet. Add the first one.");
+    expect(empty).toContain("Add your first risk model");
+    expect(empty).toMatch(/data-empty-cta[^>]*>[\s\S]*?Add risk model<\/button>/);
     expect(empty).not.toContain("overdue for validation");
   });
 
   it("Add risk model: starts on the tab's area, sends the definition with its JSON lists to the route", async () => {
     const { f, calls } = fetcher();
     render(<AddRiskModelSheet area="third_party" owners={[{ userId: USER, name: "Boss" }]} open onClose={() => undefined} onDone={() => undefined} fetcher={f} />);
-    expect((document.querySelector('[data-model-field="risk_area"]') as HTMLSelectElement).value).toBe("third_party");
-    change('[data-model-field="name"]', "Vendor concentration");
-    change('[data-model-field="purpose"]', "How much rides on one vendor");
-    change('[data-model-field="method"]', "Share of calls per vendor");
-    change('[data-model-field="inputs"]', "not json");
-    await submit("[data-add-risk-model-form]");
+    expect(document.querySelector('[data-field="riskArea"]')!.textContent).toBe("Third-party risk");
+    await fill("name", "Vendor concentration");
+    await fill("purpose", "How much rides on one vendor");
+    await fill("method", "Share of calls per vendor");
+    await fill("inputs", "not json");
+    await submitDrawer();
     expect(calls).toEqual([]);
-    expect(document.querySelector("[data-sheet-error]")!.textContent).toBe("Inputs: that isn't valid JSON.");
-    change('[data-model-field="inputs"]', '[{ "name": "calls", "source": "vendor usage" }]');
-    change('[data-model-field="thresholds"]', '[{ "name": "share", "value": "0.4" }]');
-    change('[data-model-field="next_validation_due"]', "2099-01-01");
-    await submit("[data-add-risk-model-form]");
+    // The list's error is on its own field, not above the form.
+    expect(fieldError("inputs")).toBe("That isn't valid JSON.");
+    await fill("inputs", '[{ "name": "calls", "source": "vendor usage" }]');
+    await fill("thresholds", '[{ "name": "share", "value": "0.4" }]');
+    await fill("due", "2099-01-01");
+    await submitDrawer();
     expect(calls).toEqual([
       {
         url: "/api/admin/risk-models",
@@ -395,9 +399,10 @@ describe("a model's page", () => {
     expect(document.querySelector("[data-link-risk]")!.textContent!.trim()).toBe("Link risk");
     await click("[data-link-risk]");
     expect(document.querySelector('[data-admin-sheet="link-risk"]')).not.toBeNull();
-    change('[data-model-field="risk"]', R9);
-    change('[data-model-field="link-note"]', "Feeds the coverage ratio");
-    await submit(`[data-link-risk-form="${M1}"]`);
+    // A searchable list of Mynt's own risks, never an id to paste.
+    await pick(R9);
+    await fill("note", "Feeds the coverage ratio");
+    await submitDrawer();
     expect(calls).toEqual([{ url: `/api/admin/risk-models/${M1}`, body: { action: "link_risk", risk_id: R9, note: "Feeds the coverage ratio" } }]);
     cleanup();
     // None linked: said so. A Mynt that can't list them: Not available, with why. No risks to pick from: no Link risk.

@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, waitFor, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { choose, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
+import { clickAction, rowMenuItems } from "./row-menu";
+stubBrowser();
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "@/lib/session-store";
 import type { AppSecurity } from "@/lib/app-panel";
@@ -107,11 +110,11 @@ describe("the Security & risk tab", () => {
     expect(html).toContain("No owner");
     expect(html).toContain("2026-01-01 (overdue)");
     expect(html).toContain("1 risk is overdue for review.");
-    // Labelled actions, never icon-only: Add risk once, Review risk on each row.
+    // Add risk once, as the register's labelled call to action; each row's actions (Open, Review risk) are its ⋯ menu.
     expect(html.match(/data-add-risk=/g)).toHaveLength(1);
     expect(html).toContain("Add risk");
-    expect(html.match(/data-review-risk=/g)).toHaveLength(2);
-    expect(html).toContain("Review risk");
+    expect(html.match(/data-row-actions/g)).toHaveLength(2);
+    expect(html).toContain('aria-label="Actions for Session tokens could leak in logs"');
   });
 
   it("signals: a table, an empty answer, or Not available with why; never 0", () => {
@@ -173,20 +176,27 @@ describe("the product's Risk tab", () => {
 });
 
 describe("Add risk and Review risk", () => {
-  it("Add risk sends the risk, with a score preview; empty optional fields are left out", () => {
-    const sent: unknown[] = [];
-    render(<risk.AddRiskView owners={[{ userId: OWNER, name: "Ines" }]} onSubmit={(c) => sent.push(c)} />);
-    const submit = document.querySelector('[data-risk-submit="add"]') as HTMLButtonElement;
+  it("Add risk sends the risk, with a score preview; empty optional fields are left out", async () => {
+    const requests: { url: string; body: unknown }[] = [];
+    const fetcher = (async (url: string, init: RequestInit) => {
+      requests.push({ url, body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify({ ok: true, message: "Risk added." }), { status: 200 });
+    }) as unknown as typeof fetch;
+    render(<risk.AddRiskSheet subject={{ type: "app", id: APP }} owners={[{ userId: OWNER, name: "Ines" }]} open onClose={() => undefined} onDone={() => undefined} fetcher={fetcher} />);
+    const submit = document.querySelector("[data-sheet-submit]") as HTMLButtonElement;
     expect(submit.textContent).toBe("Add risk");
-    expect(submit.disabled).toBe(true);
-    fireEvent.change(document.querySelector('[data-risk-field="title"]')!, { target: { value: "KYC vendor outage" } });
-    fireEvent.change(document.querySelector('[data-risk-field="category"]')!, { target: { value: "vendor" } });
-    fireEvent.change(document.querySelector('[data-risk-field="likelihood"]')!, { target: { value: "4" } });
-    fireEvent.change(document.querySelector('[data-risk-field="impact"]')!, { target: { value: "5" } });
+    expect(submit.disabled).toBe(false); // never disabled: submitting says what's missing
+    await submitDrawer();
+    expect(fieldError("title")).toBe("Say what could go wrong, in 3 characters or more.");
+    expect(requests).toEqual([]);
+    await fill("title", "KYC vendor outage");
+    await choose("category", "vendor");
+    await choose("likelihood", "4");
+    await choose("impact", "5");
     expect(document.querySelector("[data-risk-score-preview]")?.textContent).toBe("Score: 4 × 5 = 20 (Critical)");
-    fireEvent.change(document.querySelector('[data-risk-field="owner"]')!, { target: { value: OWNER } });
-    fireEvent.click(submit);
-    expect(sent).toEqual([{ action: "add", title: "KYC vendor outage", category: "vendor", likelihood: 4, impact: 5, owner_user_id: OWNER }]);
+    await choose("owner", OWNER);
+    await submitDrawer();
+    expect(requests).toEqual([{ url: `/api/apps/${APP}/risks`, body: { action: "add", title: "KYC vendor outage", category: "vendor", likelihood: 4, impact: 5, owner_user_id: OWNER } }]);
   });
 
   it("Review risk sends only what changed, and closing it needs a note", () => {
@@ -213,16 +223,16 @@ describe("Add risk and Review risk", () => {
     let done = 0;
     render(<risk.AddRiskSheet subject={{ type: "app", id: APP }} owners={[]} open onClose={() => undefined} onDone={() => done++} fetcher={fetcher} />);
     await act(async () => undefined);
-    expect(screen.getByRole("heading", { name: "Add risk" })).toBeTruthy();
-    fireEvent.change(document.querySelector('[data-risk-field="title"]')!, { target: { value: "KYC vendor outage" } });
-    await act(async () => void fireEvent.click(document.querySelector('[data-risk-submit="add"]')!));
+    expect(document.querySelector("[data-admin-sheet=add-risk] [data-slot=sheet-title]")!.textContent).toBe("Add risk");
+    await fill("title", "KYC vendor outage");
+    await submitDrawer();
     expect(requests[0].url).toBe(`/api/apps/${APP}/risks`);
-    expect(document.querySelector("[data-risk-error]")?.textContent).toContain("owners and admins");
+    expect(document.querySelector("[data-sheet-error]")?.textContent).toContain("owners and admins");
     expect(done).toBe(0);
     reply = { status: 200, body: { ok: true, message: "Risk added." } };
-    await act(async () => void fireEvent.click(document.querySelector('[data-risk-submit="add"]')!));
-    expect(document.querySelector("[data-risk-result]")?.textContent).toBe("Risk added.");
+    await submitDrawer();
     expect(done).toBe(1);
+    expect(document.querySelector("[data-sheet-error]")).toBeNull();
     cleanup();
 
     render(<risk.ReviewRiskSheet subject={{ type: "product", id: PRODUCT }} risk={REGISTER.risks[0]} owners={[]} onClose={() => undefined} onDone={() => done++} fetcher={fetcher} />);
@@ -305,10 +315,10 @@ describe("three-step scoring in an app's and a product's register", () => {
     rows: [...document.querySelectorAll("[data-risk-register] tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent!.trim())),
   });
 
-  it("the app's table: Inherent, Control and Residual, each level in words with its number, highest residual first", () => {
+  it("the app's table: Inherent, Control and Residual, each level in words with its number, highest residual first", async () => {
     render(<risk.RiskRegisterSection subject={{ type: "app", id: APP }} data={scored} />);
     const t = table();
-    expect(t.head).toEqual(["Risk", "Category", "Inherent", "Control", "Residual", "Owner", "Status", "Review by", "Action"]);
+    expect(t.head).toEqual(["Risk", "Category", "Inherent", "Control", "Residual", "Owner", "Status", "Review by", "Actions"]);
     expect(t.rows.map((r) => [r[0], r[2], r[3], r[4]])).toEqual([
       // Not assessed: the residual is the inherent score, said in words; never a blank, never a 0.
       ["Vendor outage", "3 × 3 = 9 (Medium)", "Not assessed", "9 (Medium), same as inherent: control not assessed"],
@@ -316,18 +326,21 @@ describe("three-step scoring in an app's and a product's register", () => {
       ["Key leak", "2 × 5 = 10 (High)", "Weak", "2 (Low), overridden"],
     ]);
     expect([...document.querySelectorAll("[data-risk-residual]")].map((c) => [c.getAttribute("data-risk-residual"), c.getAttribute("data-residual-level")])).toEqual([["9", "medium"], ["5", "medium"], ["2", "low"]]);
-    expect(t.rows.map((r) => r[8])).toEqual(["Open Review risk", "Open Review risk", "Open Review risk"]);
+    const menus: string[][] = [];
+    for (const id of [A, B, C]) menus.push(await rowMenuItems(`[data-risk="${id}"]`));
+    expect(menus).toEqual([["Open", "Review risk"], ["Open", "Review risk"], ["Open", "Review risk"]]);
   });
 
-  it("the product's table has the same three columns; a reader gets Open, not Review risk", () => {
+  it("the product's table has the same three columns; a reader gets Open, not Review risk", async () => {
     render(<ProductTabBody productId={PRODUCT} data={{ available: true, sections: [], register: { ...scored, canManage: false } }} />);
     const t = table();
-    expect(t.head).toEqual(["Risk", "Category", "Inherent", "Control", "Residual", "Owner", "Status", "Review by", "Action"]);
-    expect(t.rows.map((r) => [r[2], r[3], r[4], r[8]])).toEqual([
-      ["3 × 3 = 9 (Medium)", "Not assessed", "9 (Medium), same as inherent: control not assessed", "Open"],
-      ["5 × 4 = 20 (Critical)", "Strong", "5 (Medium)", "Open"],
-      ["2 × 5 = 10 (High)", "Weak", "2 (Low), overridden", "Open"],
+    expect(t.head).toEqual(["Risk", "Category", "Inherent", "Control", "Residual", "Owner", "Status", "Review by", "Actions"]);
+    expect(t.rows.map((r) => [r[2], r[3], r[4]])).toEqual([
+      ["3 × 3 = 9 (Medium)", "Not assessed", "9 (Medium), same as inherent: control not assessed"],
+      ["5 × 4 = 20 (Critical)", "Strong", "5 (Medium)"],
+      ["2 × 5 = 10 (High)", "Weak", "2 (Low), overridden"],
     ]);
+    expect(await rowMenuItems(`[data-risk="${A}"]`)).toEqual(["Open"]);
   });
 
   it("an older Mynt's risk (likelihood and impact only) is graded here: control not assessed, residual the same as inherent", () => {
@@ -343,7 +356,7 @@ describe("three-step scoring in an app's and a product's register", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => (fetched.push(url), new Response(JSON.stringify({ error: "unsupported", message: "A risk's detail comes with Mynt's next update." }), { status: 501 }))));
     render(<risk.RiskRegisterSection subject={{ type: "app", id: APP }} data={scored} />);
     expect(document.querySelector("[data-risk-detail-sheet]")).toBeNull();
-    await act(async () => void fireEvent.click(document.querySelector(`[data-open-risk="${A}"]`)!));
+    await clickAction(`[data-open-risk="${A}"]`);
     expect(document.querySelector(`[data-risk-detail-sheet="${A}"]`)).not.toBeNull();
     expect(fetched).toEqual([`/api/apps/${APP}/risks/${A}`]);
     cleanup();
@@ -356,7 +369,7 @@ describe("three-step scoring in an app's and a product's register", () => {
     cleanup();
     fetched.length = 0;
     render(<risk.RiskRegisterSection subject={{ type: "app", id: APP }} data={scored} />);
-    await act(async () => void fireEvent.click(document.querySelector(`[data-review-risk="${A}"]`)!));
+    await clickAction(`[data-review-risk="${A}"]`);
     expect(document.querySelector("[data-review-risk-sheet]")).not.toBeNull();
     expect(fetched).toEqual([]);
     vi.unstubAllGlobals();

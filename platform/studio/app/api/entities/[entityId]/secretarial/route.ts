@@ -62,8 +62,10 @@ export async function POST(req: Request, { params }: EntityParams) {
     if (!p.success) return invalid(p.error.issues[0]?.message ?? "That isn't a change this takes.");
     const { action, ...args } = p.data;
     if (action === "add") {
-      await callStudioTool(mynt, "add_secretarial_obligation", { entity_id, ...args });
-      return json({ ok: true, message: "Added to the calendar." });
+      const r = (await callStudioTool(mynt, "add_secretarial_obligation", { entity_id, ...args })) as { obligation?: { id?: unknown } } | null;
+      // The new obligation's id: the drawer shades its row in the calendar behind it.
+      const id = typeof r?.obligation?.id === "string" ? r.obligation.id : null;
+      return json({ ok: true, id, message: "Added to the calendar." });
     }
     if (action === "update") {
       await callStudioTool(mynt, "update_secretarial_obligation", { entity_id, ...args });

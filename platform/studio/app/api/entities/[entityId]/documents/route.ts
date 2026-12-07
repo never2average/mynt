@@ -60,8 +60,11 @@ export async function POST(req: Request, { params }: EntityParams) {
     const a = p.data;
     switch (a.action) {
       case "create_folder":
-        await callStudioTool(mynt, "create_entity_folder", { entity_id, name: a.name, ...(a.parent_id ? { parent_id: a.parent_id } : {}) });
-        return json({ ok: true, message: `Folder '${a.name}' added.` });
+      {
+        const r = (await callStudioTool(mynt, "create_entity_folder", { entity_id, name: a.name, ...(a.parent_id ? { parent_id: a.parent_id } : {}) })) as { folder?: { id?: unknown } } | null;
+        // The new folder's id: the drawer shades its row in the drive behind it.
+        return json({ ok: true, id: typeof r?.folder?.id === "string" ? r.folder.id : null, message: `Folder '${a.name}' added.` });
+      }
       case "rename":
         await callStudioTool(mynt, "rename_entity_drive_item", { entity_id, kind: a.kind, id: a.id, name: a.name });
         return json({ ok: true, message: `Renamed to '${a.name}'.` });

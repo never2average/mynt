@@ -12,17 +12,21 @@
 // A figure Mynt doesn't give says "Not measured", never 0. Server-renderable for the tests.
 import Link from "next/link"
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { z } from "zod"
 import { ArrowLeft, CalendarPlus, Link2 } from "lucide-react"
 
-import { ACTIONS, AdminList, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, FILLS, HIDE, RowActions, TABLE_AREA, useAdminAction } from "@/components/admin-kit"
+import { ACTIONS, AdminList, AdminPeek, AdminSheet, AdminTable, Clip, Field, fieldClass, FILLS, HIDE, NO_RESULTS, RowActions, TABLE_AREA, useAdminAction } from "@/components/admin-kit"
 import { KpiRow } from "@/components/charts"
 import { DriveBrowser } from "@/components/entity-drive"
 import { DateRangeFilter } from "@/components/filter-controls"
+import { FormDrawer, send, SelectField, TextareaField, TextField, type Option } from "@/components/form-drawer"
 import { usePaged, matches } from "@/components/list-layout"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { PickerField } from "@/components/search-picker"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tab, TabList } from "@/components/ui/tabs"
+import { Textarea } from "@/components/ui/textarea"
 import type { Kpi } from "@/lib/dashboard-visual"
 import {
   countOf,
@@ -67,6 +71,12 @@ export function EntitiesTab({ workspaceId, data, canManage, onChanged, onOpen }:
   const open = (id: string) => (onOpen ? onOpen(id) : window.location.assign(entityHref(id)))
   if (!data.supported) return <p className="py-6 text-sm text-muted-foreground" data-entities-unsupported>{data.message ?? "Legal entities come with Mynt's next update."}</p>
   const canLink = Boolean(data.ownFirm) || data.anyFirm
+  const linkButton = (where: "cta" | "empty") => (
+    <Button onClick={() => setLinking(true)} disabled={!canLink} title={canLink ? undefined : "An owner or admin of the workspace who is a member of a firm links it (or a Mynt admin)"} data-link-entity={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <Link2 />
+      Link entity
+    </Button>
+  )
   return (
     <div className={FILLS} data-tab-panel="entities">
       <AdminList
@@ -75,13 +85,7 @@ export function EntitiesTab({ workspaceId, data, canManage, onChanged, onOpen }:
         onSearch={setQuery}
         searchLabel="Search entities by name"
         importable={false}
-        cta={
-          <Button onClick={() => setLinking(true)} disabled={!canLink} title={canLink ? undefined : "An owner or admin of the workspace who is a member of a firm links it (or a Mynt admin)"} data-link-entity>
-            <Link2 />
-            Link entity
-          </Button>
-        }
-        note={entities.length ? null : "A workspace acts for the firms linked here: each has a document drive and a secretarial calendar, kept apart from its products' compliance."}
+        cta={linkButton("cta")}
         page={page}
         pages={pages}
         total={rows.length}
@@ -93,7 +97,7 @@ export function EntitiesTab({ workspaceId, data, canManage, onChanged, onOpen }:
           rowKeys={shown.map((e) => e.entityId)}
           onRow={(i) => shown[i].canRead && open(shown[i].entityId)}
           opens={shown.map((e) => e.canRead)}
-          empty={entities.length ? "No entity matches the search." : "No entity is linked to this workspace yet."}
+          empty={entities.length ? NO_RESULTS : { title: "Link your first entity", body: "A workspace acts for the firms linked here: each has a document drive and a secretarial calendar, kept apart from its products' compliance.", action: canLink ? linkButton("empty") : undefined }}
           rows={shown.map((e) => [
             e.name,
             e.legalForm?.replace(/_/g, " ") ?? "Not set",
@@ -109,54 +113,62 @@ export function EntitiesTab({ workspaceId, data, canManage, onChanged, onOpen }:
           ])}
         />
       </AdminList>
-      {linking && <LinkEntitySheet workspaceId={workspaceId} data={data} onClose={() => setLinking(false)} onDone={onChanged} />}
+      {linking && <LinkEntityDrawer workspaceId={workspaceId} data={data} onClose={() => setLinking(false)} onDone={onChanged} />}
       {unlink && <UnlinkEntitySheet workspaceId={workspaceId} entity={unlink} onClose={() => setUnlink(null)} onDone={onChanged} />}
     </div>
   )
 }
 
-function LinkEntitySheet({ workspaceId, data, onClose, onDone, fetcher }: { workspaceId: string; data: WorkspaceEntities; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
-  const act = useAdminAction(fetcher)
-  const [other, setOther] = useState("")
-  const [pick, setPick] = useState<string>(data.ownFirm?.entityId ?? "")
-  const id = pick === "other" ? other.trim() : pick
+const linkSchema = z.object({ entityId: z.string().min(1, "Choose a firm.") })
+
+/** Link entity: a searchable list of the firms the caller may link (their own; every registered firm for a Mynt
+ * admin), never an id to paste. */
+export function LinkEntityDrawer({ workspaceId, data, onClose, onDone, fetcher }: { workspaceId: string; data: WorkspaceEntities; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
+  const [firms, setFirms] = useState<{ id: string; name: string; note: string | null }[] | null>(data.anyFirm ? null : [])
+  const [why, setWhy] = useState<string | null>(null)
+  useEffect(() => {
+    if (!data.anyFirm) return
+    let live = true
+    ;(async () => {
+      const res = await (fetcher ?? fetch)("/api/admin/firms", { cache: "no-store" }).catch(() => null)
+      const body = (await res?.json().catch(() => null)) as { firms?: { id: string; name: string; legalForm?: string | null; country?: string | null }[]; message?: string } | null
+      if (!live) return
+      if (!res?.ok || !body?.firms) {
+        setWhy(body?.message ?? "Mynt didn't list the registered firms.")
+        return setFirms([])
+      }
+      setFirms(body.firms.map((f) => ({ id: f.id, name: f.name, note: [f.legalForm?.replace(/_/g, " "), f.country?.toUpperCase()].filter(Boolean).join(" · ") || null })))
+    })()
+    return () => {
+      live = false
+    }
+  }, [data.anyFirm, fetcher])
+  const linked = new Set(data.entities.map((e) => e.entityId))
+  const own = data.ownFirm
+  const options: Option[] = [
+    ...(own ? [{ value: own.entityId, label: `${own.name} (your firm)`, description: linked.has(own.entityId) ? "Already linked" : undefined, disabled: linked.has(own.entityId) }] : []),
+    ...(firms ?? []).filter((f) => f.id !== own?.entityId).map((f) => ({ value: f.id, label: f.name, description: linked.has(f.id) ? "Already linked" : (f.note ?? undefined), disabled: linked.has(f.id) })),
+  ]
+  const name = (id: string) => (own?.entityId === id ? own.name : firms?.find((f) => f.id === id)?.name) ?? "The firm"
   return (
-    <AdminSheet open id="link-entity" title="Link entity" description="The workspace acts for this firm: its owners and admins keep the firm's document drive and secretarial calendar. Firms are added by Mynt's admins; you link your own." onClose={onClose} error={act.error} result={act.result}>
-      {data.ownFirm && (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="radio" name="firm" checked={pick === data.ownFirm.entityId} onChange={() => setPick(data.ownFirm!.entityId)} />
-          {data.ownFirm.name} (your firm)
-        </label>
-      )}
-      {data.anyFirm && (
-        <>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="radio" name="firm" checked={pick === "other"} onChange={() => setPick("other")} />
-            Another firm (Mynt admins)
-          </label>
-          {pick === "other" && (
-            <Field label="The firm's id" hint="From Platform admin, Regulated firms">
-              <Input value={other} onChange={(e) => setOther(e.target.value)} aria-label="The firm's id" />
-            </Field>
-          )}
-        </>
-      )}
-      <div className="flex gap-2 pt-2">
-        <Button
-          disabled={!id || act.busy || Boolean(act.result)}
-          onClick={async () => {
-            const r = await act.run(`/api/workspaces/${encodeURIComponent(workspaceId)}/entities`, { entity_id: id })
-            if (r && (r as { ok?: unknown }).ok) onDone()
-          }}
-          data-sheet-submit
-        >
-          Link entity
-        </Button>
-        <Button variant="outline" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-    </AdminSheet>
+    <FormDrawer
+      id="link-entity"
+      title="Link entity"
+      description="The workspace acts for this firm: its owners and admins keep the firm's document drive and secretarial calendar. Firms are added by Mynt's admins; you link your own."
+      thing="Entity"
+      done="linked"
+      schema={linkSchema}
+      defaultValues={{ entityId: own && !linked.has(own.entityId) && !data.anyFirm ? own.entityId : "" }}
+      onSubmit={async (v) => {
+        const out = await send(`/api/workspaces/${encodeURIComponent(workspaceId)}/entities`, { entity_id: v.entityId }, { fetcher, okWhen: (d) => Boolean(d.ok) })
+        return out.ok ? { ...out, key: v.entityId, message: `${name(v.entityId)} is linked. ${out.message ?? ""}`.trim() } : { ...out, field: out.field ?? "entity_id" }
+      }}
+      fields={{ entity_id: "entityId" }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      <PickerField name="entityId" label="Firm" description={data.anyFirm ? "Every firm registered with Mynt (Platform admin, Regulated firms)" : "The firm you're a member of"} options={options} loading={firms === null} unavailable={why && !options.length ? why : null} searchLabel="Search firms by name" />
+    </FormDrawer>
   )
 }
 
@@ -316,7 +328,7 @@ export const statusMark = (s: ObligationStatus) => (
 )
 
 /** The calendar's table and its toolbar; read-only without `docsBase` (the platform admin's Secretarial tab). */
-export function SecretarialTable({ calendar, types = [], onAction, onRow }: { calendar: Secretarial; types?: ObligationType[]; onAction?: (kind: "done" | "change" | "na" | "applicable" | "retire", o: Obligation) => void; onRow: (o: Obligation) => void }) {
+export function SecretarialTable({ calendar, types = [], onAction, onRow, cta }: { calendar: Secretarial; types?: ObligationType[]; onAction?: (kind: "done" | "change" | "na" | "applicable" | "retire", o: Obligation) => void; onRow: (o: Obligation) => void; cta?: (where: "cta" | "empty") => React.ReactNode }) {
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState<string[]>([])
   const [type, setType] = useState<string[]>([])
@@ -342,8 +354,9 @@ export function SecretarialTable({ calendar, types = [], onAction, onRow }: { ca
         { id: "status", label: "Status", options: OBLIGATION_STATUSES.map((s) => ({ value: s, label: OBLIGATION_STATUS_LABELS[s] })), selected: status, onChange: setStatus },
         { id: "type", label: "Type", options: typeOptions, selected: type, onChange: setType },
       ]}
-      onClearFilters={() => (setStatus([]), setType([]))}
+      onClearFilters={() => (setStatus([]), setType([]), setDue({ from: "", to: "" }))}
       dates={<DateRangeFilter label="Next due" from={due.from} to={due.to} future onChange={(from, to) => setDue({ from, to })} />}
+      cta={cta?.("cta")}
       page={page}
       pages={pages}
       total={rows.length}
@@ -354,7 +367,13 @@ export function SecretarialTable({ calendar, types = [], onAction, onRow }: { ca
         cols={["w-[24%]", HIDE.wide, HIDE.wider, null, null, HIDE.wide, HIDE.widest, HIDE.wider, null]}
         rowKeys={shown.map((o) => o.id)}
         onRow={(i) => onRow(shown[i])}
-        empty={calendar.obligations.length ? "No obligation matches." : "Nothing on the calendar yet."}
+        empty={
+          calendar.obligations.length
+            ? NO_RESULTS
+            : cta
+              ? { title: "Add your first obligation", body: "The firm's corporate housekeeping (annual returns, board meetings, filings) goes on this calendar, each with when it falls due.", action: cta("empty") }
+              : "Nothing on the calendar yet."
+        }
         rows={shown.map((o) => [
           o.title,
           o.authority ?? "Not filled in",
@@ -450,15 +469,22 @@ export function SecretarialTab({ base, docsBase, members }: { base: string; docs
         <KpiRow kpis={secretarialKpis(c)} />
         <p className="text-xs text-muted-foreground">The firm's corporate housekeeping, apart from its products' compliance. Overdue obligations show in the workspace's attention list; they never block a product's or an app's promotion.</p>
       </section>
-      {c.write && (
-        <div className="flex justify-end">
-          <Button onClick={() => setSheet({ kind: "add" })} data-add-obligation>
-            <CalendarPlus />
-            Add obligation
-          </Button>
-        </div>
-      )}
-      <SecretarialTable calendar={c} types={state.types} onRow={setPeek} onAction={(kind, o) => setSheet({ kind, o })} />
+      <SecretarialTable
+        calendar={c}
+        types={state.types}
+        onRow={setPeek}
+        onAction={(kind, o) => setSheet({ kind, o })}
+        cta={
+          c.write
+            ? (where) => (
+                <Button onClick={() => setSheet({ kind: "add" })} data-add-obligation={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+                  <CalendarPlus />
+                  Add obligation
+                </Button>
+              )
+            : undefined
+        }
+      />
       <ObligationPeek obligation={peek} docsLink={(id) => `${docsBase}/${encodeURIComponent(id)}/link?view=1`} onClose={() => setPeek(null)} />
       {sheet && <ObligationSheet sheet={sheet} base={base} docsBase={docsBase} types={state.types} members={members} onClose={() => setSheet(null)} onDone={reload} />}
     </div>
@@ -559,44 +585,13 @@ export function ObligationSheet({
         </select>
       </Field>
       <Field label="Notes">
-        <Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} aria-label="Notes" />
+        <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} rows={3} aria-label="Notes" />
       </Field>
     </>
   )
   switch (sheet.kind) {
     case "add":
-      return (
-        <AdminSheet open id="add-obligation" title="Add obligation" description="From Mynt's catalogue of obligation types. Mynt states no law: fill in the authority, jurisdiction, due-date rule and dates from your own advisers." onClose={onClose} error={act.error} result={act.result}>
-          <Field label="Type">
-            <select className={fieldClass} value={typeId} onChange={(e) => setTypeId(e.target.value)} data-field="type_id">
-              {types.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {type && <p className="text-xs text-muted-foreground" data-type-description>{type.description}</p>}
-          <Field label="Title" hint="Leave empty to use the type's name">
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} aria-label="Title" />
-          </Field>
-          {factsFields}
-          {buttons("Add obligation", !typeId, () =>
-            void post({
-              action: "add",
-              type_id: typeId,
-              ...(title.trim().length >= 3 ? { title: title.trim() } : {}),
-              ...(authority.trim() ? { authority: authority.trim() } : {}),
-              ...(jurisdiction.trim() ? { jurisdiction: jurisdiction.trim() } : {}),
-              ...(frequency ? { frequency } : {}),
-              ...(dueRule.trim() ? { due_rule: dueRule.trim() } : {}),
-              ...(nextDue ? { next_due: nextDue } : {}),
-              ...(responsible ? { responsible_user_id: responsible } : {}),
-              ...(notes.trim() ? { notes: notes.trim() } : {}),
-            }),
-          )}
-        </AdminSheet>
-      )
+      return <AddObligationDrawer base={base} types={types} members={members} onClose={onClose} onDone={onDone} fetcher={fetcher} />
     case "change":
       return (
         <AdminSheet open id="change-obligation" title={`Change ${o!.title}`} description="Its facts as the entity knows them. Empty fields clear." onClose={onClose} error={act.error} result={act.result}>
@@ -649,7 +644,7 @@ export function ObligationSheet({
             )}
           </ul>
           <Field label="Note">
-            <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} aria-label="Note" />
+            <Textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} rows={3} aria-label="Note" />
           </Field>
           {buttons("Mark done", !doneOn, () => void post({ action: "done", obligation_id: o!.id, done_on: doneOn, evidence_file_ids: evidence.map((e) => e.id), ...(note.trim() ? { note: note.trim() } : {}) }))}
         </AdminSheet>
@@ -668,4 +663,73 @@ export function ObligationSheet({
         </AdminSheet>
       )
   }
+}
+
+const optionalText = (max: number) => z.string().trim().max(max, `${max} characters at most.`)
+const obligationSchema = z.object({
+  typeId: z.string().min(1, "Choose the obligation's type."),
+  title: z.string().trim().refine((t) => t === "" || t.length >= 3, "A title is 3 characters or more (or leave it empty).").pipe(z.string().max(200)),
+  authority: optionalText(200),
+  jurisdiction: optionalText(100),
+  frequency: z.string(),
+  dueRule: optionalText(500),
+  nextDue: z.string(),
+  responsible: z.string(),
+  notes: optionalText(2000),
+})
+
+/** Add obligation: a type from Mynt's catalogue, then the facts from the firm's own advisers. "Add another" for a
+ * calendar entered in one sitting. */
+export function AddObligationDrawer({ base, types, members, onClose, onDone, fetcher }: { base: string; types: ObligationType[]; members: { userId: string; name: string | null }[]; onClose: () => void; onDone: () => void; fetcher?: typeof fetch }) {
+  return (
+    <FormDrawer
+      id="add-obligation"
+      title="Add obligation"
+      description="From Mynt's catalogue of obligation types. Mynt states no law: fill in the authority, jurisdiction, due-date rule and dates from your own advisers."
+      thing="Obligation"
+      schema={obligationSchema}
+      defaultValues={{ typeId: types[0]?.id ?? "", title: "", authority: "", jurisdiction: "", frequency: "", dueRule: "", nextDue: "", responsible: "", notes: "" }}
+      addAnother
+      fields={{ type_id: "typeId", due_rule: "dueRule", next_due: "nextDue", responsible_user_id: "responsible" }}
+      onSubmit={async (v) => {
+        const out = await send(
+          base,
+          {
+            action: "add",
+            type_id: v.typeId,
+            ...(v.title ? { title: v.title } : {}),
+            ...(v.authority ? { authority: v.authority } : {}),
+            ...(v.jurisdiction ? { jurisdiction: v.jurisdiction } : {}),
+            ...(v.frequency ? { frequency: v.frequency } : {}),
+            ...(v.dueRule ? { due_rule: v.dueRule } : {}),
+            ...(v.nextDue ? { next_due: v.nextDue } : {}),
+            ...(v.responsible ? { responsible_user_id: v.responsible } : {}),
+            ...(v.notes ? { notes: v.notes } : {}),
+          },
+          { fetcher, okWhen: (d) => Boolean(d.ok) },
+        )
+        const id = out.data?.obligation_id ?? (out.data?.obligation as { id?: unknown } | undefined)?.id
+        return out.ok && !out.key && typeof id === "string" ? { ...out, key: id } : out
+      }}
+      onAdded={onDone}
+      onClose={onClose}
+    >
+      {(form) => {
+        const type = types.find((t) => t.id === form.watch("typeId"))
+        return (
+          <>
+            <SelectField name="typeId" label="Type" description={type?.description} options={types.map((t) => ({ value: t.id, label: t.name }))} />
+            <TextField name="title" label="Title" optional description="Leave empty to use the type's name" maxLength={200} />
+            <TextField name="authority" label="Authority" optional description={type?.authorityHint || "Who it's owed to, in your advisers' words"} maxLength={200} />
+            <TextField name="jurisdiction" label="Jurisdiction" optional description="For example, the state of incorporation" maxLength={100} />
+            <SelectField name="frequency" label="How often" optional none={type ? `As the type says (${FREQUENCY_LABELS[type.frequency as Frequency] ?? type.frequency})` : "As the type says"} options={FREQUENCIES.map((f) => ({ value: f, label: FREQUENCY_LABELS[f] }))} />
+            <TextField name="dueRule" label="When it falls due" optional description="The due-date rule, in the entity's own words" maxLength={500} />
+            <TextField name="nextDue" label="Next due date" optional type="date" />
+            <SelectField name="responsible" label="Responsible" optional none="Nobody named" options={members.map((m) => ({ value: m.userId, label: m.name ?? m.userId }))} />
+            <TextareaField name="notes" label="Notes" optional maxLength={2000} />
+          </>
+        )
+      }}
+    </FormDrawer>
+  )
 }

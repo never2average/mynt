@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clickAction, rowMenuItems } from "./row-menu";
+import { field, fieldError, fill, stubBrowser, submitDrawer } from "./drawer-helpers";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/services/svc-1",
@@ -28,6 +29,7 @@ const { groupByStage } = await import("@/lib/workspaces");
 type StagedApp = import("@/lib/workspaces").StagedApp;
 
 beforeAll(() => {
+  stubBrowser();
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -249,14 +251,17 @@ describe("Platform admin → Vendors → Requested service types", () => {
     await clickAction(`[data-define-from-request="${REQ}"]`);
     const sheet = document.querySelector('[data-admin-sheet="add-service-type"]') as HTMLElement;
     expect(sheet.textContent).toContain("Define from request");
-    expect((sheet.querySelector("[data-type-name]") as HTMLInputElement).value).toBe("Proof of address");
-    expect((sheet.querySelector("[data-type-key]") as HTMLInputElement).value).toBe("proof_of_address");
-    expect((sheet.querySelector("[data-type-region]") as HTMLInputElement).value).toBe("US");
-    expect(JSON.parse((sheet.querySelector("[data-type-input]") as HTMLTextAreaElement).value).properties.line1).toEqual({ type: "string" });
-    // The admin edits before adding: the consent is theirs to name.
-    expect((sheet.querySelector("[data-add-service-type-submit]") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(sheet.querySelector("[data-type-consent]")!, { target: { value: "address_check" } });
-    await act(async () => void fireEvent.submit(sheet.querySelector("[data-service-type-form]")!));
+    expect(field("name", sheet)!.value).toBe("Proof of address");
+    expect(field("key", sheet)!.value).toBe("proof_of_address");
+    expect(field("region", sheet)!.value).toBe("US");
+    expect(JSON.parse(field("input", sheet)!.value).properties.line1).toEqual({ type: "string" });
+    // The admin edits before adding: the consent is theirs to name. Adding without it says so on the field.
+    expect((sheet.querySelector("[data-sheet-submit]") as HTMLButtonElement).disabled).toBe(false);
+    await submitDrawer(sheet);
+    expect(posted).toHaveLength(0);
+    expect(fieldError("consent", sheet)).toBe("Name the consent it needs.");
+    await fill("consent", "address_check", sheet);
+    await submitDrawer(sheet);
     await settle();
     expect(posted).toHaveLength(1);
     expect(posted[0].url).toBe("/api/admin/vendors/service-types");

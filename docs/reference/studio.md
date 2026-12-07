@@ -649,6 +649,21 @@ Type a question in the command bar and **Ask AI** is the first result: a few wor
 
 The platform admin's search has its own Ask AI, for Mynt admins. See [Search and Ask AI](platform-admin.md#search-and-ask-ai).
 
+## Adding things
+
+Every add, create, link, register, invite and upload in Studio works the same way. It follows GitLab's Pajamas design system: its [drawer](https://design.gitlab.com/components/drawer), [forms](https://design.gitlab.com/patterns/forms), [saving and feedback](https://design.gitlab.com/patterns/saving-and-feedback), [empty states](https://design.gitlab.com/patterns/empty-states) and [modal](https://design.gitlab.com/components/modal) guidance. Pajamas is the guidance only; the components are shadcn's (`components/form-drawer.tsx`).
+
+- **A drawer, with the list still behind it.** The button that opens it names what it adds ("Add obligation", "Register regulated firm", "Link entity"), and the drawer has the same title. One optional line explains it. The fields are one column that scrolls. The footer stays at the bottom: the action first, then **Cancel**.
+- **Labels on top.** Every field is required unless its label says "(optional)". Help text sits under the label, and an error sits under the field. Notes and reasons are multi-line.
+- **The action is never greyed out to say something is missing.** Pressing it checks every field, shows each error on its field and moves to the first one. A field is also checked when you leave it, then again as you fix it. If Mynt refuses, the message goes on the field it names, or above the form.
+- **Keys.** ⌘ or Ctrl+Enter sends from anywhere in the drawer. Enter sends from a one-line field, but never from a multi-line field or a list's search. The first field has the focus when the drawer opens, and the focus goes back to the button when it closes.
+- **Nothing is lost by accident.** Closing a drawer with changes in it (Escape, a click outside, ✕ or **Cancel**) asks **Discard changes?** first. Leaving the page asks too. Nothing is saved by itself: financial data is never saved automatically.
+- **While it sends**, the action shows a spinner, and pressing it again does nothing, so nothing is added twice.
+- **After adding.** If the new item shows in the list behind, the drawer closes and the list refreshes. The new row is shaded for a moment, and a message says what was added ("Obligation added") with **View**. If the list won't show it (a search, a filter or paging hides it), the drawer stays open with a success note and a link to it. Lists that are often filled in one sitting (obligations, risks, service types) offer **Add another**, which keeps the drawer open and empty. The fields start empty every time the drawer opens.
+- **Pick, never paste.** Choosing a firm, a risk, or what someone joins is a list you can search, never an id to paste.
+- **An empty list** has a short title, one sentence and the same button as its toolbar. A search that hides every row says "No results found", with no button.
+- **Invite member** is the same drawer everywhere it's offered: an email, then the role.
+
 ## Type and icon sizes
 
 Studio and the sample chat each keep one small scale, so a role always has the same size on every page. In Studio the sizes are Tailwind's (`text-xs` is 12px, `size-4` is 16px); a new page picks the role, not a size. Nothing is smaller than 12px, and nothing uses a pixel or rem size outside the scale (`test/type-scale.test.ts` checks).

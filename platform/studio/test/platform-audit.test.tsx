@@ -52,6 +52,8 @@ const fetcher = () => {
 const type = (sel: string, value: string) => fireEvent.change(document.querySelector(sel)!, { target: { value } });
 // A click on what the selector names: on the page, or the item of a row's actions menu (test/row-menu.ts).
 const click = clickAction;
+import { fieldError, fill, pick, pickRadio, stubBrowser, submitDrawer } from "./drawer-helpers";
+stubBrowser();
 const submit = (sel: string) => act(async () => void fireEvent.submit(document.querySelector(sel)!));
 
 const ENTRIES = audit.auditEntriesFrom(
@@ -244,10 +246,11 @@ describe("a workspace's Members tab", () => {
   it("Invite member (role owner, admin or member), Change role, Remove (confirmed) and withdrawing an invitation post to the workspace's route", async () => {
     const { f, calls } = fetcher();
     render(<InviteWorkspaceMemberSheet workspace={WS_DETAIL.workspace} open onClose={() => undefined} onDone={() => undefined} fetcher={f} />);
-    expect([...document.querySelectorAll("[data-workspace-role] option")].map((o) => o.getAttribute("value"))).toEqual(["owner", "admin", "member"]);
-    type("[data-member-email]", "New@Example.com");
-    fireEvent.change(document.querySelector("[data-workspace-role]")!, { target: { value: "admin" } });
-    await submit("[data-invite-workspace-member-form]");
+    // The shared Invite member drawer: the role is one of three, each saying what it lets them do.
+    expect([...document.querySelectorAll("[data-form-field=role] [data-option]")].map((o) => o.getAttribute("data-option"))).toEqual(["owner", "admin", "member"]);
+    await fill("email", "New@Example.com");
+    await pickRadio("role", "admin");
+    await submitDrawer();
     cleanup();
     render(<WorkspaceMembersTable detail={WS_DETAIL} fetcher={f} />);
     await click(`[data-change-role="m:${USER}"]`);
@@ -293,28 +296,27 @@ describe("the Overview's Invite person", () => {
   it("email, then a firm with the firm's role: posts the firm's Invite member", async () => {
     const { f, calls } = fetcher();
     render(<InvitePersonSheet open onClose={() => undefined} places={places} fetcher={f} />);
-    type("[data-person-email]", "new@example.com");
-    type("[data-joins-search]", "acme");
-    expect(document.querySelectorAll("[data-join]")).toHaveLength(1);
-    await click(`[data-join="firm:${FIRM}"]`);
-    expect(document.querySelector('[data-role="license_provider"]')).not.toBeNull();
-    expect(document.querySelector("[data-workspace-role]")).toBeNull();
-    await submit("[data-invite-person-form]");
+    await fill("email", "new@example.com");
+    // Joins is a searchable list of firms and team workspaces, never an id to paste.
+    expect([...document.querySelectorAll("[data-picker-option]")].map((o) => o.getAttribute("data-picker-option"))).toEqual([`firm:${FIRM}`, `workspace:${WS}`]);
+    await pick(`firm:${FIRM}`);
+    expect(document.querySelector('[data-form-field=firmRoles] [data-option="license_provider"]')).not.toBeNull();
+    expect(document.querySelector("[data-form-field=wsRole]")).toBeNull();
+    await submitDrawer();
     expect(calls).toEqual([{ url: `/api/admin/firms/${FIRM}/members`, body: { action: "invite", email: "new@example.com", roles: ["license_provider"] } }]);
   });
 
   it("email, then a workspace with its role: posts the workspace's Invite member; an email that isn't one sends nothing", async () => {
     const { f, calls } = fetcher();
     render(<InvitePersonSheet open onClose={() => undefined} places={places} fetcher={f} />);
-    type("[data-person-email]", "not-an-email");
-    type("[data-joins-search]", "team");
-    await click(`[data-join="workspace:${WS}"]`);
-    await submit("[data-invite-person-form]");
+    await fill("email", "not-an-email");
+    await pick(`workspace:${WS}`);
+    await submitDrawer();
     expect(calls).toEqual([]);
-    expect(document.querySelector("[data-email-invalid]")).not.toBeNull();
-    type("[data-person-email]", "new@example.com");
-    fireEvent.change(document.querySelector("[data-workspace-role]")!, { target: { value: "owner" } });
-    await submit("[data-invite-person-form]");
+    expect(fieldError("email")).toBe("That isn't an email address.");
+    await fill("email", "new@example.com");
+    await pickRadio("wsRole", "owner");
+    await submitDrawer();
     expect(calls).toEqual([{ url: `/api/admin/workspaces/${WS}/members`, body: { action: "invite", email: "new@example.com", role: "owner" } }]);
   });
 });
