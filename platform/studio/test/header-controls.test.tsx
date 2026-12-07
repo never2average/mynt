@@ -109,12 +109,12 @@ describe("the header's GitHub control", () => {
     expect(manage.textContent).toContain("Manage linked accounts");
     expect(manage.getAttribute("href")).toBe(MANAGE);
     expect(manage.getAttribute("target")).toBeNull();
-    // Connect repository opens the same dialog as Settings.
+    // Connect repository opens the same drawer as Settings.
     await act(async () => {
       fireEvent.click(menu.querySelector("[data-menu-connect]")!);
     });
     expect(screen.getByRole("dialog").textContent).toContain("Connect repository");
-    expect(screen.getByLabelText("Repository (owner/name)")).toBeTruthy();
+    expect(screen.getByLabelText("Repository")).toBeTruthy();
   });
 
   it("not linked: Link GitHub, to the account page in the same tab", () => {

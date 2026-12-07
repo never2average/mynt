@@ -7,15 +7,16 @@
 // CSV, Connect repository) over a paged table. Server-renderable for the tests.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Download, ExternalLink, GitBranchPlus } from "lucide-react"
+import { z } from "zod"
 
+import { EmptyState } from "@/components/admin-kit"
 import { FiltersPopover } from "@/components/filter-controls"
+import { FormDrawer, TextField } from "@/components/form-drawer"
 import { downloadCsv } from "@/components/licences-view"
 import { ListLayout, matches, usePaged } from "@/components/list-layout"
 import { dateOf } from "@/lib/format-date"
 import { StatusDot } from "@/components/promotion-view"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toCsv } from "@/lib/compliance"
@@ -70,9 +71,25 @@ export function ConnectResultView({ result }: { result: ConnectResult }) {
   )
 }
 
+const repoSchema = z.object({
+  repository: z
+    .string()
+    .trim()
+    .min(1, "Enter the repository as owner/name.")
+    .refine((r) => REPOSITORY.test(r), "Enter it as owner/name, like octo-org/savings-app."),
+})
+
+/** The link that goes with what Mynt answered: install the GitHub App, or link your GitHub account. */
+const resultLink = (result: ConnectResult) => {
+  const href = result.kind === "install" ? result.installUrl : result.kind === "pending" || result.kind === "rejected" ? result.manageUrl : null
+  return href ? { label: result.kind === "install" ? "Install the GitHub App" : "Link your GitHub account", href } : null
+}
+
 /**
- * Connect repository: a labelled button and its dialog. Given `open` and `onOpenChange` (the
- * header's GitHub menu), the dialog is opened from outside and `trigger={false}` drops the button.
+ * Connect repository: a labelled button and the shared drawer it opens (components/form-drawer.tsx). Given `open` and
+ * `onOpenChange` (the header's GitHub menu), the drawer is opened from outside and `trigger={false}` drops the button.
+ * Approved at once: the drawer closes and the list shows it. Waiting for an admin, rejected, or the GitHub App not
+ * installed: the drawer stays open with what Mynt said and the link that helps.
  */
 export function ConnectRepository({
   enabled,
@@ -90,89 +107,37 @@ export function ConnectRepository({
   const [openState, setOpenState] = useState(false)
   const open = openProp ?? openState
   const setOpen = (o: boolean) => (onOpenChange ? onOpenChange(o) : setOpenState(o))
-  const [repository, setRepository] = useState("")
-  const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<ConnectResult | null>(null)
-  const [busy, setBusy] = useState(false)
-  const valid = REPOSITORY.test(repository.trim())
-
-  const connect = async () => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    const res = await fetch("/api/repositories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repository: repository.trim() }) }).catch(() => null)
-    const body = (await res?.json().catch(() => null)) as { result?: ConnectResult; message?: string } | null
-    setBusy(false)
-    if (res?.ok && body?.result) {
-      setResult(body.result)
-      onConnected?.()
-    } else setError(body?.message ?? "Couldn't connect it. Please try again.")
-  }
-
-  // Opened from outside: start from an empty form.
-  useEffect(() => {
-    if (openProp) {
-      setResult(null)
-      setError(null)
-    }
-  }, [openProp])
-
   return (
     <>
-      {trigger && <Button
-        disabled={!enabled}
-        onClick={() => {
-          setOpen(true)
-          setResult(null)
-          setError(null)
-        }}
-        data-connect-repository
-      >
-        <GitBranchPlus />
-        Connect repository
-      </Button>}
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
-          <DialogHeader>
-            <DialogTitle>Connect repository</DialogTitle>
-          </DialogHeader>
-          {result ? (
-            <>
-              <ConnectResultView result={result} />
-              <DialogFooter>
-                <Button onClick={() => setOpen(false)}>Done</Button>
-              </DialogFooter>
-            </>
-          ) : (
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void connect()
-              }}
-            >
-              <label className="flex flex-col gap-1.5 text-sm font-medium">
-                Repository
-                <Input value={repository} onChange={(e) => setRepository(e.target.value)} placeholder="owner/name" aria-label="Repository (owner/name)" maxLength={200} />
-              </label>
-              {repository.trim() && !valid && <p className="text-sm text-muted-foreground">Enter it as owner/name, like octo-org/savings-app.</p>}
-              {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-              <DialogFooter>
-                <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={!valid || busy}>
-                  Connect repository
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
+      {trigger && (
+        <Button disabled={!enabled} onClick={() => setOpen(true)} data-connect-repository>
+          <GitBranchPlus />
+          Connect repository
+        </Button>
+      )}
+      {open && (
+        <FormDrawer
+          id="connect-repository"
+          title="Connect repository"
+          thing="Repository"
+          done="connected"
+          schema={repoSchema}
+          defaultValues={{ repository: "" }}
+          onSubmit={async (v) => {
+            const res = await fetch("/api/repositories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repository: v.repository }) }).catch(() => null)
+            const body = (await res?.json().catch(() => null)) as { result?: ConnectResult; message?: string; field?: string } | null
+            if (!res?.ok || !body?.result) return { ok: false, message: body?.message ?? "Couldn't connect it. Please try again.", field: body?.field ?? null }
+            const result = body.result
+            const said = connectResultText(result)
+            if (result.kind === "approved") return { ok: true, message: said }
+            return { ok: true, message: said, visible: false, view: resultLink(result) }
+          }}
+          onAdded={() => onConnected?.()}
+          onClose={() => setOpen(false)}
+        >
+          <TextField name="repository" label="Repository" description="As owner/name, like octo-org/savings-app" maxLength={200} autoComplete="off" />
+        </FormDrawer>
+      )}
     </>
   )
 }
@@ -256,8 +221,14 @@ export function RepositoriesTab({ state, onConnected }: { state: ReposState; onC
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={5} className="py-10 text-center text-muted-foreground">
-                  {repos.length ? "No repository matches the search." : "No repositories connected yet."}
+                <TableCell colSpan={5} className="py-10 text-center whitespace-normal text-muted-foreground" data-empty-row>
+                  {repos.length ? (
+                    "No results found"
+                  ) : state.connect ? (
+                    <EmptyState title="Connect your first repository" body="Your apps' builds push to the GitHub repositories you connect here, once Mynt or an admin approves each one." action={<ConnectRepository enabled onConnected={onConnected} />} />
+                  ) : (
+                    "No repositories connected yet."
+                  )}
                 </TableCell>
               </TableRow>
             )}
