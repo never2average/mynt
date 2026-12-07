@@ -24,6 +24,8 @@ import { ChatWelcome } from "@/components/chat-welcome"
 import { ChatWorkspaceShell } from "@/components/chat-workspace-shell"
 import { DocsButton } from "@/components/connect-agent"
 import { CreateProductSheet } from "@/components/create-product-sheet"
+import { CustomerEvents, CustomersList } from "@/components/customer-trail"
+import { Section } from "@/components/dashboard-panels"
 import { productTransport } from "@/components/new-app-workspace"
 import { ProductArchiveSheet, type ArchiveMode } from "@/components/product-archive-sheet"
 import { ProductChat, type DraftCards } from "@/components/product-chat"
@@ -227,12 +229,27 @@ export function TabSectionView({ section }: { section: TabSection }) {
   )
 }
 
-export function ProductTabBody({ data, productId = "", onChanged }: { data: ProductTabData | NotYet; productId?: string; onChanged?: () => void }) {
+// `tab`: Customers and Activity also show the product's customers and their trail, across the apps that use it
+// (components/customer-trail.tsx), by pseudonym: whatever the definition says.
+export function ProductTabBody({ data, productId = "", onChanged, tab, refresh = null }: { data: ProductTabData | NotYet; productId?: string; onChanged?: () => void; tab?: ProductTab; refresh?: unknown }) {
+  const trail =
+    productId && tab === "customers" ? (
+      <Section id="product-customer-list" title="Customers" description="Each customer of this product across the apps that use it, and consumers enrolled directly, by pseudonym. Open one for their trail.">
+        <CustomersList scope={{ kind: "product", id: productId }} refresh={refresh} />
+      </Section>
+    ) : productId && tab === "activity" ? (
+      <Section id="product-customer-events" title="Customer events" description="What happened to this product's customers, newest first. Filter by event type, environment, who and dates.">
+        <CustomerEvents scope={{ kind: "product", id: productId }} refresh={refresh} />
+      </Section>
+    ) : null
   if (!data.available)
     return (
-      <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground" data-not-yet>
-        Not available yet. {data.reason}
-      </p>
+      <div className="flex flex-col gap-6">
+        <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground" data-not-yet>
+          Not available yet. {data.reason}
+        </p>
+        {trail}
+      </div>
     )
   return (
     <div className="flex flex-col gap-6">
@@ -240,6 +257,7 @@ export function ProductTabBody({ data, productId = "", onChanged }: { data: Prod
       {data.sections.map((s) => (
         <TabSectionView key={s.id} section={s} />
       ))}
+      {trail}
     </div>
   )
 }
@@ -273,7 +291,7 @@ export function ProductInfoTab({ productId, tab, active, refresh = 0 }: { produc
             {state.message}
           </p>
         )}
-        {state.kind === "ready" && <ProductTabBody data={state.data} productId={productId} onChanged={() => void reload()} />}
+        {state.kind === "ready" && <ProductTabBody data={state.data} productId={productId} onChanged={() => void reload()} tab={tab} refresh={updatedAt} />}
       </div>
     </div>
   )

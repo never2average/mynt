@@ -54,6 +54,7 @@ import { registerEsignAdminTools, type EsignSettings } from "./esign-settings.js
 import { registerAgreementAuditTools } from "./agreement-audits.js";
 import { registerAgreementSlaTools } from "./agreement-slas.js";
 import { registerMoneyRailTools } from "./money-rails.js";
+import { registerCustomerTools } from "./customer-events.js";
 import { registerFirmCheckAdminTools } from "./firm-check-tools.js";
 import { registerProductHealthTools } from "./product-health-tools.js";
 import { registerPartnerKitTools } from "./partner-kit.js";
@@ -199,6 +200,10 @@ export function createServer(store: Store, user: User | null = null, ctx: AdminC
     if (!has("innovator")) registerRosterTools(server, store, user!);
     registerLicenseProviderTools(server, store, user!);
   }
+  // The customers' audit trail (customer-events.ts): an app's workspace owners and admins read their app's customers by
+  // reference; a product's firm, its licence providers and Mynt admins read them by pseudonym.
+  if (has("developer") || has("license_provider") || has("admin"))
+    registerCustomerTools(server, store, user!, { admin: has("admin"), licenceProvider: has("license_provider"), builder: has("innovator"), developer: has("developer") });
   if (has("license_provider") || has("admin") || has("innovator")) registerMoneyRailTools(server, store, user!, { admin: has("admin"), licenceProvider: has("license_provider"), builder: has("innovator") });
   if (has("vendor")) {
     registerVendorTools(server, store, user!, { ...ctx.vendors, admin: has("admin") });

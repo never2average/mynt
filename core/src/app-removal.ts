@@ -37,6 +37,8 @@ export const APP_REMOVAL_STEPS: { table: string; where: string; list?: string }[
   { table: "app_events", where: "t.app_id = $1" },
   { table: "customer_vault", where: "t.app_id = $1" },
   { table: "test_consumers", where: "t.app_id = $1" },
+  // Its sandbox customers' audit trail (customer-events.ts), after every table whose removal could still write to it.
+  { table: "customer_events", where: "t.app_id = $1" },
   { table: "app_journeys", where: "t.app_id = $1" },
   { table: "app_releases", where: "t.app_id = $1", list: "version" },
   { table: "requests", where: "t.app_id = $1" },
@@ -101,7 +103,7 @@ const OFFERINGS_SERVED = `SELECT id::text AS id, name, status FROM ${T}.vendor_o
 
 // Rows that are a live customer's: any of them and the app is refused.
 const LIVE: { table: string; where: string }[] = [
-  ...["client_sessions", "client_evidence", "customer_vault", "handoffs", "app_events", "ramp_link_requests", "vendor_action_runs", "money_movements"].map((table) => ({
+  ...["client_sessions", "client_evidence", "customer_vault", "handoffs", "app_events", "ramp_link_requests", "vendor_action_runs", "money_movements", "customer_events"].map((table) => ({
     table,
     where: "t.app_id = $1 AND NOT t.sandbox",
   })),

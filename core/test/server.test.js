@@ -52,6 +52,8 @@ const DEVELOPER_TOOLS = [
   "enable_webhook",
   // an app's agreements with the firms behind its products, and the customers it targets
   "get_app_customers", "list_app_agreements", "propose_app_agreement", "respond_to_app_agreement", "set_app_target_segments", "sign_app_agreement", "terminate_app_agreement", "update_agreement_scopes",
+  // the customers' audit trail: its customers, one customer, and what happened to them
+  "get_customer", "list_customer_activity", "list_customers",
   // the risk registers of its apps and products
   "add_risk", "list_risks", "update_risk",
   // one risk in full, and what its keeper adds under it: scoring factors, treatment tasks, controls and links

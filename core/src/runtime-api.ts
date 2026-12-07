@@ -19,6 +19,7 @@ import type { VendorCallOptions } from "./vendor-call.js";
 import { eraseCustomerVerification, requestRampLink } from "./ramp-adapters/index.js";
 import { vendorAction, vendorActionRun, vendorCallback, vendorPrefill } from "./vendors.js";
 import { CUSTOMER_STATE_FIELD, productMoneyDirections, recordCustomerStateChange } from "./money-rails.js";
+import { actorTag } from "./customer-events-schema.js";
 
 // The runtime REST API under /v1, for developers' shipped apps. Authenticated with a per-app key
 // (Authorization: Bearer mynt_live_… / mynt_test_…), read-only over products, plus hand-offs to
@@ -253,7 +254,7 @@ export function createRuntimeApi(store: Store, opts: RuntimeApiOptions = {}) {
       }
       if (method === "DELETE") {
         await noteStateChange(customer, null, "erased");
-        const erased = await store.eraseVault(app.id, customer, session.sandbox);
+        const erased = await store.eraseVault(app.id, customer, session.sandbox, actorTag("client_session", session.id));
         await eraseCustomerVerification(store, { app_id: app.id, customer_ref: customer, sandbox: session.sandbox, changed_by: `session:${session.id}` });
         return send(res, 200, { erased }, cors);
       }
@@ -276,7 +277,7 @@ export function createRuntimeApi(store: Store, opts: RuntimeApiOptions = {}) {
       if (problems.length) throw new ApiError(400, "invalid_fields", problems.join("; "));
       if (CUSTOMER_STATE_FIELD in body.values) await noteStateChange(customer, String(body.values[CUSTOMER_STATE_FIELD]).trim().toLowerCase(), body.source);
       for (const [field, value] of Object.entries(body.values))
-        await store.putVaultField({ app_id: app.id, customer_ref: customer, sandbox: session.sandbox, field, sealed: seal(String(value).trim(), session.sandbox), source: body.source });
+        await store.putVaultField({ app_id: app.id, customer_ref: customer, sandbox: session.sandbox, field, sealed: seal(String(value).trim(), session.sandbox), source: body.source, by: actorTag("client_session", session.id) });
       return send(res, 201, { stored: Object.keys(body.values) }, cors);
     }
     if (path === "/v1/client/prefill") {
@@ -303,7 +304,7 @@ export function createRuntimeApi(store: Store, opts: RuntimeApiOptions = {}) {
             return latest ? { id: latest.id, created_at: latest.created_at } : null;
           },
           save: (field, value) =>
-            store.putVaultField({ app_id: app.id, customer_ref: customer, sandbox: session.sandbox, field, sealed: seal(value, session.sandbox), source: body.source }),
+            store.putVaultField({ app_id: app.id, customer_ref: customer, sandbox: session.sandbox, field, sealed: seal(value, session.sandbox), source: body.source, by: actorTag("client_session", session.id) }),
         },
         opts.vendors,
       );
@@ -314,7 +315,7 @@ export function createRuntimeApi(store: Store, opts: RuntimeApiOptions = {}) {
       for (const field of body.fields) {
         const value = sandboxPrefill(field, body.source);
         if (!value) continue;
-        await store.putVaultField({ app_id: app.id, customer_ref: customer, sandbox: true, field, sealed: seal(value, true), source: body.source });
+        await store.putVaultField({ app_id: app.id, customer_ref: customer, sandbox: true, field, sealed: seal(value, true), source: body.source, by: actorTag("client_session", session.id) });
         filled.push(field);
       }
       return send(res, 201, { filled, missing: body.fields.filter((f) => !filled.includes(f)), sandbox: true }, cors);
@@ -410,6 +411,7 @@ export function createRuntimeApi(store: Store, opts: RuntimeApiOptions = {}) {
         id,
         app_id: app.id,
         key_id: session.key_id,
+        session_id: session.id,
         product_id: record.product.id,
         action: a.id,
         consumer_ref: session.customer_ref,
@@ -686,7 +688,7 @@ export function createRuntimeApi(store: Store, opts: RuntimeApiOptions = {}) {
       const body = parse(SandboxOutcome, await readJson(req, maxBody));
       const h = await store.getHandoff(sandboxPage[1]);
       if (!h?.sandbox || h.app_id !== app.id) throw new ApiError(404, "not_found", "No such sandbox hand-off for this app");
-      const resolved = await resolveHandoff(store, h, body.outcome);
+      const resolved = await resolveHandoff(store, h, body.outcome, actorTag("app_key", key.id));
       if (!resolved) throw new ApiError(409, "already_resolved", `The hand-off is already ${h.status}`);
       return send(res, 200, resolved, cors);
     }

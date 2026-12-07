@@ -118,6 +118,7 @@
             { "file": "docs/reference/runtime-api.md", "heading": "Client sessions" },
             { "file": "docs/reference/runtime-api.md", "heading": "Journeys" },
             { "file": "docs/reference/runtime-api.md", "heading": "The customer vault" },
+            { "file": "docs/reference/runtime-api.md", "heading": "The customers' audit trail" },
             { "file": "docs/reference/runtime-api.md", "heading": "Developer modules" },
             { "file": "docs/reference/runtime-api.md", "heading": "Analytics" }
           ]
