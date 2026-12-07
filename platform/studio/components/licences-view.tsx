@@ -19,8 +19,8 @@ import { CoverageMap, MAP_REGIONS, REGION_LABELS, type MapRegion } from "@/compo
 import { ListPager, TOOLBAR_ROW, TOOLBAR_SEARCH, usePaged } from "@/components/list-layout"
 import { NotReady } from "@/components/not-available"
 import { Badge } from "@/components/ui/badge"
+import { Drawer } from "@/components/form-drawer"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { Kpi } from "@/lib/dashboard-visual"
@@ -84,7 +84,8 @@ export function ExpiryBadge({ licence, now }: { licence: Licence; now: number })
   return null
 }
 
-/** Invite partner: the form a request to Mynt's admins will be made from. Mynt never emails the partner from here. */
+/** Invite partner: until Mynt has the tool to send such a request, a plain notice of what it will do, never a form
+ * that can't be sent. Mynt never emails the partner from here. */
 export function InvitePartner() {
   const [open, setOpen] = useState(false)
   return (
@@ -93,45 +94,27 @@ export function InvitePartner() {
         <UserPlus />
         Invite partner
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Invite partner</DialogTitle>
-            <DialogDescription>
-              Asks Mynt&apos;s admins to bring a licensed partner onto Mynt. Mynt&apos;s admins reach out to them; nothing is sent to the partner from here.
-            </DialogDescription>
-          </DialogHeader>
-          <form className="flex flex-col gap-3" onSubmit={(e) => e.preventDefault()}>
-            <label className="flex flex-col gap-1 text-sm">
-              Partner firm name
-              <Input name="partner" maxLength={120} required />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Contact email
-              <Input name="email" type="email" maxLength={320} required />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              What they license
-              <Input name="licenses" maxLength={200} placeholder="e.g. money transmission in CA and NY" />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Message to Mynt&apos;s admins
-              <textarea name="message" maxLength={2000} rows={3} className="rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/20" />
-            </label>
-            <p className="text-sm text-muted-foreground" data-not-yet>
+      {open && (
+        <Drawer
+          id="invite-partner"
+          title="Invite partner"
+          description="Asks Mynt's admins to bring a licensed partner onto Mynt."
+          onRequestClose={() => setOpen(false)}
+          footer={
+            <Button variant="outline" onClick={() => setOpen(false)} data-sheet-cancel>
+              Close
+            </Button>
+          }
+        >
+          <div className="flex flex-col gap-3 text-sm" data-invite-partner-notice>
+            <p className="font-medium" data-not-yet>
               {NEXT_UPDATE}: sending this request needs a Mynt tool that isn&apos;t there yet.
             </p>
-            <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled title={NEXT_UPDATE}>
-                Send request
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+            <p className="text-muted-foreground">When it comes, you&apos;ll name the partner firm, who to contact and what they license, and Mynt&apos;s admins reach out to them. Nothing is sent to the partner from here.</p>
+            <p className="text-muted-foreground">Until then, ask Mynt&apos;s admins directly to bring the partner onto Mynt.</p>
+          </div>
+        </Drawer>
+      )}
     </>
   )
 }

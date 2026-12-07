@@ -140,16 +140,15 @@ describe("the Licences toolbar's view toggle", () => {
     expect(filtersButton(c).hasAttribute("data-active")).toBe(false);
   });
 
-  it("Invite partner opens a form whose sending waits on Mynt; it never emails the partner", async () => {
+  it("Invite partner opens a plain notice, not a form that can't be sent; it never emails the partner", async () => {
     const c = await draw(<LicencesView licences={licences} />);
     await act(async () => {
       fireEvent.click(c.querySelector("[data-invite-partner]")!);
     });
     const dialog = document.querySelector('[role="dialog"]')!;
-    for (const field of ["Partner firm name", "Contact email", "What they license", "Message to Mynt's admins"]) expect(dialog.textContent).toContain(field);
-    expect(dialog.textContent).toContain("nothing is sent to the partner from here");
-    const send = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Send request") as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
+    expect(dialog.querySelector("form, input, textarea")).toBeNull();
+    expect(dialog.textContent).toContain("Nothing is sent to the partner from here");
+    expect([...dialog.querySelectorAll("[data-drawer-footer] button")].map((b) => b.textContent)).toEqual(["Close"]);
     expect(dialog.querySelector("[data-not-yet]")?.textContent).toContain("Coming with Mynt's next update");
   });
 });
