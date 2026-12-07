@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "@/lib/session-store";
 import { ADMIN_TOOLS, parseAdminCall, parseStudioCall, STUDIO_TOOLS } from "@/lib/studio-tools";
 
 import { clickAction, rowMenuItems } from "./row-menu";
+import { choose, field, fieldError, fill, pick, stubBrowser, submitDrawer } from "./drawer-helpers";
 
 // One risk's detail: the platform admin's page (/platform/risk-register/<id>) and the same component in a sheet from
 // an app's Security & risk tab and a product's Risk tab. The metadata card's facts in their order, five tabs each a
@@ -42,6 +43,7 @@ const appRoute = await import("@/app/api/apps/[appId]/risks/[riskId]/route");
 const productRoute = await import("@/app/api/products/[productId]/risks/[riskId]/route");
 
 beforeAll(() => {
+  stubBrowser();
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -287,7 +289,7 @@ describe("the five tabs, each a table", () => {
     expect(document.querySelector('[data-factor-table="impact"] tbody td:nth-child(1)')!.className).toContain("truncate");
     expect(document.querySelector("[data-factor-table] .overflow-x-auto:not([data-slot=table-container])")).toBeNull();
     expect(document.querySelector('[data-factor-source="link"]')!.getAttribute("href")).toBe("https://example.test/incident");
-    expect(rows('[data-factor-table="likelihood"]')).toEqual([["No likelihood factors recorded. Add the first one."]]);
+    expect(rows('[data-factor-table="likelihood"]')).toEqual([["No likelihood factors recorded."]]);
     expect(rows('[data-factor-table="control"]')[0].slice(0, 4)).toEqual(["Failover drill", "3 of 5", "Passed twice this year", "No source"]);
     expect([...document.querySelectorAll("[data-add-factor]")].map((b) => [b.getAttribute("data-add-factor"), b.textContent!.trim()])).toEqual([["impact", "Add factor"], ["likelihood", "Add factor"], ["control", "Add factor"]]);
   });
@@ -353,13 +355,17 @@ describe("the five tabs, each a table", () => {
 
 describe("each action → its route → its tool", () => {
   // Opens the action's sheet, fills it, submits it, and returns what the sheet posted.
-  const post = async (open: () => Promise<void>, fill: () => void, form: string, where: "platform" | "studio" = "platform", more: Record<string, unknown> = {}) => {
+  // Each change is a drawer (components/form-drawer.tsx): filled, then its primary; done, it closes and the detail reloads.
+  const post = async (open: () => Promise<void>, fill: () => Promise<void> | void, form: string, where: "platform" | "studio" = "platform", more: Record<string, unknown> = {}) => {
     const { f, calls } = fetcher();
-    const view = render(<RiskDetailView data={dataOf(more)} where={where} fetcher={f} />);
+    let reloaded = 0;
+    const view = render(<RiskDetailView data={dataOf(more)} where={where} fetcher={f} onChanged={() => reloaded++} />);
     await open();
-    fill();
-    await submit(`[data-risk-form="${form}"]`);
-    expect(document.querySelector("[data-sheet-result]")!.textContent).toBe("Done by Mynt.");
+    expect(document.querySelector(`[data-form-drawer="risk-${form}"]`), form).not.toBeNull();
+    await fill();
+    await submitDrawer();
+    await waitFor(() => expect(document.querySelector(`[data-form-drawer="risk-${form}"]`)).toBeNull());
+    expect(reloaded).toBe(1);
     view.unmount();
     expect(calls).toHaveLength(1);
     return calls[0];
@@ -376,25 +382,25 @@ describe("each action → its route → its tool", () => {
   it("Add factor, Edit factor and Remove factor → add_risk_factor, update_risk_factor, remove_risk_factor", async () => {
     let sent = await post(
       () => click('[data-add-factor="likelihood"]'),
-      () => (change('[data-risk-detail-field="name"]', "Single region"), change('[data-risk-detail-field="score"]', "4"), change('[data-risk-detail-field="source"]', `risk_model:${MODEL}`)),
+      async () => (await fill("name", "Single region"), await choose("score", "4"), await fill("source", `risk_model:${MODEL}`)),
       "factor",
     );
     expect(sent).toEqual({ url: URL_, body: { action: "add_factor", kind: "likelihood", name: "Single region", score: 4, rationale: "", source: `risk_model:${MODEL}` } });
     expect(await through(sent.body)).toEqual([{ name: "add_risk_factor", args: { risk_id: RISK, kind: "likelihood", name: "Single region", score: 4, source: `risk_model:${MODEL}` } }]);
 
-    sent = await post(() => click(`[data-edit-factor="${F1}"]`), () => change('[data-risk-detail-field="score"]', "3"), "factor");
+    sent = await post(() => click(`[data-edit-factor="${F1}"]`), () => choose("score", "3"), "factor");
     expect(sent.body).toEqual({ action: "update_factor", factor_id: F1, name: "Payments stop", score: 3, rationale: "No transfers settle", source: "https://example.test/incident" });
     expect(await through(sent.body)).toEqual([{ name: "update_risk_factor", args: { risk_id: RISK, factor_id: F1, name: "Payments stop", score: 3, rationale: "No transfers settle", source: "https://example.test/incident" } }]);
 
     sent = await post(() => click(`[data-remove-factor="${F1}"]`), () => undefined, "remove-factor");
     expect(sent.body).toEqual({ action: "remove_factor", factor_id: F1 });
     expect(await through(sent.body)).toEqual([{ name: "remove_risk_factor", args: { risk_id: RISK, factor_id: F1 } }]);
-  });
+  }, 30_000); // several drawers opened and filled in turn
 
   it("Add treatment task and Update task → add_risk_treatment, update_risk_treatment", async () => {
     let sent = await post(
       () => click('[data-risk-action="add-treatment"]'),
-      () => (change('[data-risk-detail-field="title"]', "Write the runbook"), change('[data-risk-detail-field="owner"]', USER), change('[data-risk-detail-field="due"]', "2027-01-01")),
+      async () => (await fill("title", "Write the runbook"), await choose("owner", USER), await fill("due", "2027-01-01")),
       "treatment",
     );
     expect(sent.body).toEqual({ action: "add_treatment", title: "Write the runbook", owner_user_id: USER, due: "2027-01-01", progress_note: "" });
@@ -402,75 +408,85 @@ describe("each action → its route → its tool", () => {
 
     sent = await post(
       async () => (await click('[data-detail-tab="treatment"]'), await click(`[data-update-treatment="${T1}"]`)),
-      () => (change('[data-risk-detail-field="status"]', "done"), change('[data-risk-detail-field="effectiveness"]', "partly_effective"), change('[data-risk-detail-field="effectiveness_note"]', "Failover works, slowly")),
+      async () => {
+        // Effectiveness is asked once the task is done.
+        expect(document.querySelector('[data-form-field="effectiveness"]')).toBeNull();
+        await choose("status", "done");
+        await choose("effectiveness", "partly_effective");
+        await fill("effectivenessNote", "Failover works, slowly");
+      },
       "treatment",
     );
     expect(sent.body).toEqual({ action: "update_treatment", treatment_id: T1, title: "Add a second region", due: "2026-02-01", progress_note: "Replica is up", status: "done", effectiveness: "partly_effective", effectiveness_note: "Failover works, slowly" });
     expect(await through(sent.body)).toEqual([{ name: "update_risk_treatment", args: { risk_id: RISK, treatment_id: T1, title: "Add a second region", due: "2026-02-01", progress_note: "Replica is up", status: "done", effectiveness: "partly_effective", effectiveness_note: "Failover works, slowly" } }]);
-  });
+  }, 30_000); // several drawers opened and filled in turn
 
   it("Add control, Make this a control, Update control and Retire control → add_risk_control, update_risk_control, retire_risk_control", async () => {
-    let sent = await post(() => click('[data-risk-action="add-control"]'), () => (change('[data-risk-detail-field="name"]', "Region health check"), change('[data-risk-detail-field="kind"]', "detective")), "control");
+    let sent = await post(() => click('[data-risk-action="add-control"]'), async () => (await fill("name", "Region health check"), await choose("kind", "detective")), "control");
     expect(sent.body).toEqual({ action: "add_control", name: "Region health check", kind: "detective", description: "", last_tested_at: "" });
     expect(await through(sent.body)).toEqual([{ name: "add_risk_control", args: { risk_id: RISK, name: "Region health check", kind: "detective" } }]);
 
     // From a done task: the sheet starts on the task's title and names the task.
-    sent = await post(async () => (await click('[data-detail-tab="treatment"]'), await click(`[data-make-control="${T2}"]`)), () => expect((document.querySelector('[data-risk-detail-field="name"]') as HTMLInputElement).value).toBe("Run a failover drill"), "control");
+    sent = await post(async () => (await click('[data-detail-tab="treatment"]'), await click(`[data-make-control="${T2}"]`)), () => expect(field("name")!.value).toBe("Run a failover drill"), "control");
     expect(sent.body).toEqual({ action: "add_control", name: "Run a failover drill", kind: "preventive", description: "", last_tested_at: "", source_treatment_id: T2 });
     expect(await through(sent.body)).toEqual([{ name: "add_risk_control", args: { risk_id: RISK, name: "Run a failover drill", kind: "preventive", source_treatment_id: T2 } }]);
 
     sent = await post(
       async () => (await click('[data-detail-tab="controls"]'), await click(`[data-update-control="${C1}"]`)),
-      () => (change('[data-risk-detail-field="last_tested_at"]', "2026-11-01"), change('[data-risk-detail-field="test_result"]', "passed")),
+      async () => (await fill("tested", "2026-11-01"), await choose("result", "passed")),
       "control",
     );
     expect(sent.body).toEqual({ action: "update_control", control_id: C1, name: "Hourly ledger backup", kind: "corrective", description: "Restorable within the hour", last_tested_at: "2026-11-01", test_result: "passed" });
     expect((await through(sent.body))[0]).toMatchObject({ name: "update_risk_control", args: { risk_id: RISK, control_id: C1, last_tested_at: "2026-11-01", test_result: "passed" } });
 
-    sent = await post(async () => (await click('[data-detail-tab="controls"]'), await click(`[data-retire-control="${C1}"]`)), () => change('[data-risk-detail-field="reason"]', "Replaced by continuous replication"), "retire-control");
+    sent = await post(async () => (await click('[data-detail-tab="controls"]'), await click(`[data-retire-control="${C1}"]`)), () => fill("reason", "Replaced by continuous replication"), "retire-control");
     expect(sent.body).toEqual({ action: "retire_control", control_id: C1, reason: "Replaced by continuous replication" });
     expect(await through(sent.body)).toEqual([{ name: "retire_risk_control", args: { risk_id: RISK, control_id: C1, reason: "Replaced by continuous replication" } }]);
-  });
+  }, 30_000); // several drawers opened and filled in turn
 
   it("Link item (a picker by type, less what is already linked) and Remove link → link_risk, unlink_risk", async () => {
     let sent = await post(
       () => click('[data-risk-action="link"]'),
-      () => {
-        // The picker starts on a type the route offers choices for, without the model already linked.
-        expect((document.querySelector('[data-risk-detail-field="target_type"]') as HTMLSelectElement).value).toBe("risk_model");
-        expect([...document.querySelectorAll('[data-risk-detail-field="target_type"] option')].map((o) => o.textContent)).toEqual(["App", "Product", "Vendor service", "Agreement", "Oversight audit", "Audit-trail entry", "Risk model", "Firm"]);
-        expect([...document.querySelectorAll('[data-risk-detail-field="target_pick"] option')].map((o) => o.textContent)).toEqual(["Pick one, or give an id below", "Capacity model"]);
-        change('[data-risk-detail-field="target_pick"]', "88888888-8888-4888-8888-888888888888");
-        change('[data-risk-detail-field="note"]', "Sizes the second region");
+      async () => {
+        // The type starts on one the route offers choices for; the item is a searchable list, less what's already linked.
+        expect(document.querySelector('[data-field="type"]')!.textContent).toBe("Risk model");
+        expect([...document.querySelectorAll('[data-form-field="type"] select option:not([value=""])')].map((o) => o.textContent)).toEqual(["App", "Product", "Vendor service", "Agreement", "Oversight audit", "Audit-trail entry", "Risk model", "Firm"]);
+        expect([...document.querySelectorAll("[data-picker-option]")].map((o) => o.textContent)).toEqual(["Capacity model"]);
+        expect(field("id")).toBeNull();
+        await pick("88888888-8888-4888-8888-888888888888");
+        await fill("note", "Sizes the second region");
       },
       "link",
     );
     expect(sent.body).toEqual({ action: "link", target_type: "risk_model", target_id: "88888888-8888-4888-8888-888888888888", note: "Sizes the second region" });
     expect(await through(sent.body)).toEqual([{ name: "link_risk", args: { risk_id: RISK, target_type: "risk_model", target_id: "88888888-8888-4888-8888-888888888888", note: "Sizes the second region" } }]);
-    // A type with nothing to pick takes an id.
-    sent = await post(() => click('[data-risk-action="link"]'), () => (change('[data-risk-detail-field="target_type"]', "firm"), change('[data-risk-detail-field="target_id"]', "f-1")), "link");
+    // Only a type Mynt lists nothing of to pick here asks for its id.
+    sent = await post(() => click('[data-risk-action="link"]'), async () => (await choose("type", "firm"), await fill("id", "f-1")), "link");
     expect(sent.body).toEqual({ action: "link", target_type: "firm", target_id: "f-1", note: "" });
 
     sent = await post(async () => (await click('[data-detail-tab="linked"]'), await click(`[data-unlink="${L1}"]`)), () => undefined, "unlink");
     expect(sent.body).toEqual({ action: "unlink", link_id: L1 });
     expect(await through(sent.body)).toEqual([{ name: "unlink_risk", args: { risk_id: RISK, link_id: L1 } }]);
-  });
+  }, 30_000); // several drawers opened and filled in turn
 
   it("Close risk and Accept risk need a note → update_risk with the status and why", async () => {
     let sent = await post(
       () => click('[data-risk-action="close"]'),
-      () => {
-        expect((document.querySelector('[data-risk-detail-submit="status"]') as HTMLButtonElement).disabled).toBe(true);
-        change('[data-risk-detail-field="reason"]', "The second region is live");
+      async () => {
+        // Never a disabled button: sending without a reason says so on the field.
+        expect((document.querySelector("[data-sheet-submit]") as HTMLButtonElement).disabled).toBe(false);
+        await submitDrawer();
+        expect(fieldError("reason")).toBe("Say why, in 3 characters or more.");
+        await fill("reason", "The second region is live");
       },
       "status",
     );
     expect(sent.body).toEqual({ action: "set_status", status: "closed", note: "The second region is live" });
     expect(await through(sent.body)).toEqual([{ name: "update_risk", args: { risk_id: RISK, status: "closed", note: "The second region is live" } }]);
-    sent = await post(() => click('[data-risk-action="accept"]'), () => change('[data-risk-detail-field="reason"]', "Cost of a second region outweighs it"), "status");
+    sent = await post(() => click('[data-risk-action="accept"]'), () => fill("reason", "Cost of a second region outweighs it"), "status");
     expect(sent.body).toEqual({ action: "set_status", status: "accepted", note: "Cost of a second region outweighs it" });
     expect(await through(sent.body)).toEqual([{ name: "update_risk", args: { risk_id: RISK, status: "accepted", note: "Cost of a second region outweighs it" } }]);
-  });
+  }, 30_000); // several drawers opened and filled in turn
 
   it("Review risk opens the register's own review sheet, which posts to the register's route", async () => {
     const { f, calls } = fetcher();
@@ -486,15 +502,15 @@ describe("each action → its route → its tool", () => {
     expect(riskDetailRoute("studio", { type: "app", id: APP }, RISK)).toBe(`/api/apps/${APP}/risks/${RISK}`);
     expect(riskDetailRoute("studio", { type: "product", id: PRODUCT }, RISK)).toBe(`/api/products/${PRODUCT}/risks/${RISK}`);
     expect(riskDetailRoute("platform", { type: "app", id: APP }, RISK)).toBe(`/api/admin/risks/${RISK}`);
-    const sent = await post(() => click('[data-risk-action="close"]'), () => change('[data-risk-detail-field="reason"]', "Fixed in the app"), "status", "studio", { subject: { type: "app", id: APP, name: "Cards" } });
+    const sent = await post(() => click('[data-risk-action="close"]'), () => fill("reason", "Fixed in the app"), "status", "studio", { subject: { type: "app", id: APP, name: "Cards" } });
     expect(sent.url).toBe(`/api/apps/${APP}/risks/${RISK}`);
     const refusing = vi.fn(async () => new Response(JSON.stringify({ error: "refused", message: "Only the workspace's owners and admins keep its apps' risk registers" }), { status: 422 })) as unknown as typeof fetch;
     render(<RiskDetailView data={dataOf()} where="platform" fetcher={refusing} />);
     await click('[data-risk-action="close"]');
-    change('[data-risk-detail-field="reason"]', "Trying");
-    await submit('[data-risk-form="status"]');
+    await fill("reason", "Trying");
+    await submitDrawer();
     expect(document.querySelector("[data-sheet-error]")!.textContent).toBe("Only the workspace's owners and admins keep its apps' risk registers");
-  });
+  }, 30_000); // several drawers opened and filled in turn
 });
 
 describe("the routes", () => {

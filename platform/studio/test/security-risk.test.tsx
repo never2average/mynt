@@ -197,7 +197,7 @@ describe("Add risk and Review risk", () => {
     await choose("owner", OWNER);
     await submitDrawer();
     expect(requests).toEqual([{ url: `/api/apps/${APP}/risks`, body: { action: "add", title: "KYC vendor outage", category: "vendor", likelihood: 4, impact: 5, owner_user_id: OWNER } }]);
-  });
+  }, 30_000); // several drawers opened and filled in turn
 
   it("Review risk sends only what changed, and closing it needs a note", () => {
     const sent: unknown[] = [];

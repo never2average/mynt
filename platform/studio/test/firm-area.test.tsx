@@ -2,6 +2,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { choose, fieldError, fill, pick, stubBrowser, submitDrawer } from "./drawer-helpers";
+import { clickAction, rowMenuItems } from "./row-menu";
 
 // My firm (/firm), a regulated firm's own area: the sidebar's My firm entry (only for the licence-provider role as
 // granted), the firm's card with the real-company check's latest result, the onboarding checklist (each step's status
@@ -25,6 +27,7 @@ const { groupByStage } = await import("@/lib/workspaces");
 const { NO_ACCESS } = await import("@/lib/liquidity");
 
 beforeAll(() => {
+  stubBrowser();
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -309,10 +312,30 @@ describe("the tabs, each a table in the list layout", () => {
     const html = tab("roster");
     expect(html).toMatch(/data-toolbar[\s\S]*?Search your roster[\s\S]*?Export CSV[\s\S]*?data-add-party[\s\S]*?Add party/);
     expect([...html.matchAll(/data-roster-status="([a-z]+)"/g)].map((m) => m[1])).toEqual(["needed", "active", "ended"]);
-    expect(html).toMatch(/Nobody yet[\s\S]*?AML compliance officer · fincen_msb[\s\S]*?Needed: nobody fills it[\s\S]*?data-fill-role[\s\S]*?Add party/);
-    expect(html).toMatch(new RegExp(`Priya Shah[\\s\\S]*?qualified individual · state_mtl \\(us-ny\\)[\\s\\S]*?Active[\\s\\S]*?data-end-party="${PARTY}"[\\s\\S]*?End party`));
+    expect(html).toMatch(/Nobody yet[\s\S]*?AML compliance officer · fincen_msb[\s\S]*?Needed: nobody fills it/);
+    expect(html).toMatch(/Priya Shah[\s\S]*?qualified individual · state_mtl \(us-ny\)[\s\S]*?Active/);
     expect(html).toMatch(/Audit LLP[\s\S]*?statutory audit[\s\S]*?Ended 2026-06-30/);
-    expect(html.match(/data-end-party=/g)).toHaveLength(1);
+    // A row's actions are its ⋯ menu (Add party on a needed role, End party on an active party); an ended one has none.
+    expect(html.match(/data-row-actions/g)).toHaveLength(2);
+    expect(html).not.toMatch(/<button[^>]*data-fill-role/);
+  });
+
+  it("Roster's row menus: Add party on a needed role, End party on an active party", async () => {
+    render(<FirmView data={DATA} initialTab="roster" notices={[]} />);
+    const rows = [...document.querySelectorAll("[data-roster-status]")].map((s) => s.closest("tr")!);
+    const menus: string[][] = [];
+    for (const r of rows) menus.push(await rowMenuItems(r));
+    expect(menus).toEqual([["Add party"], ["End party"], []]);
+  });
+
+  it("an empty Licences tab and an empty roster have a title, one sentence and the toolbar's own button", () => {
+    const empty = { ...DATA, licences: [], firm: { ...DATA.firm!, roster: [] } };
+    const licences = renderToStaticMarkup(<FirmView data={empty} initialTab="licences" notices={[]} />);
+    expect(licences).toContain("Register your first licence");
+    expect(licences).toMatch(/data-empty-cta[^>]*>[\s\S]*?Register licence<\/button>/);
+    const roster = renderToStaticMarkup(<FirmView data={empty} initialTab="roster" notices={[]} />);
+    expect(roster).toContain("Add your first party");
+    expect(roster).toMatch(/data-empty-cta[^>]*>[\s\S]*?Add party<\/button>/);
   });
 
   it("People: licence providers, other members, those waiting (Decide) and those invited who haven't signed in", () => {
@@ -364,24 +387,30 @@ describe("the sheets, each posting to its route", () => {
   it("Register licence → /api/firm/licences: the type from the region's model, the state only where the type is issued per state, the dates", async () => {
     const { f: fn, calls } = fetcher();
     render(<FirmView data={DATA} initialSheet={{ kind: "licence" }} notices={[]} fetcher={fn} />);
-    expect([...document.querySelectorAll("[data-licence-type] option")].map((o) => o.textContent)).toEqual(["Choose…", "US · FinCEN · MSB registration", "US · NYDFS · State licence"]);
-    expect(q("[data-licence-jurisdiction]")).toBeNull();
-    type("[data-licence-type]", "US/nydfs/state_mtl");
-    expect([...document.querySelectorAll("[data-licence-jurisdiction] option")].map((o) => o.textContent)).toEqual(["Choose…", "US-NY", "US-CA"]);
-    type("[data-licence-number]", "MT-103456");
-    await submit("[data-register-licence-form]");
-    expect(q("[data-sheet-error]")?.textContent).toBe("This licence type is issued per state: choose the one it was issued for.");
+    // The type is a searchable list, each with its region and regulator.
+    expect([...document.querySelectorAll("[data-picker-option]")].map((o) => o.textContent)).toEqual(["MSB registrationUS · FinCEN", "State licenceUS · NYDFS"]);
+    expect(q("[data-form-field=jurisdiction]")).toBeNull();
+    // Nothing chosen: submitting says what's missing on each field, never a disabled button.
+    await submitDrawer();
+    expect(fieldError("typeKey")).toBe("Choose the licence type.");
+    expect(fieldError("number")).toBe("Give the licence's number, as the regulator's register shows it.");
+    await pick("US/nydfs/state_mtl");
+    expect([...document.querySelectorAll("[data-form-field=jurisdiction] select option:not([value=\"\"])")].map((o) => o.textContent)).toEqual(["US-NY", "US-CA"]);
+    await fill("number", "MT-103456");
+    await submitDrawer();
+    expect(fieldError("jurisdiction")).toBe("This licence type is issued per state: choose the one it was issued for.");
     expect(calls).toEqual([]);
-    type("[data-licence-jurisdiction]", "us-ca");
-    type("[data-licence-valid-from]", "2026-01-01");
-    type("[data-licence-valid-to]", "2027-01-01");
-    await submit("[data-register-licence-form]");
+    expect(q("[data-add-another]")).not.toBeNull();
+    await choose("jurisdiction", "us-ca");
+    await fill("validFrom", "2026-01-01");
+    await fill("validTo", "2027-01-01");
+    await submitDrawer();
     expect(calls).toEqual([{ url: "/api/firm/licences", method: "POST", body: { region: "US", regulator_id: "nydfs", license_id: "state_mtl", jurisdiction: "us-ca", registration_number: "MT-103456", valid_from: "2026-01-01", valid_to: "2027-01-01" } }]);
     // A type that isn't issued per state takes no state.
     expect(licenceFormProblem({ typeKey: "x", jurisdiction: "", number: "1", validFrom: "", validTo: "" }, TYPES[0]!)).toBeNull();
     expect(licenceFormProblem({ typeKey: "x", jurisdiction: "", number: "1", validFrom: "2027-01-01", validTo: "2026-01-01" }, TYPES[0]!)).toBe("It can't end before it starts.");
     expect(licenceFormProblem({ typeKey: "", jurisdiction: "", number: "1", validFrom: "", validTo: "" }, null)).toBe("Choose the licence type.");
-  });
+  }, 30_000); // several drawers opened and filled in turn
 
   it("Review request warns before anyone tries when the real-company check hasn't passed: Approve is off, Decline still works", async () => {
     const { f: fn, calls } = fetcher();
@@ -433,19 +462,20 @@ describe("the sheets, each posting to its route", () => {
   it("Add party → /api/firm/parties: a needed role's row opens it with that role ticked; End party → its route", async () => {
     const { f: fn, calls } = fetcher();
     render(<FirmView data={DATA} initialTab="roster" notices={[]} fetcher={fn} />);
-    await click("[data-fill-role]");
-    const fill = `${LIC}|fincen_aml_compliance_officer`;
-    expect((q(`[data-party-fill="${fill}"]`) as HTMLInputElement).checked).toBe(true);
-    await submit("[data-add-party-form]");
-    expect(q("[data-sheet-error]")?.textContent).toBe("Give the person's name.");
-    type("[data-party-name]", "Asha Verma");
-    type("[data-party-since]", "2026-11-01");
-    await submit("[data-add-party-form]");
+    await clickAction("[data-fill-role]");
+    const role = `${LIC}|fincen_aml_compliance_officer`;
+    expect(q(`[data-form-field=fills] [data-option="${role}"] button`)!.getAttribute("data-state")).toBe("checked");
+    await submitDrawer();
+    expect(fieldError("name")).toBe("Give the person's name.");
+    expect(q("[data-add-another]")).not.toBeNull();
+    await fill("name", "Asha Verma");
+    await fill("since", "2026-11-01");
+    await submitDrawer();
     expect(calls).toEqual([{ url: "/api/firm/parties", method: "POST", body: { kind: "internal", person: { name: "Asha Verma" }, fills: [{ licence_id: LIC, stakeholder: "fincen_aml_compliance_officer" }], since: "2026-11-01" } }]);
     cleanup();
     const second = fetcher();
     render(<FirmView data={DATA} initialTab="roster" notices={[]} fetcher={second.f} />);
-    await click(`[data-end-party="${PARTY}"]`);
+    await clickAction(`[data-end-party="${PARTY}"]`);
     type("[data-end-party-until]", "2026-12-01");
     await submit("[data-end-party-form]");
     expect(second.calls).toEqual([{ url: `/api/firm/parties/${PARTY}`, method: "POST", body: { until: "2026-12-01" } }]);
@@ -455,7 +485,7 @@ describe("the sheets, each posting to its route", () => {
     expect(partyFormProblem({ ...form, entityId: FIRM })).toBe("Give the other firm's legal name or its firm id, not both.");
     expect(partyFormProblem({ ...form, name: "", entityId: "nope" })).toBe("A firm id looks like 123e4567-e89b-42d3-a456-426614174000.");
     expect(partyFormProblem({ ...form, relationship: "Statutory Audit" })).toMatch(/lowercase code/);
-  });
+  }, 30_000); // several drawers opened and filled in turn
 
   it("Decide → the member request's route, to accept or decline", async () => {
     const { f: fn, calls } = fetcher();

@@ -20,10 +20,14 @@
 // action buttons but Copy link. Levels, statuses and results are always in words; nothing unmeasured is ever 0. Server-renderable.
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useFormContext } from "react-hook-form"
+import { z } from "zod"
 import { CheckCircle2, ClipboardCheck, Copy, Link2, ListPlus, Plus, ShieldPlus, XCircle } from "lucide-react"
 
-import { ACTIONS, AdminDetail, AdminNotReady, AdminSheet, AdminTable, Clip, Field, fieldClass, HIDE, RowActions, rowMenuOpen, TABLE_FRAME, useAdminAction, useAdminData, WRAP } from "@/components/admin-kit"
+import { ACTIONS, AdminDetail, AdminNotReady, AdminTable, Clip, HIDE, RowActions, rowMenuOpen, TABLE_FRAME, useAdminData, WRAP } from "@/components/admin-kit"
+import { FormDrawer, SelectField, send, TextareaField, TextField } from "@/components/form-drawer"
+import { PickerField } from "@/components/search-picker"
 import { ReviewRiskSheet } from "@/components/risk-register"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -111,275 +115,241 @@ type Open =
 export type RiskDetailSheetName = Open["sheet"]
 
 const SCORES = [1, 2, 3, 4, 5]
+const scoreOptions = SCORES.map((n) => ({ value: String(n), label: `${n} of 5` }))
+const ownerOptions = (owners: { userId: string; name: string }[]) => owners.map((o) => ({ value: o.userId, label: o.name }))
 
-function Submit({ busy, disabled, label, name }: { busy: boolean; disabled?: boolean; label: string; name: string }) {
+type DrawerProps = { route: string; fetcher?: typeof fetch; onDone: () => void; onClose: () => void }
+const post = (route: string, change: RiskDetailChange, fetcher?: typeof fetch) => send(route, change, { fetcher })
+
+const factorSchema = z.object({
+  name: z.string().trim().min(2, "Name the factor, in 2 characters or more.").max(200, "200 characters at most."),
+  score: z.string().min(1, "Choose a score."),
+  rationale: z.string().trim().max(2000, "2,000 characters at most."),
+  source: z.string().trim().max(500, "500 characters at most."),
+})
+
+/** Add factor (or Edit factor): what explains one of the risk's three scores. */
+function FactorDrawer({ kind, factor, route, fetcher, onDone, onClose }: DrawerProps & { kind: FactorKind; factor?: Factor }) {
+  const source = factor?.source ? (factor.source.kind === "link" ? factor.source.url : `${factor.source.targetType}:${factor.source.targetId}`) : ""
   return (
-    <div>
-      <Button type="submit" disabled={busy || disabled} data-risk-detail-submit={name}>
-        {busy ? "Saving…" : label}
-      </Button>
-    </div>
-  )
-}
-
-/** A sheet's form: its fields kept as strings, sent as the action's own arguments. */
-function useForm<T extends Record<string, string>>(initial: T) {
-  const [v, setV] = useState(initial)
-  return { v, set: (k: keyof T) => (e: { target: { value: string } }) => setV((was) => ({ ...was, [k]: e.target.value })) }
-}
-
-function FactorForm({ kind, factor, busy, onSubmit }: { kind: FactorKind; factor?: Factor; busy: boolean; onSubmit: (c: RiskDetailChange) => void }) {
-  const f = useForm({ name: factor?.name ?? "", score: String(factor?.score ?? 3), rationale: factor?.rationale ?? "", source: factor?.source ? (factor.source.kind === "link" ? factor.source.url : `${factor.source.targetType}:${factor.source.targetId}`) : "" })
-  return (
-    <form
-      className="flex flex-col gap-3"
-      data-risk-form="factor"
-      onSubmit={(e) => {
-        e.preventDefault()
-        const fields = { name: f.v.name.trim(), score: Number(f.v.score), rationale: f.v.rationale.trim(), source: f.v.source.trim() }
-        onSubmit(factor ? { action: "update_factor", factor_id: factor.id, ...fields } : { action: "add_factor", kind, ...fields })
+    <FormDrawer
+      id="risk-factor"
+      title={factor ? "Edit factor" : "Add factor"}
+      description={SHEET_TEXT.factor.description}
+      thing="Factor"
+      done={factor ? "saved" : "added"}
+      schema={factorSchema}
+      defaultValues={{ name: factor?.name ?? "", score: String(factor?.score ?? 3), rationale: factor?.rationale ?? "", source }}
+      addAnother={!factor}
+      onSubmit={(v) => {
+        const fields = { name: v.name, score: Number(v.score), rationale: v.rationale, source: v.source }
+        return post(route, factor ? { action: "update_factor", factor_id: factor.id, ...fields } : { action: "add_factor", kind, ...fields }, fetcher)
       }}
+      onAdded={onDone}
+      onClose={onClose}
     >
-      <Field label="Factor">
-        <input className={fieldClass} value={f.v.name} onChange={f.set("name")} maxLength={200} required data-risk-detail-field="name" />
-      </Field>
-      <Field label="Score" hint={kind === "control" ? "1: not working. 5: working fully." : kind === "impact" ? "1: negligible. 5: severe." : "1: rare. 5: almost certain."}>
-        <select className={fieldClass} value={f.v.score} onChange={f.set("score")} data-risk-detail-field="score">
-          {SCORES.map((n) => (
-            <option key={n} value={n}>
-              {n} of 5
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label="Rationale (optional)">
-        <textarea className={`${fieldClass} min-h-16`} value={f.v.rationale} onChange={f.set("rationale")} maxLength={2000} data-risk-detail-field="rationale" />
-      </Field>
-      <Field label="Source (optional)" hint="An https link, or something on Mynt as type:id, like app:<id> or agreement_audit:<id>.">
-        <input className={fieldClass} value={f.v.source} onChange={f.set("source")} maxLength={500} data-risk-detail-field="source" />
-      </Field>
-      <Submit busy={busy} disabled={f.v.name.trim().length < 2} label={factor ? "Save factor" : "Add factor"} name="factor" />
-    </form>
+      <TextField name="name" label="Factor" maxLength={200} />
+      <SelectField name="score" label="Score" description={kind === "control" ? "1: not working. 5: working fully." : kind === "impact" ? "1: negligible. 5: severe." : "1: rare. 5: almost certain."} options={scoreOptions} />
+      <TextareaField name="rationale" label="Rationale" optional maxLength={2000} />
+      <TextField name="source" label="Source" optional description="An https link, or something on Mynt as type:id, like app:<id> or agreement_audit:<id>." maxLength={500} />
+    </FormDrawer>
   )
 }
 
-function OwnerField({ owners, value, onChange, keep }: { owners: { userId: string; name: string }[]; value: string; onChange: (e: { target: { value: string } }) => void; keep: string }) {
-  if (!owners.length) return null
-  return (
-    <Field label="Owner">
-      <select className={fieldClass} value={value} onChange={onChange} data-risk-detail-field="owner">
-        <option value="">{keep}</option>
-        {owners.map((o) => (
-          <option key={o.userId} value={o.userId}>
-            {o.name}
-          </option>
-        ))}
-      </select>
-    </Field>
-  )
-}
+const treatmentSchema = z.object({
+  title: z.string().trim().min(3, "Say what the task is, in 3 characters or more.").max(200, "200 characters at most."),
+  owner: z.string(),
+  due: z.string(),
+  status: z.string(),
+  progress: z.string().trim().max(2000, "2,000 characters at most."),
+  effectiveness: z.string(),
+  effectivenessNote: z.string().trim().max(2000, "2,000 characters at most."),
+})
 
-function TreatmentForm({ treatment, owners, busy, onSubmit }: { treatment?: Treatment; owners: { userId: string; name: string }[]; busy: boolean; onSubmit: (c: RiskDetailChange) => void }) {
-  const f = useForm({
-    title: treatment?.title ?? "",
-    owner: "",
-    due: treatment?.due ?? "",
-    status: treatment?.status ?? "todo",
-    progress: treatment?.progressNote ?? "",
-    effectiveness: treatment?.effectiveness ?? "not_assessed",
-    effectivenessNote: treatment?.effectivenessNote ?? "",
-  })
-  const done = f.v.status === "done"
+/** Add treatment task (or Update task): who owns it, when it's due, where it stands and, once done, whether it worked. */
+function TreatmentDrawer({ treatment, owners, route, fetcher, onDone, onClose }: DrawerProps & { treatment?: Treatment; owners: { userId: string; name: string }[] }) {
   return (
-    <form
-      className="flex flex-col gap-3"
-      data-risk-form="treatment"
-      onSubmit={(e) => {
-        e.preventDefault()
-        const base = { title: f.v.title.trim(), ...(f.v.owner ? { owner_user_id: f.v.owner } : {}), due: f.v.due, progress_note: f.v.progress.trim() }
-        onSubmit(
+    <FormDrawer
+      id="risk-treatment"
+      title={treatment ? "Update task" : "Add treatment task"}
+      description={SHEET_TEXT.treatment.description}
+      thing="Treatment task"
+      done={treatment ? "saved" : "added"}
+      schema={treatmentSchema}
+      defaultValues={{ title: treatment?.title ?? "", owner: "", due: treatment?.due ?? "", status: treatment?.status ?? "todo", progress: treatment?.progressNote ?? "", effectiveness: treatment?.effectiveness ?? "not_assessed", effectivenessNote: treatment?.effectivenessNote ?? "" }}
+      addAnother={!treatment}
+      fields={{ owner_user_id: "owner", progress_note: "progress", effectiveness_note: "effectivenessNote" }}
+      onSubmit={(v) => {
+        const done = v.status === "done"
+        const base = { title: v.title, ...(v.owner ? { owner_user_id: v.owner } : {}), due: v.due, progress_note: v.progress }
+        return post(
+          route,
           treatment
-            ? { action: "update_treatment", treatment_id: treatment.id, ...base, status: f.v.status as Treatment["status"], effectiveness: (done ? f.v.effectiveness : "not_assessed") as Treatment["effectiveness"], effectiveness_note: done ? f.v.effectivenessNote.trim() : "" }
+            ? { action: "update_treatment", treatment_id: treatment.id, ...base, status: v.status as Treatment["status"], effectiveness: (done ? v.effectiveness : "not_assessed") as Treatment["effectiveness"], effectiveness_note: done ? v.effectivenessNote : "" }
             : { action: "add_treatment", ...base },
+          fetcher,
         )
       }}
+      onAdded={onDone}
+      onClose={onClose}
     >
-      <Field label="Task">
-        <input className={fieldClass} value={f.v.title} onChange={f.set("title")} maxLength={200} required data-risk-detail-field="title" />
-      </Field>
-      <OwnerField owners={owners} value={f.v.owner} onChange={f.set("owner")} keep={treatment?.owner ? `Keep ${treatment.owner.name ?? "the current owner"}` : "You"} />
-      <Field label="Due (optional)">
-        <input className={fieldClass} type="date" value={f.v.due} onChange={f.set("due")} data-risk-detail-field="due" />
-      </Field>
-      {treatment && (
-        <Field label="Status">
-          <select className={fieldClass} value={f.v.status} onChange={f.set("status")} data-risk-detail-field="status">
-            {TREATMENT_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {TREATMENT_STATUS_LABELS[s]}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <Field label="Progress (optional)">
-        <textarea className={`${fieldClass} min-h-16`} value={f.v.progress} onChange={f.set("progress")} maxLength={2000} data-risk-detail-field="progress_note" />
-      </Field>
-      {treatment && (
-        <>
-          <Field label="Effectiveness" hint={done ? "Whether the task worked, now that it's done." : "Said once the task is done."}>
-            <select className={fieldClass} value={done ? f.v.effectiveness : "not_assessed"} onChange={f.set("effectiveness")} disabled={!done} data-risk-detail-field="effectiveness">
-              {TREATMENT_EFFECTIVENESS.map((s) => (
-                <option key={s} value={s}>
-                  {TREATMENT_EFFECTIVENESS_LABELS[s]}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {done && (
-            <Field label="Why (optional)">
-              <textarea className={`${fieldClass} min-h-16`} value={f.v.effectivenessNote} onChange={f.set("effectivenessNote")} maxLength={2000} data-risk-detail-field="effectiveness_note" />
-            </Field>
-          )}
-        </>
-      )}
-      <Submit busy={busy} disabled={f.v.title.trim().length < 3} label={treatment ? "Save task" : "Add treatment task"} name="treatment" />
-    </form>
-  )
-}
-
-function ControlForm({ control, fromTask, busy, onSubmit }: { control?: Control; fromTask?: Treatment; busy: boolean; onSubmit: (c: RiskDetailChange) => void }) {
-  const f = useForm({ name: control?.name ?? fromTask?.title ?? "", kind: control?.kind ?? "preventive", description: control?.description ?? "", tested: control?.lastTestedAt ?? "", result: control?.testResult ?? "" })
-  return (
-    <form
-      className="flex flex-col gap-3"
-      data-risk-form="control"
-      onSubmit={(e) => {
-        e.preventDefault()
-        const fields = { name: f.v.name.trim(), kind: f.v.kind as ControlKind, description: f.v.description.trim(), last_tested_at: f.v.tested, ...(f.v.result && f.v.tested ? { test_result: f.v.result as NonNullable<Control["testResult"]> } : {}) }
-        onSubmit(control ? { action: "update_control", control_id: control.id, ...fields } : { action: "add_control", ...fields, ...(fromTask ? { source_treatment_id: fromTask.id } : {}) })
+      {(form) => {
+        const done = form.watch("status") === "done"
+        return (
+          <>
+            <TextField name="title" label="Task" maxLength={200} />
+            {owners.length > 0 && <SelectField name="owner" label="Owner" optional none={treatment?.owner ? `Keep ${treatment.owner.name ?? "the current owner"}` : "You"} options={ownerOptions(owners)} />}
+            <TextField name="due" label="Due" optional type="date" />
+            {treatment && <SelectField name="status" label="Status" options={TREATMENT_STATUSES.map((s) => ({ value: s, label: TREATMENT_STATUS_LABELS[s] }))} />}
+            <TextareaField name="progress" label="Progress" optional maxLength={2000} />
+            {treatment && done && (
+              <>
+                <SelectField name="effectiveness" label="Effectiveness" description="Whether the task worked, now that it's done." options={TREATMENT_EFFECTIVENESS.map((s) => ({ value: s, label: TREATMENT_EFFECTIVENESS_LABELS[s] }))} />
+                <TextareaField name="effectivenessNote" label="Why" optional maxLength={2000} />
+              </>
+            )}
+          </>
+        )
       }}
-    >
-      {fromTask && (
-        <p className="text-sm text-muted-foreground" data-from-task={fromTask.id}>
-          From the finished task: {fromTask.title}
-        </p>
-      )}
-      <Field label="Control">
-        <input className={fieldClass} value={f.v.name} onChange={f.set("name")} maxLength={200} required data-risk-detail-field="name" />
-      </Field>
-      <Field label="Kind">
-        <select className={fieldClass} value={f.v.kind} onChange={f.set("kind")} data-risk-detail-field="kind">
-          {CONTROL_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {CONTROL_KIND_LABELS[k]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label="What it does (optional)">
-        <textarea className={`${fieldClass} min-h-16`} value={f.v.description} onChange={f.set("description")} maxLength={4000} data-risk-detail-field="description" />
-      </Field>
-      <Field label="Last tested (optional)">
-        <input className={fieldClass} type="date" value={f.v.tested} onChange={f.set("tested")} data-risk-detail-field="last_tested_at" />
-      </Field>
-      <Field label="Test result" hint="Needs the date it was tested.">
-        <select className={fieldClass} value={f.v.tested ? f.v.result : ""} onChange={f.set("result")} disabled={!f.v.tested} data-risk-detail-field="test_result">
-          <option value="">{NOT_TESTED}</option>
-          {CONTROL_TEST_RESULTS.map((r) => (
-            <option key={r} value={r}>
-              {CONTROL_TEST_LABELS[r]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Submit busy={busy} disabled={f.v.name.trim().length < 3} label={control ? "Save control" : "Add control"} name="control" />
-    </form>
+    </FormDrawer>
   )
 }
 
-function ReasonForm({ name, label, hint, submit, busy, onSubmit }: { name: string; label: string; hint: string; submit: string; busy: boolean; onSubmit: (reason: string) => void }) {
-  const f = useForm({ reason: "" })
+const controlSchema = z
+  .object({
+    name: z.string().trim().min(3, "Name the control, in 3 characters or more.").max(200, "200 characters at most."),
+    kind: z.string().min(1, "Choose its kind."),
+    description: z.string().trim().max(4000, "4,000 characters at most."),
+    tested: z.string(),
+    result: z.string(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.result && !v.tested) ctx.addIssue({ code: "custom", path: ["tested"], message: "Give the date it was tested, for its result." })
+  })
+
+/** Add control, Make this a control (from a done task) or Update control. */
+function ControlDrawer({ control, fromTask, route, fetcher, onDone, onClose }: DrawerProps & { control?: Control; fromTask?: Treatment }) {
   return (
-    <form
-      className="flex flex-col gap-3"
-      data-risk-form={name}
-      onSubmit={(e) => {
-        e.preventDefault()
-        onSubmit(f.v.reason.trim())
+    <FormDrawer
+      id="risk-control"
+      title={control ? "Update control" : fromTask ? "Make this a control" : "Add control"}
+      description={SHEET_TEXT.control.description}
+      thing="Control"
+      done={control ? "saved" : "added"}
+      schema={controlSchema}
+      defaultValues={{ name: control?.name ?? fromTask?.title ?? "", kind: control?.kind ?? "preventive", description: control?.description ?? "", tested: control?.lastTestedAt ?? "", result: control?.testResult ?? "" }}
+      addAnother={!control && !fromTask}
+      fields={{ last_tested_at: "tested", test_result: "result" }}
+      intro={
+        fromTask ? (
+          <p className="text-sm text-muted-foreground" data-from-task={fromTask.id}>
+            From the finished task: {fromTask.title}
+          </p>
+        ) : null
+      }
+      onSubmit={(v) => {
+        const fields = { name: v.name, kind: v.kind as ControlKind, description: v.description, last_tested_at: v.tested, ...(v.result && v.tested ? { test_result: v.result as NonNullable<Control["testResult"]> } : {}) }
+        return post(route, control ? { action: "update_control", control_id: control.id, ...fields } : { action: "add_control", ...fields, ...(fromTask ? { source_treatment_id: fromTask.id } : {}) }, fetcher)
       }}
+      onAdded={onDone}
+      onClose={onClose}
     >
-      <Field label={label} hint={hint}>
-        <textarea className={`${fieldClass} min-h-20`} value={f.v.reason} onChange={f.set("reason")} maxLength={2000} required data-risk-detail-field="reason" />
-      </Field>
-      <Submit busy={busy} disabled={f.v.reason.trim().length < 3} label={submit} name={name} />
-    </form>
+      <TextField name="name" label="Control" maxLength={200} />
+      <SelectField name="kind" label="Kind" options={CONTROL_KINDS.map((k) => ({ value: k, label: CONTROL_KIND_LABELS[k] }))} />
+      <TextareaField name="description" label="What it does" optional maxLength={4000} />
+      <TextField name="tested" label="Last tested" optional type="date" />
+      <SelectField name="result" label="Test result" optional none={NOT_TESTED} description="Needs the date it was tested." options={CONTROL_TEST_RESULTS.map((r) => ({ value: r, label: CONTROL_TEST_LABELS[r] }))} />
+    </FormDrawer>
   )
 }
 
-function ConfirmForm({ name, what, submit, busy, onSubmit }: { name: string; what: string; submit: string; busy: boolean; onSubmit: () => void }) {
-  return (
-    <form
-      className="flex flex-col gap-3"
-      data-risk-form={name}
-      onSubmit={(e) => {
-        e.preventDefault()
-        onSubmit()
-      }}
-    >
-      <p className="text-sm">{what}</p>
-      <Submit busy={busy} label={submit} name={name} />
-    </form>
-  )
-}
+const linkSchema = z
+  .object({ type: z.string().min(1, "Choose what kind of item it is."), pick: z.string(), id: z.string().trim().max(200, "200 characters at most."), note: z.string().trim().max(1000, "1,000 characters at most.") })
+  .superRefine((v, ctx) => {
+    if (v.pick) return
+    if (!v.id) ctx.addIssue({ code: "custom", path: ["pick"], message: "Choose the item to link." })
+    else if (!/^[A-Za-z0-9_-]+$/.test(v.id)) ctx.addIssue({ code: "custom", path: ["id"], message: "Letters, digits, dashes and underscores only." })
+  })
 
-function LinkForm({ choices, linked, busy, onSubmit }: { choices: RiskDetailData["linkChoices"]; linked: RiskLink[]; busy: boolean; onSubmit: (c: RiskDetailChange) => void }) {
+/** Link item: the kind of item, then the item itself from a searchable list (less what's already linked). Only a kind
+ * Mynt offers nothing to pick from asks for the item's id. */
+function LinkDrawer({ choices, linked, route, fetcher, onDone, onClose }: DrawerProps & { choices: RiskDetailData["linkChoices"]; linked: RiskLink[] }) {
   const first = LINK_TARGETS.find((t) => choices[t]?.length) ?? "app"
-  const f = useForm({ type: first as string, pick: "", id: "", note: "" })
-  const type = f.v.type as LinkTarget
-  // What the picker offers for this type, less what the risk already links to.
-  const offered = (choices[type] ?? []).filter((c) => !linked.some((l) => l.targetType === type && l.targetId === c.id))
-  const id = (f.v.pick || f.v.id).trim()
+  const offeredOf = (type: LinkTarget) => (choices[type] ?? []).filter((c) => !linked.some((l) => l.targetType === type && l.targetId === c.id))
   return (
-    <form
-      className="flex flex-col gap-3"
-      data-risk-form="link"
-      onSubmit={(e) => {
-        e.preventDefault()
-        onSubmit({ action: "link", target_type: type, target_id: id, note: f.v.note.trim() })
-      }}
+    <FormDrawer
+      id="risk-link"
+      title="Link item"
+      description={SHEET_TEXT.link.description}
+      thing="Item"
+      done="linked"
+      schema={linkSchema}
+      defaultValues={{ type: first, pick: "", id: "", note: "" }}
+      fields={{ target_type: "type", target_id: "pick" }}
+      onSubmit={(v) => post(route, { action: "link", target_type: v.type as LinkTarget, target_id: v.pick || v.id, note: v.note }, fetcher)}
+      onAdded={onDone}
+      onClose={onClose}
     >
-      <Field label="Type">
-        <select className={fieldClass} value={f.v.type} onChange={(e) => (f.set("pick")({ target: { value: "" } }), f.set("type")(e))} data-risk-detail-field="target_type">
-          {LINK_TARGETS.map((t) => (
-            <option key={t} value={t}>
-              {LINK_TARGET_LABELS[t]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {offered.length > 0 && (
-        <Field label={LINK_TARGET_LABELS[type]}>
-          <select className={fieldClass} value={f.v.pick} onChange={f.set("pick")} data-risk-detail-field="target_pick">
-            <option value="">Pick one, or give an id below</option>
-            {offered.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      {!f.v.pick && (
-        <Field label={`${LINK_TARGET_LABELS[type]} id`} hint="Its id on Mynt. You can link what you can read.">
-          <input className={fieldClass} value={f.v.id} onChange={f.set("id")} maxLength={200} pattern="[A-Za-z0-9_\-]+" data-risk-detail-field="target_id" />
-        </Field>
-      )}
-      <Field label="Note (optional)">
-        <textarea className={`${fieldClass} min-h-16`} value={f.v.note} onChange={f.set("note")} maxLength={1000} data-risk-detail-field="note" />
-      </Field>
-      <Submit busy={busy} disabled={!id} label="Link item" name="link" />
-    </form>
+      {(form) => {
+        const type = form.watch("type") as LinkTarget
+        const offered = offeredOf(type)
+        const hasChoices = (choices[type] ?? []).length > 0
+        return (
+          <>
+            <LinkTypeField onType={() => (form.setValue("pick", ""), form.setValue("id", ""))} />
+            {hasChoices ? (
+              <PickerField name="pick" label={LINK_TARGET_LABELS[type]} options={offered.map((c) => ({ value: c.id, label: c.name }))} empty="Everything of this kind is already linked." searchLabel={`Search ${LINK_TARGET_LABELS[type].toLowerCase()}s`} />
+            ) : (
+              <TextField name="id" label={`${LINK_TARGET_LABELS[type]} id`} description="Mynt lists nothing of this kind to pick here: give its id on Mynt. You can link what you can read." maxLength={200} />
+            )}
+            {!hasChoices && <FieldErrorFor name="pick" />}
+            <TextareaField name="note" label="Note" optional maxLength={1000} />
+          </>
+        )
+      }}
+    </FormDrawer>
+  )
+}
+
+function LinkTypeField({ onType }: { onType: () => void }) {
+  const { watch } = useFormContext()
+  const type = watch("type") as string
+  const seen = useRef(type)
+  useEffect(() => {
+    if (seen.current !== type) onType()
+    seen.current = type
+  }, [type, onType])
+  return <SelectField name="type" label="Type" options={LINK_TARGETS.map((t) => ({ value: t, label: LINK_TARGET_LABELS[t] }))} />
+}
+
+/** A form-level error for a field that isn't on screen (the id field stands in for the picker). */
+function FieldErrorFor({ name }: { name: string }) {
+  const { getFieldState, formState } = useFormContext()
+  const { error } = getFieldState(name, formState)
+  return error ? (
+    <p role="alert" className="-mt-3 text-xs text-destructive" data-field-error={name}>
+      {error.message}
+    </p>
+  ) : null
+}
+
+const reasonSchema = z.object({ reason: z.string().trim().min(3, "Say why, in 3 characters or more.").max(2000, "2,000 characters at most.") })
+
+/** A change that needs a reason (Retire control, Close risk, Accept risk). */
+function ReasonDrawer({ id, title, description, label, hint, thing, done, change, route, fetcher, onDone, onClose }: DrawerProps & { id: string; title: string; description: string; label: string; hint: string; thing: string; done: string; change: (reason: string) => RiskDetailChange }) {
+  return (
+    <FormDrawer id={id} title={title} description={description} thing={thing} done={done} schema={reasonSchema} defaultValues={{ reason: "" }} fields={{ note: "reason" }} onSubmit={(v) => post(route, change(v.reason), fetcher)} onAdded={onDone} onClose={onClose}>
+      <TextareaField name="reason" label={label} description={hint} maxLength={2000} />
+    </FormDrawer>
+  )
+}
+
+/** A change that only needs a yes (Remove factor, Remove link). */
+function ConfirmDrawer({ id, title, description, what, submit, thing, done, change, route, fetcher, onDone, onClose }: DrawerProps & { id: string; title: string; description: string; what: string; submit: string; thing: string; done: string; change: RiskDetailChange }) {
+  return (
+    <FormDrawer id={id} title={title} submitLabel={submit} description={description} thing={thing} done={done} schema={z.object({})} defaultValues={{}} onSubmit={() => post(route, change, fetcher)} onAdded={onDone} onClose={onClose}>
+      <p className="text-sm">{what}</p>
+    </FormDrawer>
   )
 }
 
@@ -424,20 +394,12 @@ export function RiskDetailView({
   const { risk, canManage } = detail
   const [tab, setTab] = useState<RiskDetailTab>(initialTab)
   const [open, setOpen] = useState<Open | null>(sheet)
-  const [dirty, setDirty] = useState(false)
   const [copied, setCopied] = useState(false)
-  const action = useAdminAction(fetcher)
   const route = riskDetailRoute(where, detail.subject, risk.id)
-  const show = (o: Open) => (action.reset(), setOpen(o))
-  const close = () => {
-    setOpen(null)
-    if (dirty) onChanged()
-    setDirty(false)
-  }
-  const send = async (change: RiskDetailChange) => {
-    const res = await action.run(route, change)
-    if (res?.ok === true) setDirty(true)
-  }
+  const show = (o: Open) => setOpen(o)
+  // Each drawer refreshes the detail as soon as its change is made, and closes on its own.
+  const close = () => setOpen(null)
+  const drawer = { route, fetcher, onDone: onChanged, onClose: close }
   const copy = () => {
     void navigator.clipboard?.writeText(riskDetailLink(where, risk.id, window.location)).then(() => setCopied(true))
   }
@@ -449,7 +411,22 @@ export function RiskDetailView({
     ["Mitigation", risk.mitigation ?? "None recorded"],
   ]
   const toolbar = (button: React.ReactNode) => (canManage ? <div className="flex justify-end border-b p-2">{button}</div> : null)
-  const sent = action.result !== null
+  // A tab's call to action, in its toolbar and again in its empty state (Pajamas: one create button).
+  const addTreatment = (where: "cta" | "empty") => (
+    <Button onClick={() => show({ sheet: "treatment" })} data-add-treatment={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <ListPlus /> Add treatment task
+    </Button>
+  )
+  const addControl = (where: "cta" | "empty") => (
+    <Button onClick={() => show({ sheet: "control" })} data-add-control={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <ShieldPlus /> Add control
+    </Button>
+  )
+  const linkItem = (where: "cta" | "empty") => (
+    <Button onClick={() => show({ sheet: "link" })} data-link-item={where === "cta" ? "" : undefined} data-empty-cta={where === "empty" ? "" : undefined}>
+      <Link2 /> Link item
+    </Button>
+  )
   return (
     <>
       <AdminDetail
@@ -509,7 +486,7 @@ export function RiskDetailView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold">{FACTOR_KIND_LABELS[kind]}</h3>
                     {canManage && (
-                      <Button size="sm" variant="outline" onClick={() => show({ sheet: "factor", kind })} data-add-factor={kind}>
+                      <Button variant="outline" onClick={() => show({ sheet: "factor", kind })} data-add-factor={kind}>
                         <Plus /> Add factor
                       </Button>
                     )}
@@ -539,7 +516,7 @@ export function RiskDetailView({
                           { label: "Remove factor", onSelect: () => show({ sheet: "remove-factor", factor: f }), destructive: true, attrs: { "data-remove-factor": f.id } },
                         ),
                       ])}
-                      empty={`No ${FACTOR_KIND_LABELS[kind].toLowerCase()} recorded.${canManage ? " Add the first one." : ""}`}
+                      empty={`No ${FACTOR_KIND_LABELS[kind].toLowerCase()} recorded.`}
                     />
                   </div>
                 </section>
@@ -548,11 +525,7 @@ export function RiskDetailView({
           </div>
         ) : tab === "treatment" ? (
           <div data-risk-tab="treatment">
-            {toolbar(
-              <Button size="sm" onClick={() => show({ sheet: "treatment" })} data-add-treatment>
-                <ListPlus /> Add treatment task
-              </Button>,
-            )}
+            {toolbar(addTreatment("cta"))}
             <AdminTable
               head={TREATMENT_HEAD}
               cols={TREATMENT_COLS}
@@ -570,16 +543,12 @@ export function RiskDetailView({
                   t.status === "done" && !t.isControl ? { label: "Make this a control", onSelect: () => show({ sheet: "control", fromTask: t }), attrs: { "data-make-control": t.id } } : null,
                 ),
               ])}
-              empty={`No treatment tasks yet.${canManage ? " Add the first one." : ""}`}
+              empty={canManage ? { title: "Add a treatment task", body: "A task brings the risk down: who owns it, when it's due and, once done, whether it worked.", action: addTreatment("empty") } : "No treatment tasks yet."}
             />
           </div>
         ) : tab === "controls" ? (
           <div data-risk-tab="controls">
-            {toolbar(
-              <Button size="sm" onClick={() => show({ sheet: "control" })} data-add-control>
-                <ShieldPlus /> Add control
-              </Button>,
-            )}
+            {toolbar(addControl("cta"))}
             <AdminTable
               head={CONTROL_HEAD}
               cols={CONTROL_COLS}
@@ -603,16 +572,12 @@ export function RiskDetailView({
                       { label: "Retire control", onSelect: () => show({ sheet: "retire-control", control: c }), destructive: true, attrs: { "data-retire-control": c.id } },
                     ),
               ])}
-              empty={`No controls recorded.${canManage ? " Add the first one, or make one from a finished treatment task." : ""}`}
+              empty={canManage ? { title: "Add a control", body: "A control keeps the risk down. Add one here, or make one from a finished treatment task.", action: addControl("empty") } : "No controls recorded."}
             />
           </div>
         ) : tab === "linked" ? (
           <div data-risk-tab="linked">
-            {toolbar(
-              <Button size="sm" onClick={() => show({ sheet: "link" })} data-link-item>
-                <Link2 /> Link item
-              </Button>,
-            )}
+            {toolbar(linkItem("cta"))}
             <AdminTable
               head={LINKED_HEAD}
               cols={LINKED_COLS}
@@ -633,7 +598,7 @@ export function RiskDetailView({
                   menu(name, { label: "Remove link", onSelect: () => show({ sheet: "unlink", link: l }), destructive: true, attrs: { "data-unlink": l.id } }),
                 ]
               })}
-              empty={`Nothing linked yet.${canManage ? " Link what this risk is about." : ""}`}
+              empty={canManage ? { title: "Link what this risk is about", body: "An app, a product, a vendor's service, an agreement, an audit, a risk model or a firm.", action: linkItem("empty") } : "Nothing linked yet."}
             />
           </div>
         ) : (
@@ -658,34 +623,32 @@ export function RiskDetailView({
       </AdminDetail>
       {canManage && (
         <>
-          <ReviewRiskSheet subject={detail.subject} risk={open?.sheet === "review" ? risk : null} owners={owners} onClose={close} onDone={() => setDirty(true)} fetcher={fetcher} withArea={detail.subject.type === "platform"} />
-          {open && open.sheet !== "review" && (
-            <AdminSheet open title={SHEET_TEXT[open.sheet].title(open)} description={SHEET_TEXT[open.sheet].description} onClose={close} error={action.error} result={action.result} id={`risk-${open.sheet}`}>
-              {sent ? null : open.sheet === "factor" ? (
-                <FactorForm kind={open.kind} factor={open.factor} busy={action.busy} onSubmit={(c) => void send(c)} />
-              ) : open.sheet === "remove-factor" ? (
-                <ConfirmForm name="remove-factor" what={`Remove the factor “${open.factor.name}” (${open.factor.score} of 5)?`} submit="Remove factor" busy={action.busy} onSubmit={() => void send({ action: "remove_factor", factor_id: open.factor.id })} />
-              ) : open.sheet === "treatment" ? (
-                <TreatmentForm treatment={open.treatment} owners={owners} busy={action.busy} onSubmit={(c) => void send(c)} />
-              ) : open.sheet === "control" ? (
-                <ControlForm control={open.control} fromTask={open.fromTask} busy={action.busy} onSubmit={(c) => void send(c)} />
-              ) : open.sheet === "retire-control" ? (
-                <ReasonForm name="retire-control" label={`Why “${open.control.name}” is retired`} hint="Kept with the control." submit="Retire control" busy={action.busy} onSubmit={(reason) => void send({ action: "retire_control", control_id: open.control.id, reason })} />
-              ) : open.sheet === "link" ? (
-                <LinkForm choices={data.linkChoices} linked={detail.links} busy={action.busy} onSubmit={(c) => void send(c)} />
-              ) : open.sheet === "unlink" ? (
-                <ConfirmForm name="unlink" what={`Remove the link to ${LINK_TARGET_LABELS[open.link.targetType].toLowerCase()} “${open.link.name ?? open.link.targetId}”?`} submit="Remove link" busy={action.busy} onSubmit={() => void send({ action: "unlink", link_id: open.link.id })} />
-              ) : (
-                <ReasonForm
-                  name="status"
-                  label={open.status === "closed" ? "Why the risk is closed" : "Why the risk is accepted"}
-                  hint={open.status === "closed" ? "A closed risk is no longer reviewed." : "An accepted risk is lived with as it is: no more treatment is planned."}
-                  submit={open.status === "closed" ? "Close risk" : "Accept risk"}
-                  busy={action.busy}
-                  onSubmit={(note) => void send({ action: "set_status", status: open.status, note })}
-                />
-              )}
-            </AdminSheet>
+          <ReviewRiskSheet subject={detail.subject} risk={open?.sheet === "review" ? risk : null} owners={owners} onClose={close} onDone={onChanged} fetcher={fetcher} withArea={detail.subject.type === "platform"} />
+          {open?.sheet === "factor" && <FactorDrawer key={open.factor?.id ?? open.kind} kind={open.kind} factor={open.factor} {...drawer} />}
+          {open?.sheet === "remove-factor" && (
+            <ConfirmDrawer id="risk-remove-factor" title="Remove factor" description={SHEET_TEXT["remove-factor"].description} what={`Remove the factor “${open.factor.name}” (${open.factor.score} of 5)?`} submit="Remove factor" thing="Factor" done="removed" change={{ action: "remove_factor", factor_id: open.factor.id }} {...drawer} />
+          )}
+          {open?.sheet === "treatment" && <TreatmentDrawer key={open.treatment?.id ?? "new"} treatment={open.treatment} owners={owners} {...drawer} />}
+          {open?.sheet === "control" && <ControlDrawer key={open.control?.id ?? open.fromTask?.id ?? "new"} control={open.control} fromTask={open.fromTask} {...drawer} />}
+          {open?.sheet === "retire-control" && (
+            <ReasonDrawer id="risk-retire-control" title="Retire control" description={SHEET_TEXT["retire-control"].description} label={`Why “${open.control.name}” is retired`} hint="Kept with the control." thing="Control" done="retired" change={(reason) => ({ action: "retire_control", control_id: open.control.id, reason })} {...drawer} />
+          )}
+          {open?.sheet === "link" && <LinkDrawer choices={data.linkChoices} linked={detail.links} {...drawer} />}
+          {open?.sheet === "unlink" && (
+            <ConfirmDrawer id="risk-unlink" title="Remove link" description={SHEET_TEXT.unlink.description} what={`Remove the link to ${LINK_TARGET_LABELS[open.link.targetType].toLowerCase()} “${open.link.name ?? open.link.targetId}”?`} submit="Remove link" thing="Link" done="removed" change={{ action: "unlink", link_id: open.link.id }} {...drawer} />
+          )}
+          {open?.sheet === "status" && (
+            <ReasonDrawer
+              id="risk-status"
+              title={open.status === "closed" ? "Close risk" : "Accept risk"}
+              description={SHEET_TEXT.status.description}
+              label={open.status === "closed" ? "Why the risk is closed" : "Why the risk is accepted"}
+              hint={open.status === "closed" ? "A closed risk is no longer reviewed." : "An accepted risk is lived with as it is: no more treatment is planned."}
+              thing="Risk"
+              done={open.status === "closed" ? "closed" : "accepted"}
+              change={(note) => ({ action: "set_status", status: open.status, note })}
+              {...drawer}
+            />
           )}
         </>
       )}
