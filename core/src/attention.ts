@@ -8,6 +8,7 @@ import { openBreachesOfApps } from "./agreement-slas.js";
 import type { Store, User } from "./store.js";
 import { workspaceLicences } from "./workspace-compliance.js";
 import { workspaceRole, type WorkspaceRole } from "./workspaces.js";
+import { secretarialAttention } from "./secretarial.js";
 
 // What needs someone's attention in one workspace, for the caller's role in it: the studio's attention list. Only the
 // workspace's members ask, and only about that workspace: its apps, its licences, its own members' offboarding.
@@ -375,6 +376,10 @@ export async function workspaceAttention(store: Store, user: Pick<User, "id">, w
       }
   }
 
+  // The legal entities the workspace acts for: secretarial obligations overdue or due within 30 days, for whoever reads
+  // the entity (its members, and the workspace's owners and admins). Never a reason a promotion is blocked.
+  if (await tables(db, ["workspace_entities"]).then((s) => s.size > 0)) items.push(...(await secretarialAttention(store, user as User, workspaceId)));
+
   const rank: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
   items.sort((a, b) => rank[a.severity] - rank[b.severity] || b.at.localeCompare(a.at));
   return { items };
@@ -388,7 +393,7 @@ export function registerAttentionTools(server: McpServer, store: Store, user: Us
     {
       title: "What needs attention in a workspace",
       description:
-        "Developer (any member): what needs attention in one workspace, for your role in it, most severe first. Everyone: the workspace frozen or being archived, failed and blocked builds, production apps whose checks now fail (a program agreement that ended or expired among them: the app stays in production, flagged), what the other firm did lately with the apps' agreements (accepted, declined, signed or ended them), oversight audits under its apps' agreements past their due date and not closed, licences behind its products expiring within 30 days, and your own repository connections waiting for an admin. Owners and admins also: join requests (people not on Mynt who joined its organization), offboarding that didn't finish, webhooks turned off or whose receivers need a new secret, and production sign-offs asked, decided or no longer counting (a Mynt admin outside the workspace decides them). Each item has a studio link (href).",
+        "Developer (any member): what needs attention in one workspace, for your role in it, most severe first. Everyone: the workspace frozen or being archived, failed and blocked builds, production apps whose checks now fail (a program agreement that ended or expired among them: the app stays in production, flagged), what the other firm did lately with the apps' agreements (accepted, declined, signed or ended them), oversight audits under its apps' agreements past their due date and not closed, licences behind its products expiring within 30 days, secretarial obligations of the legal entities it acts for that are overdue or due within 30 days (only if you read that entity; they never block a promotion), and your own repository connections waiting for an admin. Owners and admins also: join requests (people not on Mynt who joined its organization), offboarding that didn't finish, webhooks turned off or whose receivers need a new secret, and production sign-offs asked, decided or no longer counting (a Mynt admin outside the workspace decides them). Each item has a studio link (href).",
       inputSchema: { workspace_id: z.string() },
       annotations: { readOnlyHint: true },
     },

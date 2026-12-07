@@ -14,6 +14,9 @@ import { overdueAgreementAudits } from "./agreement-audits.js";
 import { openSlaBreaches } from "./agreement-slas.js";
 import { QUOTA_PATTERN } from "./transient.js";
 import { overdueRiskReviews } from "./risk-register.js";
+import { documentStoreMissing, scannerFromEnv } from "./document-store.js";
+import { overdueSecretarial } from "./secretarial.js";
+import { notBenchmark } from "./benchmark-marker.js";
 import { roleBackendMissing } from "./model-backends/index.js";
 import { overdueRiskModelValidations, unhealthyRiskModels } from "./risk-models.js";
 
@@ -118,6 +121,22 @@ export async function opsStatus(db: Db, opts: { hours?: number; stuckMinutes?: n
     stored_bytes: totals.bytes,
     attention: missing.length > 0 && missing.length < all ? `image store: half set up (${missing.join(", ")} missing), so no images are kept` : null,
   };
+  // Legal entities' drives and secretarial calendars (entity-drive.ts, secretarial.ts): whether documents can be stored
+  // and are scanned, uploads Mynt's checks refused lately, and secretarial obligations overdue (they never block a
+  // product's or an app's promotion).
+  const docsMissing = documentStoreMissing();
+  const entityDocs = (await exists("entity_files"))
+    ? {
+        status: docsMissing.length ? `Entity documents: not set up (${docsMissing.join(", ")} missing): nothing can be uploaded` : "Entity documents: set up",
+        missing: docsMissing,
+        malware_scan: scannerFromEnv() ? "clamav" : "not_scanned",
+        linked_entities: Number((await db.query(`SELECT count(DISTINCT we.entity_id)::int AS n FROM financial_products.workspace_entities we JOIN financial_products.entities e ON e.id = we.entity_id WHERE ${notBenchmark("e")}`)).rows[0]?.n ?? 0),
+        documents: Number((await db.query(`SELECT count(*)::int AS n FROM financial_products.entity_files f JOIN financial_products.entities e ON e.id = f.entity_id WHERE f.deleted_at IS NULL AND ${notBenchmark("e")}`)).rows[0]?.n ?? 0),
+        refused_uploads: Number((await db.query(`SELECT count(*)::int AS n FROM financial_products.audit_log WHERE action = 'entity_document_rejected' AND created_at > now() - make_interval(hours => $1)`, [hours])).rows[0]?.n ?? 0),
+        infected_uploads: Number((await db.query(`SELECT count(*)::int AS n FROM financial_products.audit_log WHERE action = 'entity_document_rejected' AND details->>'outcome' = 'infected' AND created_at > now() - make_interval(hours => $1)`, [hours])).rows[0]?.n ?? 0),
+      }
+    : null;
+  const secretarial = (await exists("secretarial_obligations")) ? await overdueSecretarial(db) : { count: 0, entities: [] };
   const hosting: Record<string, unknown> = {};
   if (await exists("hosting_tenants")) {
     hosting.tenants = Object.fromEntries(
@@ -293,6 +312,8 @@ export async function opsStatus(db: Db, opts: { hours?: number; stuckMinutes?: n
     ...(slaBreaches.open ? [`agreement SLAs: ${slaBreaches.open} open SLA breach(es) on ${slaBreaches.agreements} app agreement(s): a service level missed and not resolved yet; both parties see them in list_agreement_slas`] : []),
     ...(appsMissingAgreements.length ? [`apps: ${appsMissingAgreements.length} production app(s) without a signed program agreement in force with a product's sponsor (ended or expired since they went live, or signed only in e-signature test mode, which isn't binding); they stay in production and their workspaces are told (get_workspace_attention), but live keys aren't served those products and their production checks fail until one is signed: ${appsMissingAgreements.map((a) => a.app_name).join(", ")}`] : []),
     ...(risks.count ? [`risks: ${risks.count} risk review(s) overdue (review date passed, not closed) on apps' or products' risk registers; their keepers review them with update_risk`] : []),
+    ...(secretarial.count ? [`secretarial: ${secretarial.count} secretarial obligation(s) overdue at ${secretarial.entities.length} legal entit${secretarial.entities.length === 1 ? "y" : "ies"} (${secretarial.entities.map((e) => e.name).join(", ")}); corporate housekeeping, kept apart from product compliance, never blocking promotion. Their workspaces see them in get_workspace_attention`] : []),
+    ...(entityDocs?.infected_uploads ? [`entity documents: ${entityDocs.infected_uploads} upload(s) in the last ${hours}h refused because the malware scan found something; see list_entity_drive_activity`] : []),
     ...(riskModels?.count ? [`risk models: ${riskModels.count} of Mynt's risk model(s) overdue for validation (next validation date passed, not retired): ${riskModels.models.map((m) => m.name).join(", ")}; record one with validate_risk_model`] : []),
     ...(unhealthyModels?.count ? [`risk models: ${unhealthyModels.count} of Mynt's risk model(s) not healthy (${unhealthyModels.models.map((m) => `${m.name}: ${m.health_words.toLowerCase()}`).join(", ")}); see list_risk_models`] : []),
     ...(offboards.length ? [`workspaces: ${offboards.length} offboarding(s) gave up after repeated failures (someone may keep access): retry_offboard once the provider is back`] : []),
@@ -330,7 +351,7 @@ export async function opsStatus(db: Db, opts: { hours?: number; stuckMinutes?: n
     ...(covenants.blocked_webhooks ? [`covenants: ${covenants.blocked_webhooks} firm webhook(s) blocked: their creator can no longer receive covenant alerts, so a member with the licence-provider role must create them again (list_firm_webhooks)`] : []),
     ...(covenantTimerIdle ? [`covenants: ${covenants.active_rules} rule(s), but the covenant timer ${covenants.timer_last_ran ? `last ran ${covenants.timer_last_ran}` : "has never run"}`] : []),
   ];
-  return { attention: attention.length ? attention : ["Nothing needs attention"], window_hours: hours, agents, hosting, vendors: { ...vendors, money_name_mismatches: moneyNameMismatches }, solana, product_health: productHealth, covenants, agreement_audits: { overdue: agreementAudits.audits, apps_flagged: agreementAudits.apps }, sla_breaches: { open: slaBreaches.open, agreements: slaBreaches.agreements }, workspaces: { failed_offboards: offboards, webhook_secrets_rotated_on_offboard: rotatedOnOffboard, org_missing: orgMissing, org_backfill_pending: backfillPending, org_sync: orgSync }, apps: { production_without_program_agreements: appsMissingAgreements }, risks: { overdue_reviews: risks.count, overdue: risks.risks }, risk_models: riskModels ? { overdue_validations: riskModels.count, overdue: riskModels.models, not_healthy: unhealthyModels ? unhealthyModels.count : null, unhealthy: unhealthyModels ? unhealthyModels.models : null } : null, backups: backups.section, confidential_host: confidentialHostStatus().status, image_store: imageStore };
+  return { attention: attention.length ? attention : ["Nothing needs attention"], window_hours: hours, agents, hosting, vendors: { ...vendors, money_name_mismatches: moneyNameMismatches }, solana, product_health: productHealth, covenants, agreement_audits: { overdue: agreementAudits.audits, apps_flagged: agreementAudits.apps }, sla_breaches: { open: slaBreaches.open, agreements: slaBreaches.agreements }, workspaces: { failed_offboards: offboards, webhook_secrets_rotated_on_offboard: rotatedOnOffboard, org_missing: orgMissing, org_backfill_pending: backfillPending, org_sync: orgSync }, apps: { production_without_program_agreements: appsMissingAgreements }, risks: { overdue_reviews: risks.count, overdue: risks.risks }, risk_models: riskModels ? { overdue_validations: riskModels.count, overdue: riskModels.models, not_healthy: unhealthyModels ? unhealthyModels.count : null, unhealthy: unhealthyModels ? unhealthyModels.models : null } : null, backups: backups.section, entity_documents: entityDocs, secretarial: { overdue: secretarial.count, entities: secretarial.entities }, confidential_host: confidentialHostStatus().status, image_store: imageStore };
 }
 
 export function registerOpsTools(server: McpServer, db: Db) {
@@ -339,7 +360,7 @@ export function registerOpsTools(server: McpServer, db: Db) {
     {
       title: "What needs attention",
       description:
-        "Admin: failures, stuck runs and this month's spend across builds, the product desk and its algorithm explorations, governance reviews and the connector, plus developers' hosting (VMs that failed, apps stopped or stuck deploying), vendors' services (failed conformance runs, subscriptions whose calls mostly fail), production apps left without a signed program agreement with a product's sponsor, risk reviews and Mynt's risk-model validations that are overdue, and the server's Supabase backups (last run, off-site copy, last restore test). Also says which confidential host this server uses: the local one keeps keys sealed in the server's own process, attesting nothing. Read-only.",
+        "Admin: failures, stuck runs and this month's spend across builds, the product desk and its algorithm explorations, governance reviews and the connector, plus developers' hosting (VMs that failed, apps stopped or stuck deploying), vendors' services (failed conformance runs, subscriptions whose calls mostly fail), production apps left without a signed program agreement with a product's sponsor, risk reviews and Mynt's risk-model validations that are overdue, legal entities' secretarial obligations that are overdue (corporate housekeeping, never blocking promotion) and whether their document drives can store and scan uploads, and the server's Supabase backups (last run, off-site copy, last restore test). Also says which confidential host this server uses: the local one keeps keys sealed in the server's own process, attesting nothing. Read-only.",
       inputSchema: { hours: z.number().int().min(1).max(24 * 30).default(24) },
       annotations: { readOnlyHint: true },
     },

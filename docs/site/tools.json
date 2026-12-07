@@ -79,6 +79,12 @@
       "tools": 33
     },
     {
+      "id": "entities",
+      "title": "Legal entities: documents & secretarial",
+      "summary": "The legal entities a workspace acts for: each one's document drive (folders, versions, short-lived links, sharing with sponsors) and its secretarial calendar, kept apart from its products' compliance.",
+      "tools": 26
+    },
+    {
       "id": "compliance",
       "title": "Compliance & audits",
       "summary": "Workspace obligations, firm checks and the governance desk's review cases.",
@@ -122,7 +128,7 @@
     {
       "role": "developer",
       "summary": "the builder role, under its other name: builds apps (keys, webhooks, SDKs, journeys, GTM campaigns) with coding agents Mynt verifies and hosts, and composes and publishes products too. The same tools as innovator. Also a consumer.",
-      "tools": 293,
+      "tools": 316,
       "get_started": [
         {
           "tool": "list_buildable_products",
@@ -149,7 +155,7 @@
     {
       "role": "innovator",
       "summary": "the builder role: composes, tests, publishes and versions financial products from regulated primitives, decides who may build on them, and builds apps on them. Needn't be licensed: a licence provider can sponsor a product under its licences. The same tools as developer. Also a consumer.",
-      "tools": 293,
+      "tools": 316,
       "get_started": [
         {
           "tool": "create_entity",
@@ -176,7 +182,7 @@
     {
       "role": "vendor",
       "summary": "a firm offering standard services per region (identity, KYC, account data, bureau, e-sign, e-mandate, the ramp) that builders plug into products. A peer of builders.",
-      "tools": 54,
+      "tools": 77,
       "get_started": [
         {
           "tool": "get_my_entity",
@@ -203,7 +209,7 @@
     {
       "role": "license_provider",
       "summary": "a firm, added by an admin, holding licences (verified by admins) that sponsor builders' products: it approves, declines or revokes sponsorship of a product's component under a held licence, in the jurisdictions it covers. A peer of builders.",
-      "tools": 106,
+      "tools": 129,
       "get_started": [
         {
           "tool": "get_my_entity",
@@ -230,7 +236,7 @@
     {
       "role": "liquidity_provider",
       "summary": "a firm or fund, added by an admin, that puts capital into products' pools and takes it out, watching each product's health to decide where capital goes. Mynt never holds its funds. A peer of builders.",
-      "tools": 43,
+      "tools": 66,
       "get_started": [
         {
           "tool": "get_my_entity",
@@ -257,7 +263,7 @@
     {
       "role": "admin",
       "summary": "runs Mynt itself: regions, the regulatory model, product categories, service types, take rates, invites and oversight. Also holds the builder, vendor and licence-provider roles (except the licence-provider tools that act as a member of the firm itself), but not the liquidity-provider role.",
-      "tools": 469,
+      "tools": 495,
       "get_started": [
         {
           "tool": "define_region",
@@ -1237,6 +1243,148 @@
         "required": [
           "risk_id",
           "title"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "add_secretarial_obligation",
+      "title": "Add a secretarial obligation",
+      "description": "Adds an obligation to a legal entity's secretarial calendar from a type in the catalogue, with the entity's own facts: a title (the type's name when left out), the authority, the jurisdiction, how often (the type's usual one when left out), the due-date rule in your words, the next due date, and who's responsible (a member of the entity, or an owner or admin of a workspace linked to it). Mynt fills in no statutory fact for you. Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "type_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "authority": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "jurisdiction": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "once",
+              "monthly",
+              "quarterly",
+              "semiannual",
+              "annual",
+              "biennial",
+              "as_needed"
+            ]
+          },
+          "due_rule": {
+            "description": "When it falls due, in the entity's own words",
+            "type": "string",
+            "maxLength": 500
+          },
+          "next_due": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "responsible_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "entity_id",
+          "type_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "add_secretarial_obligation_type",
+      "title": "Add a secretarial obligation type",
+      "description": "Admin: adds a type to the secretarial catalogue, as a generic template (no state, statute, fee or deadline: those are each entity's to fill in). Its id can't be one Mynt's seed uses. Audited.",
+      "area": "entities",
+      "roles": [
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{2,60}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "description": {
+            "default": "",
+            "type": "string",
+            "maxLength": 2000
+          },
+          "category": {
+            "default": "other",
+            "type": "string",
+            "enum": [
+              "state_filings",
+              "governance",
+              "registers",
+              "audit",
+              "licences",
+              "other"
+            ]
+          },
+          "default_frequency": {
+            "type": "string",
+            "enum": [
+              "once",
+              "monthly",
+              "quarterly",
+              "semiannual",
+              "annual",
+              "biennial",
+              "as_needed"
+            ]
+          },
+          "authority_hint": {
+            "default": "Entity to fill",
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "default_frequency"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -3168,6 +3316,42 @@
       }
     },
     {
+      "name": "complete_entity_document_upload",
+      "title": "Finish uploading a document",
+      "description": "Records an uploaded document once Mynt has checked, on its own server, what arrived at the upload link: its size (within the limit and as declared), that its first bytes match its file type, its sha256, and a malware scan when the server has one (without one it's recorded 'not_scanned', plainly). A file that fails a check is removed and not recorded, and the answer says why. Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "entity_id",
+          "upload_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "configure_partner_ledger",
       "title": "Propose a licence provider's ledger endpoints",
       "description": "Admin: propose a licence provider's test and live HTTPS endpoints for its ledger feed (Mynt POSTs to <url>/v1/ledger). An origin and a path only: HTTPS on 443, public addresses, no query string or fragment, and different from each other. Nothing changes until the firm's own licence provider confirms them (confirm_partner_ledger_endpoints); the firm is told on its webhooks. Audited.",
@@ -4057,6 +4241,47 @@
           }
         },
         "required": [
+          "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "create_entity_folder",
+      "title": "New folder in a legal entity's drive",
+      "description": "Adds a folder to a legal entity's drive, at the top or inside parent_id. Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "entity_id",
           "name"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
@@ -7538,6 +7763,60 @@
       }
     },
     {
+      "name": "delete_entity_drive_item",
+      "title": "Delete a document or folder",
+      "description": "Deletes a document, or a folder with everything in it, from a legal entity's drive: softly (it stays, with every version, who deleted it, when and why, and can be restored with restore_entity_drive_item). Needs confirm: true. Only a Mynt admin removes a document for good (purge_entity_document). Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "destructive",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "file",
+              "folder"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true,
+            "description": "true: yes, delete it"
+          }
+        },
+        "required": [
+          "entity_id",
+          "kind",
+          "id",
+          "confirm"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "delete_firm_webhook",
       "title": "Delete a firm webhook",
       "description": "Innovator: stop sending vendor service results to one of your firm's webhooks, and drop its delivery history.",
@@ -8714,6 +8993,121 @@
       }
     },
     {
+      "name": "get_entity_document",
+      "title": "One document in a legal entity's drive",
+      "description": "One document: its details, every version (size, type, sha256, malware scan, who uploaded it and when; a purged version says so), its folder's path, and its history from the audit trail (uploads, renames, moves, metadata changes, deletes, restores, download links). Readers of the entity's drive, or a sponsor when its folder is shared with sponsors.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "entity_id",
+          "file_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_entity_document_link",
+      "title": "A short-lived link to a document",
+      "description": "A link that reads one version of one document (the current one unless you name a version) and stops working within minutes (get_entity_overview's limits.link_seconds). disposition inline opens it in the browser (for previews), attachment downloads it. Readers of the entity's drive, or a sponsor when its folder is shared with sponsors. Each link is audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "disposition": {
+            "default": "attachment",
+            "type": "string",
+            "enum": [
+              "inline",
+              "attachment"
+            ]
+          }
+        },
+        "required": [
+          "entity_id",
+          "file_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "get_entity_overview",
+      "title": "A legal entity's page",
+      "description": "One legal entity, for its page: its facts (name, legal form, incorporation, identifiers, status), what you may do, the workspaces linked to it that you are in, its drive's totals (folders, documents, expired and expiring within 30 days, documents not scanned for malware), its secretarial obligations by status, its members and its licences (as registered; the licences' compliance stays in the product areas), and what this server's drive takes (storage set up or not, size limit, file types, how long links work, malware scanning or not). A licence provider sponsoring its products sees only its name and the folders shared with sponsors.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "entity_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "get_esign_settings",
       "title": "E-signature settings",
       "description": "Admin: how e-signature is set up here: the provider, whether its API key is set (by whom and when, or by the server's environment), whether its webhook is registered and where it points, test mode, and when Mynt last received an event. Never the key or the webhook's id.",
@@ -9765,7 +10159,7 @@
     {
       "name": "get_workspace_attention",
       "title": "What needs attention in a workspace",
-      "description": "Developer (any member): what needs attention in one workspace, for your role in it, most severe first. Everyone: the workspace frozen or being archived, failed and blocked builds, production apps whose checks now fail (a program agreement that ended or expired among them: the app stays in production, flagged), what the other firm did lately with the apps' agreements (accepted, declined, signed or ended them), oversight audits under its apps' agreements past their due date and not closed, licences behind its products expiring within 30 days, and your own repository connections waiting for an admin. Owners and admins also: join requests (people not on Mynt who joined its organization), offboarding that didn't finish, webhooks turned off or whose receivers need a new secret, and production sign-offs asked, decided or no longer counting (a Mynt admin outside the workspace decides them). Each item has a studio link (href).",
+      "description": "Developer (any member): what needs attention in one workspace, for your role in it, most severe first. Everyone: the workspace frozen or being archived, failed and blocked builds, production apps whose checks now fail (a program agreement that ended or expired among them: the app stays in production, flagged), what the other firm did lately with the apps' agreements (accepted, declined, signed or ended them), oversight audits under its apps' agreements past their due date and not closed, licences behind its products expiring within 30 days, secretarial obligations of the legal entities it acts for that are overdue or due within 30 days (only if you read that entity; they never block a promotion), and your own repository connections waiting for an admin. Owners and admins also: join requests (people not on Mynt who joined its organization), offboarding that didn't finish, webhooks turned off or whose receivers need a new secret, and production sign-offs asked, decided or no longer counting (a Mynt admin outside the workspace decides them). Each item has a studio link (href).",
       "area": "workspaces",
       "roles": [
         "developer",
@@ -10137,6 +10531,42 @@
           "risk_id",
           "target_type",
           "target_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "link_workspace_entity",
+      "title": "Link a legal entity to a workspace",
+      "description": "Says the workspace acts for this legal entity (a firm Mynt's admins registered): its owners and admins then keep the entity's drive and secretarial calendar, and its members who belong to the firm read them. Only an owner or admin of the workspace who is a member of that firm may link it, or a Mynt admin. Makes the entity's drive with its default folders the first time. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "entity_id"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -11185,6 +11615,143 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_entity_document_types",
+      "title": "Document types",
+      "description": "Mynt's fixed list of what a legal entity's document can be (schemas/entity-drive/document-types.json), each with the default folder it usually goes in, and the default folders a new entity's drive starts with.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_entity_documents",
+      "title": "Browse a legal entity's drive",
+      "description": "A legal entity's drive, one folder at a time like a file browser: the folder's breadcrumb, its subfolders and its documents (name, document type, effective and expiry dates, size, version, who uploaded it and when, malware scan). Without folder_id, the top. With query, document_type or expiry, a search across the whole drive instead (each document with its folder's path). include_deleted (those who change the drive, and Mynt admins) adds deleted folders and documents, to restore them. A licence provider sponsoring the entity's products sees only the folders shared with sponsors.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "folder_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "query": {
+            "description": "Part of a document's name",
+            "type": "string",
+            "maxLength": 100
+          },
+          "document_type": {
+            "type": "string",
+            "enum": [
+              "certificate_of_incorporation",
+              "articles_bylaws",
+              "operating_agreement",
+              "good_standing",
+              "registered_agent",
+              "annual_report_filing",
+              "tax_filing",
+              "board_resolution",
+              "minutes",
+              "shareholder_resolution",
+              "register_directors_officers",
+              "register_shareholders",
+              "register_beneficial_owners",
+              "licence_certificate",
+              "regulator_correspondence",
+              "policy",
+              "audit_report",
+              "auditor_engagement",
+              "financial_statements",
+              "contract",
+              "other"
+            ]
+          },
+          "expiry": {
+            "description": "expired; expiring within 30 days; valid beyond that; none: no expiry date",
+            "type": "string",
+            "enum": [
+              "expired",
+              "expiring",
+              "valid",
+              "none"
+            ]
+          },
+          "include_deleted": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entity_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_entity_drive_activity",
+      "title": "A legal entity's drive and calendar trail",
+      "description": "Everything done to a legal entity's drive and secretarial calendar, newest first, from the audit trail: links to workspaces, folders made, renamed, moved, shared and deleted, documents uploaded (each version), changed, deleted, restored, purged and refused, download links handed out, and obligations added, changed and marked done. Readers of the entity (not sponsors).",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "limit": {
+            "default": 100,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "entity_id"
+        ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
@@ -12734,6 +13301,72 @@
       }
     },
     {
+      "name": "list_secretarial_obligation_types",
+      "title": "Secretarial obligation types",
+      "description": "Mynt's catalogue of secretarial obligation types: generic templates of a registered company's corporate housekeeping (annual report to the state of incorporation, franchise tax, registered agent, board and shareholder meetings, minutes, statutory registers, beneficial-ownership reporting where applicable, auditor appointment, licence renewal as a corporate event, …), each with its usual frequency. They state no law: the entity fills in the authority, jurisdiction, due-date rule and dates. Seeded from schemas/entity-drive/secretarial-obligation-types.json; admins add more.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_retired": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_secretarial_obligations",
+      "title": "A legal entity's secretarial calendar",
+      "description": "A legal entity's secretarial obligations (its corporate housekeeping, kept apart from its products' compliance), soonest due first: each with what it is (its type), the authority and jurisdiction, how often, the due-date rule in the entity's words, the next due date, its status (upcoming, due within 30 days, overdue, done, not applicable), who's responsible, when it was last done, and its evidence (documents in the entity's drive). Readers of the entity; sponsors don't see it. Totals by status come with it.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "upcoming",
+              "due",
+              "overdue",
+              "done",
+              "not_applicable"
+            ]
+          }
+        },
+        "required": [
+          "entity_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "list_service_type_requests",
       "title": "Requested standard services",
       "description": "The standard service types people asked Mynt to define (request_service_type), newest first, each with its status: waiting for Mynt, defined (with the service type's key) or declined (with the reason). Builders and vendors see their own and their firm's; Mynt admins see everyone's.",
@@ -13234,6 +13867,36 @@
       }
     },
     {
+      "name": "list_workspace_entities",
+      "title": "Legal entities a workspace acts for",
+      "description": "The legal entities (firms) a workspace is linked to, for its Settings → Entities tab: each with whether you may read or change its drive, and, where you may read it, how many documents it holds, how many expire soon or have expired, and its secretarial obligations overdue or due. Any member of the workspace sees the list; what is inside each entity is only for those who may read it. Also says which firm you may link (your own, when you are an owner or admin of the workspace).",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "read",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "workspace_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "list_workspace_licences",
       "title": "Licences behind a workspace's products",
       "description": "Developer: the licences covering the products the workspace's apps use (as get_compliance_coverage counts them): whose they are, type, regulator, number, the states they cover them in, status and expiry.",
@@ -13346,6 +14009,121 @@
             }
           }
         },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "mark_secretarial_obligation_done",
+      "title": "Mark a secretarial obligation done",
+      "description": "Records that an obligation was done: when (done_on, today when left out), the evidence (documents in the same entity's drive; each one not linked to an obligation yet is linked to this one) and a note. Its next due date moves on by its frequency (from the date it was due, past done_on), or to next_due when you give one; a once or as-needed obligation has none after that and shows as done. Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "obligation_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "done_on": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "evidence_file_ids": {
+            "default": [],
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "next_due": {
+            "description": "The next due date, when it isn't the frequency's (null: none)",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "entity_id",
+          "obligation_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "move_entity_drive_item",
+      "title": "Move a document or folder",
+      "description": "Moves a document into another folder of the same entity's drive, or a folder under another folder (to_folder_id; a folder without it goes to the top). Never into a different entity's drive, and never a folder into itself. Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "file",
+              "folder"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "to_folder_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "entity_id",
+          "kind",
+          "id"
+        ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
@@ -13504,7 +14282,7 @@
     {
       "name": "ops_status",
       "title": "What needs attention",
-      "description": "Admin: failures, stuck runs and this month's spend across builds, the product desk and its algorithm explorations, governance reviews and the connector, plus developers' hosting (VMs that failed, apps stopped or stuck deploying), vendors' services (failed conformance runs, subscriptions whose calls mostly fail), production apps left without a signed program agreement with a product's sponsor, risk reviews and Mynt's risk-model validations that are overdue, and the server's Supabase backups (last run, off-site copy, last restore test). Also says which confidential host this server uses: the local one keeps keys sealed in the server's own process, attesting nothing. Read-only.",
+      "description": "Admin: failures, stuck runs and this month's spend across builds, the product desk and its algorithm explorations, governance reviews and the connector, plus developers' hosting (VMs that failed, apps stopped or stuck deploying), vendors' services (failed conformance runs, subscriptions whose calls mostly fail), production apps left without a signed program agreement with a product's sponsor, risk reviews and Mynt's risk-model validations that are overdue, legal entities' secretarial obligations that are overdue (corporate housekeeping, never blocking promotion) and whether their document drives can store and scan uploads, and the server's Supabase backups (last run, off-site copy, last restore test). Also says which confidential host this server uses: the local one keeps keys sealed in the server's own process, attesting nothing. Read-only.",
       "area": "admin",
       "roles": [
         "admin"
@@ -14196,6 +14974,48 @@
         },
         "required": [
           "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "purge_entity_document",
+      "title": "Delete a document for good",
+      "description": "Mynt admin: removes a deleted document's stored bytes, every version, for good. Only a document already deleted (delete_entity_drive_item). Its record stays (name, versions' sizes and digests, who purged it and why), so the audit trail still makes sense. Needs confirm: true and a reason. Audited.",
+      "area": "entities",
+      "roles": [
+        "admin"
+      ],
+      "access": "destructive",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "entity_id",
+          "file_id",
+          "reason",
+          "confirm"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -15164,6 +15984,56 @@
       }
     },
     {
+      "name": "rename_entity_drive_item",
+      "title": "Rename a document or folder",
+      "description": "Renames a document or a folder in a legal entity's drive (a name not already used in the same folder). Owners and admins of a workspace linked to the entity. Audited, old name to new.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "file",
+              "folder"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "entity_id",
+          "kind",
+          "id",
+          "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "rename_workspace",
       "title": "Rename a workspace",
       "description": "Developer: owners and admins rename a workspace.",
@@ -15344,6 +16214,95 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "request_entity_document_upload",
+      "title": "Start uploading a document",
+      "description": "Starts an upload to a legal entity's drive: returns a link that stores one file (an HTTP PUT of exactly the file's bytes, with the Content-Type given) and works for a few minutes. Then call complete_entity_document_upload: Mynt checks what arrived (size, that its contents match its file type, its sha256, a malware scan when the server has one) and only then records the document. A file named like one already in the folder becomes its next version (the old versions are kept, and their details carry over unless you give new ones). The name's extension must be one this server takes, and the size within its limit (get_entity_overview's limits). Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "folder_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "document_type": {
+            "description": "What it is; a new document without one is 'other'",
+            "type": "string",
+            "enum": [
+              "certificate_of_incorporation",
+              "articles_bylaws",
+              "operating_agreement",
+              "good_standing",
+              "registered_agent",
+              "annual_report_filing",
+              "tax_filing",
+              "board_resolution",
+              "minutes",
+              "shareholder_resolution",
+              "register_directors_officers",
+              "register_shareholders",
+              "register_beneficial_owners",
+              "licence_certificate",
+              "regulator_correspondence",
+              "policy",
+              "audit_report",
+              "auditor_engagement",
+              "financial_statements",
+              "contract",
+              "other"
+            ]
+          },
+          "effective_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "expiry_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "obligation_id": {
+            "description": "The secretarial obligation it evidences (the same entity's)",
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "entity_id",
+          "folder_id",
+          "name",
+          "size_bytes"
+        ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
@@ -16088,6 +17047,50 @@
       }
     },
     {
+      "name": "restore_entity_drive_item",
+      "title": "Restore a deleted document or folder",
+      "description": "Brings back a deleted document (into its folder, which must not be deleted) or a deleted folder with what was deleted with it. Not a purged document. Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "file",
+              "folder"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "entity_id",
+          "kind",
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "restore_product_version",
       "title": "Roll back to an earlier version",
       "description": "Innovator: draft a new version whose terms are copied from an earlier one (history stays linear). Test and publish it to roll back.",
@@ -16410,6 +17413,29 @@
         "required": [
           "model_id",
           "reason"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "retire_secretarial_obligation_type",
+      "title": "Retire a secretarial obligation type",
+      "description": "Admin: stops offering a type admins added (Mynt's seed types stay). Entities' obligations already made from it keep it. Audited.",
+      "area": "entities",
+      "roles": [
+        "admin"
+      ],
+      "access": "destructive",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -17976,7 +19002,12 @@
               "IMAGE_MAX_MB",
               "IMAGE_KEEP_DAYS",
               "WORKSPACE_IDLE_PAUSE_MINUTES",
-              "WORKSPACE_IDLE_DELETE_HOURS"
+              "WORKSPACE_IDLE_DELETE_HOURS",
+              "ENTITY_DOCS_BUCKET",
+              "ENTITY_DOCS_MAX_MB",
+              "ENTITY_DOCS_TYPES",
+              "ENTITY_DOCS_LINK_MINUTES",
+              "ENTITY_DOCS_SCANNER"
             ]
           },
           "value": {
@@ -18984,6 +20015,46 @@
         "required": [
           "subscription_id",
           "live"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "share_entity_folder",
+      "title": "Share a folder with sponsors",
+      "description": "Turns a folder's 'shared with sponsors' switch on or off: when on, the licence providers sponsoring this entity's products (approved sponsorships) read that folder and everything under it, and nothing else in the drive. Owners and admins of a workspace linked to the entity. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "folder_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "shared": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entity_id",
+          "folder_id",
+          "shared"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -20157,6 +21228,42 @@
       }
     },
     {
+      "name": "unlink_workspace_entity",
+      "title": "Unlink a legal entity from a workspace",
+      "description": "The workspace stops acting for the entity: its owners and admins no longer keep the entity's drive or calendar through it (the entity's own members still read them, and nothing is deleted). An owner or admin of the workspace, or a Mynt admin. Audited.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "destructive",
+      "access_from": "annotation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "entity_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "unpublish_product",
       "title": "Unpublish a financial product",
       "description": "Innovator: remove one of your products from the catalog (admins: also Mynt's reference products). Existing enrollments are kept; no new ones can be made.",
@@ -20512,6 +21619,102 @@
         },
         "required": [
           "campaign_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "update_entity_document",
+      "title": "Change a document's details",
+      "description": "Changes a document's details: its document type (from Mynt's list), effective date, expiry date and the secretarial obligation it evidences (the same entity's; null clears any of the dates or the obligation). Owners and admins of a workspace linked to the entity. Audited, old to new.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "document_type": {
+            "type": "string",
+            "enum": [
+              "certificate_of_incorporation",
+              "articles_bylaws",
+              "operating_agreement",
+              "good_standing",
+              "registered_agent",
+              "annual_report_filing",
+              "tax_filing",
+              "board_resolution",
+              "minutes",
+              "shareholder_resolution",
+              "register_directors_officers",
+              "register_shareholders",
+              "register_beneficial_owners",
+              "licence_certificate",
+              "regulator_correspondence",
+              "policy",
+              "audit_report",
+              "auditor_engagement",
+              "financial_statements",
+              "contract",
+              "other"
+            ]
+          },
+          "effective_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expiry_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "obligation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "entity_id",
+          "file_id"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -21320,6 +22523,132 @@
         "required": [
           "risk_id",
           "treatment_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "update_secretarial_obligation",
+      "title": "Change a secretarial obligation",
+      "description": "Changes an obligation on a legal entity's secretarial calendar: its title, authority, jurisdiction, frequency, due-date rule, next due date, who's responsible or notes (null clears one), marks it not applicable (or applicable again), or retires it (retire: true; it leaves the calendar, its history stays). Owners and admins of a workspace linked to the entity. Audited, old to new.",
+      "area": "entities",
+      "roles": [
+        "developer",
+        "innovator",
+        "vendor",
+        "license_provider",
+        "liquidity_provider",
+        "admin"
+      ],
+      "access": "write",
+      "access_from": "name",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "entity_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "obligation_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 200
+          },
+          "authority": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jurisdiction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "once",
+              "monthly",
+              "quarterly",
+              "semiannual",
+              "annual",
+              "biennial",
+              "as_needed"
+            ]
+          },
+          "due_rule": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_due": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "responsible_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "not_applicable": {
+            "type": "boolean"
+          },
+          "retire": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entity_id",
+          "obligation_id"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
