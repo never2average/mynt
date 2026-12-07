@@ -312,11 +312,10 @@ describe("the wiring", () => {
     await act(async () => void fireEvent.keyDown(input(), { key: "Enter" }));
     await settle(100);
     const card = document.querySelector('[data-product-draft="draft-1"]') as HTMLElement;
-    await act(async () => void fireEvent.click(within(card).getByRole("button", { name: "Review and create" })));
-    await settle();
-    const sheet = document.querySelector("[data-create-product-sheet]") as HTMLElement;
-    await act(async () => void fireEvent.click(within(sheet).getByRole("button", { name: "Create product" })));
+    // The card's own Create product creates it: no form opens on the way.
+    await act(async () => void fireEvent.click(within(card).getByRole("button", { name: "Create product" })));
     await settle(200);
+    expect(document.querySelector("[data-create-product-sheet]")).toBeNull();
     expect(opened).toEqual(["green-savings"]);
     // The chat that drafted it is kept with the product, so the workspace opens on it.
     const kept = threads.list("product");

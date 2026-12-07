@@ -138,7 +138,7 @@ export const STUDIO_TOOLS = {
   get_product_sdk: z.object({ product_id: id }).strict(),
   // New app's Create product: a draft product (create_product's own fields; Mynt checks them again), then
   // its stage actions on its row (Test, Move to staging or production, Move back). The user's own products (drafts too) and the regions and categories the
-  // sheet offers are read alongside.
+  // product chat chooses from are read alongside.
   // include_archived: the Products tab's Archived filter (archive_product), flagged archived.
   list_my_products: z.object({ include_archived: z.boolean().optional() }).strict(),
   list_regions: z.object({}).strict(),

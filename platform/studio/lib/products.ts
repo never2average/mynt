@@ -2,8 +2,8 @@ import { z } from "zod";
 import { STAGES, type Stage } from "./workspaces";
 
 // New app's products: the ones the user may build on (list_buildable_products) and their own
-// (list_my_products), each with the countries it's offered in, shown as flags; and the Create product
-// sheet's request (create_product), then its stage, the same three as an app's: Move to staging
+// (list_my_products), each with the countries it's offered in, shown as flags; and Create product's
+// request from a draft card in the product chat (create_product), then its stage, the same three as an app's: Move to staging
 // (promote_product, after test_product passes), Move to production (promote_product: what publishing needs)
 // and Move back (demote_product). Pure, so the routes, the page and the tests share it.
 
@@ -234,7 +234,7 @@ export const previousProductStage = (s: Stage): "idea" | "staging" | null => (s 
 // The labelled actions, as the Products tab's rows show them.
 export const MOVE_LABEL: Record<"staging" | "production", string> = { staging: "Move to staging", production: "Move to production" };
 
-// Mynt's regions and categories, for the sheet's choices (GET /api/products/options).
+// Mynt's regions and categories, the choices a product is made from (GET /api/products/options).
 export type Region = { code: string; name: string; regulators: string[] };
 export type Category = { id: string; name: string; productLines: string[] };
 export function optionsFrom(regions: unknown, categories: unknown): { regions: Region[]; categories: Category[] } {
@@ -257,7 +257,7 @@ export function testSummary(report: unknown): { passed: boolean; message: string
   return { passed, message: passed ? "Tests passed. You can publish it." : failing.length ? `Tests failed: ${failing.join("; ")}` : "Tests failed." };
 }
 
-// The sheet's and the rows' calls to the studio: an error to show, or what Mynt answered.
+// The draft card's and the rows' calls to the studio: an error to show, or what Mynt answered.
 type Result<T> = { ok: true; data: T } | { ok: false; message: string };
 async function post<T>(fetcher: typeof fetch, url: string, body: unknown, fallback: string): Promise<Result<T>> {
   let res: Response;

@@ -1,17 +1,18 @@
 "use client"
 
 // New app's Create product mode (lib/product-chat.ts): the same shared Thread as Build app, on the AI
-// SDK chat runtime Earn uses, streamed from app/api/product-chat with its reasoning. The assistant's
-// draft_product calls are drawn in the chat as cards: a refused draft says what Mynt checked, a draft
-// shows its fields with Review and create, which opens the Create product sheet filled with it. Once
-// that product is created the card says so and can't be sent again. Also the composer's labelled
-// Build app / Create product toggle.
+// SDK chat runtime Earn uses, streamed from app/api/product-chat with its reasoning. Creating a product is this
+// chat, never a form: the assistant's draft_product calls are drawn in the chat as cards. A refused draft says
+// what Mynt checked; a draft shows its fields with Create product, the user's own click that creates it (once:
+// while it's being created a second click does nothing). Mynt's refusal stays on the card, and the user tells the
+// assistant what to change. Once that product is created the card says so and can't be sent again. Also the
+// composer's labelled Build app / Create product toggle.
 import { AssistantRuntimeProvider, type ToolCallMessagePartComponent } from "@assistant-ui/react"
 import { useAISDKRuntime } from "@assistant-ui/react-ai-sdk"
 import type { UseChatHelpers } from "@ai-sdk/react"
 import type { UIMessage } from "ai"
-import { Hammer, Package } from "lucide-react"
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react"
+import { Hammer, Loader2, Package } from "lucide-react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { AskAiMarkdownText } from "@/components/ask-ai-markdown"
 import { Thread } from "@/components/assistant-ui/thread"
@@ -54,17 +55,20 @@ export function ModeToggle({ mode, onMode }: { mode: NewAppMode; onMode: (m: New
 // ---- the draft card ----
 
 export type DraftCards = {
-  // Opens the Create product sheet filled with the draft.
-  review: (draft: ProductDraft) => void
+  // Creates the draft as a product (POST /api/products); Mynt's refusal in its words, or null once it's created.
+  create: (draft: ProductDraft) => Promise<string | null>
   // The drafts already created, by draft id: the product id each became.
   created: Record<string, string>
 }
-const DraftContext = createContext<DraftCards>({ review: () => undefined, created: {} })
+const DraftContext = createContext<DraftCards>({ create: async () => null, created: {} })
 
 const words = (v: string) => v.replace(/_/g, " ")
 
 export const ProductDraftCard: ToolCallMessagePartComponent = ({ result, status }) => {
-  const { review, created } = useContext(DraftContext)
+  const { create, created } = useContext(DraftContext)
+  const [busy, setBusy] = useState(false)
+  const [refused, setRefused] = useState<string | null>(null)
+  const sending = useRef(false)
   const parsed = draftFromResult(result)
   if (!parsed)
     return status?.type === "running" ? (
@@ -117,12 +121,35 @@ export const ProductDraftCard: ToolCallMessagePartComponent = ({ result, status 
           Created as an idea. Move it to staging in the Products tab.
         </p>
       ) : (
-        <div className="flex items-center gap-2">
-          <Button size="sm" onClick={() => review(draft)} data-draft-review>
-            Review and create
-          </Button>
-          <span className="text-xs text-muted-foreground">Nothing is created until you confirm.</span>
-        </div>
+        <>
+          {refused && (
+            <p role="alert" className="text-xs text-destructive" data-draft-create-error>
+              {`Mynt didn't create it: ${refused} Tell the assistant what to change, and it drafts again.`}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+              onClick={async () => {
+                if (sending.current) return
+                sending.current = true
+                setBusy(true)
+                setRefused(null)
+                const failed = await create(draft).catch(() => "Couldn't reach Mynt. Please try again.")
+                sending.current = false
+                setBusy(false)
+                setRefused(failed)
+              }}
+              data-draft-create
+            >
+              {busy && <Loader2 className="animate-spin" aria-hidden />}
+              Create product
+            </Button>
+            <span className="text-xs text-muted-foreground">To change anything, tell the assistant. Nothing is created until you click.</span>
+          </div>
+        </>
       )}
     </div>
   )

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appKindsFrom, chipIdeas, chipText, ideaProducts, kindAsIdea, kindsFromRoute, picksForKind } from "@/lib/new-app";
-import { chipProductIdeas, productIdeaMessage, productIdeaPrefill, productIdeasFrom, productIdeasFromRoute } from "@/lib/product-ideas";
+import { chipProductIdeas, productIdeaMessage, productIdeasFrom, productIdeasFromRoute } from "@/lib/product-ideas";
 import { NewProductRequest } from "@/lib/products";
 import { parseStudioCall } from "@/lib/studio-tools";
 
@@ -207,14 +207,6 @@ describe("Financial product ideas", () => {
     expect(message).toContain("What no-penalty-cd is, factually.");
     expect(message).toContain("US, account operations, deposits");
     expect(message).toContain("- Second feature of no-penalty-cd");
-  });
-
-  it("Use's prefill is the sheet's request but for the regulator, which the firm picks", () => {
-    const [idea] = productIdeasFrom(PRODUCT_IDEAS);
-    const prefill = productIdeaPrefill(idea);
-    expect(prefill).toMatchObject({ id: "product-no-penalty-cd", name: "Product no-penalty-cd", product_line: "account_operations", category: "deposits", region: "US", action: "issuance", description: "What no-penalty-cd is, factually.", key_features: idea.keyFeatures, risk_level: "low", return_type: "fixed_interest" });
-    expect(prefill).not.toHaveProperty("regulator");
-    expect(NewProductRequest.safeParse({ ...prefill, regulator: "OCC" }).success).toBe(true);
   });
 
   it("list_product_ideas is a read the studio may call", () => {

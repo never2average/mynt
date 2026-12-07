@@ -396,9 +396,10 @@ describe("New app on the live products: a chip picks its idea's products", () =>
     const ok = document.querySelector('[data-template-row="emergency-fund"]') as HTMLElement;
     expect(ok.querySelector("[data-no-product]")).toBeNull();
     expect(within(ok).queryByRole("button", { name: "Create product" })).toBeNull();
-    // Create product opens the sheet.
+    // Create product opens the product chat, never a form.
     await act(async () => void fireEvent.click(within(row).getByRole("button", { name: "Create product" })));
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector("[data-new-app-chat]")!.getAttribute("data-mode")).toBe("product");
   });
 });
 

@@ -408,7 +408,7 @@ Ideas for new financial products a firm could define are rows of their own in Po
 - A draft product name (at most 60 characters) and a one-line summary of what the product is (at most 200).
 - Its region, product line and category, which must be one where Mynt runs products today. For the US, the only region, these are `account_operations`/`deposits`, `wealth`/`retirement`, `wealth`/`mutual_funds` and `credit`/`bonds`.
 - Two to six key features, each one line, stated as terms the firm sets.
-- Optionally, the Create product sheet's risk level, liquidity, typical horizon and return type.
+- Optionally, a product's risk level, liquidity, typical horizon and return type.
 - A status (`active` or `retired`) and a sort order within its line.
 
 ### Reading and keeping product ideas
@@ -435,7 +435,7 @@ In its Financial product mode, the Build page in Mynt Studio shows up to six pro
 - Each chip shows its chip label on one line, with the product name and label as its tooltip. An idea without a chip label shows its product name cut to 34 characters.
 - A chip starts the product chat with the idea as its first message.
 - The Templates tab lists every idea, with its product name, who it is for and its product line, and a Use button.
-- Use opens the Create product sheet filled with the idea's name, line, category, region, summary, key features and classifications. The builder edits it and creates the product with their own click.
+- Use does what a chip does: it starts the product chat with the idea. The assistant drafts the product, the builder asks it to change anything, and the draft card's **Create product** creates it with their own click. There is no product form.
 
 ## The product desk
 

@@ -2,9 +2,8 @@
 // New app's Create product mode: the composer's Build app / Create product toggle and /create-product
 // switch to it; "/create-product <description>" sent from Build app goes to the product assistant, never
 // a build; a Build app message that asks for a product only offers the switch. In Create product the
-// assistant's draft shows in the chat as a card, Review and create opens the Create product sheet filled
-// with it, and confirming calls POST /api/products once with the confirmed fields; the product is then a
-// Idea in the Products tab with Move to staging. Mynt's refusals show; Build app sending is unchanged.
+// assistant's draft shows in the chat as a card, whose own Create product calls POST /api/products once with
+// the draft (there is no product form); the product is then an Idea in the Products tab with Move to staging. Mynt's refusals show; Build app sending is unchanged.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ChatTransport, UIMessage, UIMessageChunk } from "ai";
 import { useState } from "react";
@@ -137,6 +136,8 @@ const send = async () => {
 };
 const modeOf = () => document.querySelector("[data-new-app-chat]")!.getAttribute("data-mode");
 const sheet = () => document.querySelector("[data-create-product-sheet]") as HTMLElement | null;
+// What was sent to create a product (the chat itself is saved to /api/threads as it goes).
+const created = () => posts.filter((p) => p.url === "/api/products");
 
 describe("Build app and Create product", () => {
   // The two-way toggle became the Type dropdown (a service is the third thing to build): the same switch, picked from its menu.
@@ -320,7 +321,7 @@ describe("product ideas in Financial product mode", () => {
     expect(productChips()).toEqual([]);
   });
 
-  it("Templates lists every product idea (Product, For, Product line), and Use opens the Create product sheet filled with it", async () => {
+  it("Templates lists every product idea (Product, For, Product line), and Use starts the product chat with it: no form", async () => {
     productIdeas = IDEAS;
     await loaded();
     await pickType("product");
@@ -342,26 +343,14 @@ describe("product ideas in Financial product mode", () => {
     expect(problem.getAttribute("title")).toBe("Gig workers avoid CDs in case they need the cash early");
     expect(row.textContent).toContain("account operations");
 
+    // Use, like a chip, starts the chat with the idea: the assistant drafts it; nothing is created and no form opens.
     await act(async () => void fireEvent.click(within(row).getByRole("button", { name: "Use" })));
     await settle();
-    const s = within(sheet()!);
-    expect((s.getByLabelText("Name") as HTMLInputElement).value).toBe("Draft no-penalty-cd");
-    expect((s.getByLabelText("Product id") as HTMLInputElement).value).toBe("draft-no-penalty-cd");
-    expect((s.getByLabelText("Product line") as HTMLSelectElement).value).toBe("account_operations");
-    expect((s.getByLabelText("Jurisdiction") as HTMLSelectElement).value).toBe("US");
-    expect((s.getByLabelText("Category") as HTMLSelectElement).value).toBe("deposits");
-    expect((s.getByLabelText("Regulator") as HTMLSelectElement).value).toBe("");
-    expect((s.getByLabelText("Risk level") as HTMLSelectElement).value).toBe("low");
-    expect((s.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("A factual line about no-penalty-cd.");
-    expect(sent).toEqual([]);
+    expect(sheet()).toBeNull();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].startsWith("Help me define Draft no-penalty-cd.")).toBe(true);
     expect(posts).toEqual([]);
-
-    // The firm picks the regulator and creates it with its own click: the idea's features go with it.
-    fireEvent.change(s.getByLabelText("Regulator"), { target: { value: "OCC" } });
-    await act(async () => void fireEvent.click(s.getByRole("button", { name: "Create product" })));
-    await settle();
-    expect(posts).toHaveLength(1);
-    expect(posts[0].body).toMatchObject({ id: "draft-no-penalty-cd", name: "Draft no-penalty-cd", category: "deposits", region: "US", regulator: "OCC", key_features: ["no-penalty-cd feature one", "no-penalty-cd feature two"] });
   });
 
   it("back in App mode, Templates lists app ideas again", async () => {
@@ -380,7 +369,7 @@ describe("product ideas in Financial product mode", () => {
 });
 
 describe("drafting a product in the chat", () => {
-  it("streams the reply and reasoning, shows the draft as a card, opens the sheet filled with it, and creates it once with the confirmed fields", async () => {
+  it("streams the reply and reasoning, shows the draft as a card, and its Create product creates it once with the user's click: no form", async () => {
     replies = [[...reasoning("Which regulator?"), ...text("Which regulator: FinCEN or OCC?")], [...text("Here's the draft."), ...tool("call-1", { ok: true, draft: DRAFT })]];
     await loaded();
     await pickType("product");
@@ -398,39 +387,29 @@ describe("drafting a product in the chat", () => {
     expect(card.querySelector("[data-draft-name]")!.textContent).toBe("Green Savings");
     expect(card.querySelector("[data-draft-id]")!.textContent).toBe("green-savings");
     expect(card.querySelector('[data-draft-row="Jurisdiction"]')!.textContent).toBe("🇺🇸 US · OCC");
-    expect(posts).toEqual([]);
+    expect(created()).toEqual([]);
 
-    await act(async () => void fireEvent.click(within(card).getByRole("button", { name: "Review and create" })));
-    await settle();
-    const s = within(sheet()!);
-    expect((s.getByLabelText("Name") as HTMLInputElement).value).toBe("Green Savings");
-    expect((s.getByLabelText("Product id") as HTMLInputElement).value).toBe("green-savings");
-    expect((s.getByLabelText("Product line") as HTMLSelectElement).value).toBe("account_operations");
-    expect((s.getByLabelText("Jurisdiction") as HTMLSelectElement).value).toBe("US");
-    expect((s.getByLabelText("Category") as HTMLSelectElement).value).toBe("deposits");
-    expect((s.getByLabelText("Regulator") as HTMLSelectElement).value).toBe("OCC");
-    expect((s.getByLabelText("Risk level") as HTMLSelectElement).value).toBe("low");
-    expect((s.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("A savings account that rounds up card spend.");
-    // Every field stays editable: the user changes one before confirming.
-    fireEvent.change(s.getByLabelText("Liquidity"), { target: { value: "moderate" } });
-    const create = s.getByRole("button", { name: "Create product" });
+    // The card's own Create product: sent once however often it's clicked, exactly as drafted; no form opens.
+    const create = within(card).getByRole("button", { name: "Create product" });
+    expect(card.textContent).toContain("To change anything, tell the assistant.");
     await act(async () => {
       fireEvent.click(create);
       fireEvent.click(create);
     });
     await settle();
-    expect(posts).toEqual([{ url: "/api/products", body: { ...DRAFT.request, liquidity: "moderate" } }]);
+    expect(created()).toEqual([{ url: "/api/products", body: DRAFT.request }]);
     expect(sheet()).toBeNull();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
 
     // The card is done and can't be sent again; the product is an Idea in Products, with Move to staging.
     expect(card.querySelector("[data-draft-created]")!.textContent).toBe("Created as an idea. Move it to staging in the Products tab.");
-    expect(within(card).queryByRole("button", { name: "Review and create" })).toBeNull();
+    expect(card.querySelector("[data-draft-create]")).toBeNull();
     const row = document.querySelector('[data-panel-content="products"] [data-product-row="green-savings"]') as HTMLElement;
     expect(row.querySelector("[data-product-status]")!.textContent).toBe("Idea");
     expect(within(row).getByRole("button", { name: "Move to staging" })).toBeTruthy();
   });
 
-  it("shows Mynt's refusal in the sheet and keeps the card open to try again", async () => {
+  it("shows Mynt's refusal on the card, in its words, and keeps the card to try again", async () => {
     replies = [tool("call-1", { ok: true, draft: DRAFT })];
     createReply = { status: 422, body: { error: "mynt_refused", message: "A product with id 'green-savings' already exists" } };
     await loaded();
@@ -439,13 +418,12 @@ describe("drafting a product in the chat", () => {
     type("A savings account that rounds up card spend");
     await send();
     const card = document.querySelector('[data-product-draft="draft-1"]') as HTMLElement;
-    await act(async () => void fireEvent.click(within(card).getByRole("button", { name: "Review and create" })));
+    await act(async () => void fireEvent.click(within(card).getByRole("button", { name: "Create product" })));
     await settle();
-    await act(async () => void fireEvent.click(within(sheet()!).getByRole("button", { name: "Create product" })));
-    await settle();
-    expect(posts).toHaveLength(1);
-    expect(within(sheet()!).getByRole("alert").textContent).toBe("A product with id 'green-savings' already exists");
+    expect(created()).toHaveLength(1);
+    expect(card.querySelector("[data-draft-create-error]")!.textContent).toBe("Mynt didn't create it: A product with id 'green-savings' already exists Tell the assistant what to change, and it drafts again.");
     expect(card.querySelector("[data-draft-created]")).toBeNull();
+    expect(card.querySelector("[data-draft-create]")).not.toBeNull();
   });
 
   it("shows a draft Mynt sent back, with what to fix, and no button", async () => {
@@ -456,6 +434,6 @@ describe("drafting a product in the chat", () => {
     type("A savings account in Canada");
     await send();
     expect(document.querySelector("[data-draft-refused]")!.textContent).toBe("Mynt sent the draft back to fix: region must be one of: US.");
-    expect(screen.queryByRole("button", { name: "Review and create" })).toBeNull();
+    expect(document.querySelector("[data-draft-create]")).toBeNull();
   });
 });

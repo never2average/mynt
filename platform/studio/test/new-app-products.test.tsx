@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // New app's products: each shows the flags of the countries it's offered in (from Mynt's region and the
 // jurisdictions it lists), in the composer's picker, its single-product label and the Products tab.
-// Create product (the picker's last item, the tab's button, /create-product) opens one sheet with
-// create_product's inputs; the new product is listed as an Idea, can't be picked until it's in Staging,
+// Create product (the picker's last item, the tab's button, /create-product) opens the product chat, never a
+// form (test/new-app-product-chat.test.tsx has the draft card that creates it); a new product is listed as an
+// Idea, can't be picked until it's in Staging,
 // and moves between stages from its row through the approval sheet (Mynt's checks, a test run there,
 // Move to staging / Move to production / Move back), with Mynt's refusals in its words.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -300,9 +301,21 @@ describe("Archive and Unarchive", () => {
   });
 });
 
-describe("Create product", () => {
-  it("opens one sheet from the picker's last item, the tab's toolbar (its last button) and /create-product", async () => {
+// Creating a product is a chat, never a form: every Create product button opens the product chat (Create product
+// mode), its composer holding what the button knew; there is no product form anywhere.
+describe("Create product opens the product chat", () => {
+  // The page remembers the last type picked in this browser: each test starts from an app.
+  beforeEach(() => (localStorage.clear(), window.history.replaceState(null, "", "/new")));
+  const inProductChat = () => document.querySelector('[data-new-app-chat][data-mode="product"] [data-product-chat]') !== null;
+  const noForm = () => {
+    expect(document.querySelector("[data-create-product-sheet]")).toBeNull();
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  };
+  const composer = () => (document.querySelector("[data-product-chat] textarea") as HTMLTextAreaElement | null)?.value ?? null;
+
+  it("from the picker's last item, the Products tab's toolbar (a default-size primary, its last button) and /create-product", async () => {
     await loaded();
+    expect(inProductChat()).toBe(false);
     await openPicker();
     const menu = document.querySelector("[data-product-picker-menu]")!;
     const create = menu.querySelector("[data-picker-create]")!;
@@ -310,18 +323,24 @@ describe("Create product", () => {
     expect(menu.lastElementChild).toBe(create);
     await act(async () => void fireEvent.click(create));
     await settle();
-    expect(within(sheet()!).getByRole("heading", { name: "Create product" })).toBeTruthy();
-    await act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }));
-    await settle();
-    expect(sheet()).toBeNull();
+    expect(inProductChat()).toBe(true);
+    noForm();
 
+    cleanup();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/new");
+    await loaded();
+    expect(inProductChat()).toBe(false);
     await openTab("Products");
     const toolbar = document.querySelector('[data-panel-content="products"] [data-toolbar]')!;
-    const buttons = [...toolbar.querySelectorAll("button")];
-    expect(buttons.at(-1)!.textContent).toBe("Create product");
-    await act(async () => void fireEvent.click(buttons.at(-1)!));
+    const button = [...toolbar.querySelectorAll("button")].at(-1)!;
+    expect(button.textContent).toBe("Create product");
+    expect(button.getAttribute("data-size")).toBe("default");
+    expect(button.getAttribute("data-variant")).toBe("default");
+    await act(async () => void fireEvent.click(button));
     await settle();
-    expect(sheet()).not.toBeNull();
+    expect(inProductChat()).toBe(true);
+    noForm();
 
     const createProduct = vi.fn();
     const commands = newAppCommands({ tab: vi.fn(), applyKind: vi.fn(), createProduct }, []);
@@ -330,117 +349,30 @@ describe("Create product", () => {
     expect(createProduct).toHaveBeenCalledOnce();
   });
 
-  it("derives the id from the name, lets it be edited, and checks it with create_product's rule", async () => {
+  it("from a template with no product to build on, with the template's problem in the chat's composer", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.startsWith("/api/app-kinds"))
+        return new Response(JSON.stringify({ kinds: [{ id: "credit-builder", title: "Credit builder", description: "Builds credit.", productLines: ["credit"], goalTemplate: "A credit builder app.", ideas: [{ id: "first-card", problem: "Young adults can't get a first card", goal: "A first card.", productLines: ["credit"] }] }] }), { status: 200 });
+      if (url.startsWith("/api/products")) return new Response(JSON.stringify({ products: PRODUCTS }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    });
+    await loaded();
+    await openTab("Templates");
+    const create = document.querySelector('[data-template-create="first-card"]') as HTMLButtonElement;
+    expect(create.textContent).toBe("Create product");
+    await act(async () => void fireEvent.click(create));
+    await settle();
+    expect(inProductChat()).toBe(true);
+    noForm();
+    expect(composer()).toContain("Young adults can't get a first card");
+  });
+
+  it("the product's id is still the name's slug, checked with create_product's rule", () => {
     expect(slugFromName("Green FD — 2026!")).toBe("green-fd-2026");
     expect(slugFromName("  Café Savings  ")).toBe("cafe-savings");
     expect(PRODUCT_SLUG.test("green-fd")).toBe(true);
     for (const bad of ["Green", "green--fd", "-green", "green_fd", ""]) expect(PRODUCT_SLUG.test(bad)).toBe(false);
-
-    await loaded();
-    await openTab("Products");
-    await act(async () => void fireEvent.click(document.querySelector("[data-create-product]")!));
-    await settle();
-    const s = within(sheet()!);
-    fireEvent.change(s.getByLabelText("Name"), { target: { value: "Green Savings" } });
-    const slug = s.getByLabelText("Product id") as HTMLInputElement;
-    expect(slug.value).toBe("green-savings");
-    fireEvent.change(slug, { target: { value: "Green_Savings" } });
-    expect(sheet()!.querySelector("[data-slug-error]")!.textContent).toBe("Use a lowercase slug like 'green-fd'");
-    expect((s.getByRole("button", { name: "Create product" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(slug, { target: { value: "green-saver" } });
-    expect(sheet()!.querySelector("[data-slug-error]")).toBeNull();
-    // Edited, it no longer follows the name.
-    fireEvent.change(s.getByLabelText("Name"), { target: { value: "Green Savings Plus" } });
-    expect(slug.value).toBe("green-saver");
-  });
-
-  it("sends create_product's inputs once; the new product shows as an Idea that can't be picked", async () => {
-    await loaded();
-    await openTab("Products");
-    await act(async () => void fireEvent.click(document.querySelector("[data-create-product]")!));
-    await settle();
-    const s = within(sheet()!);
-    // Jurisdictions are Mynt's regions, with their flags; the regulator is one of the region's.
-    expect([...(s.getByLabelText("Jurisdiction") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Choose…", "🇺🇸 United States"]);
-    fireEvent.change(s.getByLabelText("Name"), { target: { value: "Green Savings" } });
-    fireEvent.change(s.getByLabelText("Product line"), { target: { value: "account_operations" } });
-    expect([...(s.getByLabelText("Category") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["", "deposits"]);
-    fireEvent.change(s.getByLabelText("Jurisdiction"), { target: { value: "US" } });
-    fireEvent.change(s.getByLabelText("Category"), { target: { value: "deposits" } });
-    fireEvent.change(s.getByLabelText("Regulator"), { target: { value: "OCC" } });
-    fireEvent.change(s.getByLabelText("Risk level"), { target: { value: "low" } });
-    fireEvent.change(s.getByLabelText("Liquidity"), { target: { value: "high" } });
-    fireEvent.change(s.getByLabelText("Typical horizon"), { target: { value: "short" } });
-    fireEvent.change(s.getByLabelText("Return type"), { target: { value: "fixed_interest" } });
-    fireEvent.change(s.getByLabelText("Description"), { target: { value: "A savings account that rounds up card spend." } });
-    // Underlying products only for sale and repackaging.
-    expect(sheet()!.querySelector("[data-underlying]")).toBeNull();
-    fireEvent.change(s.getByLabelText("Action"), { target: { value: "sale" } });
-    const underlying = sheet()!.querySelector("[data-underlying]")!;
-    // Only products in production can be sold or repackaged.
-    expect([...underlying.querySelectorAll("[data-underlying-option]")].map((o) => o.getAttribute("data-underlying-option"))).toEqual(["p1", "p2", "p3"]);
-    await act(async () => void fireEvent.click(s.getByRole("button", { name: "Create product" })));
-    expect(s.getByRole("alert").textContent).toBe("Pick the products this one sells or repackages.");
-    expect(calls).toEqual([]);
-    fireEvent.change(s.getByLabelText("Action"), { target: { value: "issuance" } });
-    // Key features wait under More.
-    expect(s.queryByLabelText("Key features")).toBeNull();
-    await act(async () => void fireEvent.click(s.getByRole("button", { name: "More" })));
-    fireEvent.change(s.getByLabelText("Key features"), { target: { value: "Round-ups\n\nNo fees " } });
-    await act(async () => void fireEvent.click(s.getByRole("button", { name: "Create product" })));
-    await settle();
-    expect(calls).toEqual([
-      {
-        url: "/api/products",
-        body: {
-          id: "green-savings",
-          name: "Green Savings",
-          product_line: "account_operations",
-          category: "deposits",
-          region: "US",
-          action: "issuance",
-          underlying_product_ids: [],
-          risk_level: "low",
-          liquidity: "high",
-          typical_horizon: "short",
-          return_type: "fixed_interest",
-          regulator: "OCC",
-          description: "A savings account that rounds up card spend.",
-          key_features: ["Round-ups", "No fees"],
-        },
-      },
-    ]);
-    expect(NewProductRequest.safeParse(calls[0].body).success).toBe(true);
-    expect(sheet()).toBeNull();
-    expect(tabRow("green-savings").querySelector("[data-product-status]")!.textContent).toBe("Idea");
-    expect(flagsIn(tabRow("green-savings"))).toEqual(["US"]);
-    expect(tabCheckbox("green-savings").disabled).toBe(true);
-    expect(within(tabRow("green-savings")).getByRole("button", { name: "Move to staging" })).toBeTruthy();
-  });
-
-  it("shows Mynt's refusal in its words and keeps what was typed", async () => {
-    await loaded();
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      if (url === "/api/products/options") return new Response(JSON.stringify(OPTIONS), { status: 200 });
-      if (url === "/api/products" && init?.method === "POST") {
-        calls.push({ url, body: JSON.parse(String(init.body)) });
-        return new Response(JSON.stringify({ error: "mynt_refused", message: "A product with id 'my-draft' already exists" }), { status: 422 });
-      }
-      return new Response("{}", { status: 404 });
-    });
-    await openTab("Products");
-    await act(async () => void fireEvent.click(document.querySelector("[data-create-product]")!));
-    await settle();
-    const s = within(sheet()!);
-    fireEvent.change(s.getByLabelText("Name"), { target: { value: "My draft" } });
-    for (const [label, value] of [["Product line", "account_operations"], ["Jurisdiction", "US"], ["Category", "deposits"], ["Regulator", "OCC"], ["Risk level", "low"], ["Liquidity", "high"], ["Typical horizon", "short"], ["Return type", "fixed_interest"]])
-      fireEvent.change(s.getByLabelText(label), { target: { value } });
-    fireEvent.change(s.getByLabelText("Description"), { target: { value: "Savings." } });
-    await act(async () => void fireEvent.click(s.getByRole("button", { name: "Create product" })));
-    await settle();
-    expect(calls).toHaveLength(1);
-    expect(s.getByRole("alert").textContent).toBe("A product with id 'my-draft' already exists");
-    expect((s.getByLabelText("Name") as HTMLInputElement).value).toBe("My draft");
+    expect(NewProductRequest).toBeTruthy();
   });
 });
 
