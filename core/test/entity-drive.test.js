@@ -342,7 +342,16 @@ test("a sponsor reads only the folders the entity shares with sponsors, and noth
   assert.deepEqual(on.data.sponsors_now, ["Sponsor Bank NA"]);
   // Shared: the folder, what's under it, and links to it; never the rest, never the calendar or the trail.
   assert.deepEqual((await lena.call("list_entity_documents", { entity_id: t.acme.id })).data.folders.map((f) => f.name), ["Licences & regulator"]);
-  assert.deepEqual((await lena.call("list_entity_documents", { entity_id: t.acme.id, folder_id: inner.id })).data.files.map((f) => f.name), ["licence.pdf"]);
+  const innerListing = (await lena.call("list_entity_documents", { entity_id: t.acme.id, folder_id: inner.id })).data;
+  assert.deepEqual(innerListing.files.map((f) => f.name), ["licence.pdf"]);
+  assert.deepEqual(innerListing.breadcrumb.map((b) => b.name), ["Licences & regulator", "State licences"]);
+  // Shared one level down only: the folder above it isn't named to the sponsor, in the path or in a search.
+  await t.olga.call("share_entity_folder", { entity_id: t.acme.id, folder_id: lic.id, shared: false });
+  await t.olga.call("share_entity_folder", { entity_id: t.acme.id, folder_id: inner.id, shared: true });
+  assert.deepEqual((await lena.call("list_entity_documents", { entity_id: t.acme.id, folder_id: inner.id })).data.breadcrumb.map((b) => b.name), ["State licences"]);
+  assert.equal((await lena.call("list_entity_documents", { entity_id: t.acme.id, query: "licence" })).data.files[0].path, undefined);
+  await t.olga.call("share_entity_folder", { entity_id: t.acme.id, folder_id: inner.id, shared: false });
+  await t.olga.call("share_entity_folder", { entity_id: t.acme.id, folder_id: lic.id, shared: true });
   assert.match((await lena.call("get_entity_document_link", { entity_id: t.acme.id, file_id: shared.id })).data.url, /^https:/);
   assert.match((await lena.call("get_entity_document_link", { entity_id: t.acme.id, file_id: secret.id })).data.error, /No document/);
   assert.match((await lena.call("list_entity_documents", { entity_id: t.acme.id, folder_id: gov.id })).data.error, /No folder/);
@@ -357,7 +366,7 @@ test("a sponsor reads only the folders the entity shares with sponsors, and noth
   await t.olga.call("share_entity_folder", { entity_id: t.acme.id, folder_id: lic.id, shared: false });
   assert.deepEqual((await lena.call("list_entity_documents", { entity_id: t.acme.id })).data.folders, []);
   const { rows } = await t.store.db.query(`SELECT details->>'shared' AS shared FROM ${T}.audit_log WHERE action = 'share_entity_folder' ORDER BY created_at`);
-  assert.deepEqual(rows.map((r) => r.shared), ["true", "false"]);
+  assert.deepEqual(rows.map((r) => r.shared), ["true", "false", "true", "false", "true", "false"]);
   const links = await t.store.db.query(`SELECT details->>'as' AS as FROM ${T}.audit_log WHERE action = 'entity_document_link'`);
   assert.deepEqual(links.rows.map((r) => r.as), ["sponsor"]);
 });

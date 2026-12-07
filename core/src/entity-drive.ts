@@ -481,7 +481,7 @@ export function registerEntityDriveTools(server: McpServer, store: Store, user: 
         const scope = folder_id ? new Set(await descendantFolders(db, folder_id)) : null;
         const files = rows
           .filter((r) => visible(r.folder_id as string) && (!scope || scope.has(r.folder_id as string)))
-          .map((r) => toFile(r, paths.get(r.folder_id as string) ?? []))
+          .map((r) => toFile(r, a.read ? (paths.get(r.folder_id as string) ?? []) : null))
           .filter((f) => !expiry || f.expiry_state === expiry);
         return json({ entity_id, search: { query: query ?? null, document_type: document_type ?? null, expiry: expiry ?? null, within_folder: folder_id ?? null }, files, you: { write: a.write, sponsor_only: a.sponsor } });
       }
@@ -502,7 +502,8 @@ export function registerEntityDriveTools(server: McpServer, store: Store, user: 
       return json({
         entity_id,
         folder: current ? toFolder(current, shared) : null,
-        breadcrumb: folder_id ? await breadcrumb(db, folder_id) : [],
+        // A sponsor sees only the shared part of the path: never the names of folders above what is shared.
+        breadcrumb: folder_id ? (await breadcrumb(db, folder_id)).filter((b) => visible(b.id)) : [],
         folders: folders.filter((f) => visible(f.id as string)).map((f) => toFolder(f, shared)),
         files,
         you: { write: a.write, sponsor_only: a.sponsor },
@@ -537,7 +538,7 @@ export function registerEntityDriveTools(server: McpServer, store: Store, user: 
           ).rows.map((h) => ({ at: iso(h.created_at), action: h.action, actor: h.actor ?? null, details: h.details }))
         : null;
       return json({
-        document: toFile(r, (await folderPaths(db, entity_id)).get(r.folder_id as string) ?? []),
+        document: toFile(r, a.read ? ((await folderPaths(db, entity_id)).get(r.folder_id as string) ?? []) : null),
         versions: versions.map((v) => ({
           version: Number(v.version),
           size_bytes: Number(v.size_bytes),
