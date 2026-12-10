@@ -15,8 +15,11 @@ import { CATALOG } from "./helpers.js";
 // checks every request's AWS Signature Version 4 itself (as test/image-store.test.js does, with its own verifier):
 // an upload link stores one object and nothing else, a download link reads one object under the name and type it was
 // signed with, both stop working, and a ClamAV daemon stand-in shows how a scan decides what is recorded.
-const ACCESS = "test-access-key-id";
-const SECRET = "test-secret-access-key-not-real";
+// The documents' own access key, the only one the stand-in accepts; the image store's is a different one.
+const ACCESS = "test-docs-access-key-id";
+const SECRET = "test-docs-secret-access-key-not-real";
+const IMAGE_ACCESS = "test-image-access-key-id";
+const IMAGE_SECRET = "test-image-secret-access-key-not-real";
 const REGION = "test-region-1";
 const BUCKET = "mynt-entity-docs-test";
 const PDF = Buffer.from("%PDF-1.7\n% a stand-in document, not a real one\n");
@@ -84,14 +87,15 @@ async function standIn() {
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const address = `http://127.0.0.1:${server.address().port}`;
   const env = {
-    IMAGE_STORE_ENDPOINT: `http://127.0.0.1:${server.address().port}`,
+    ENTITY_DOCS_ENDPOINT: address,
     ENTITY_DOCS_BUCKET: BUCKET,
-    IMAGE_STORE_REGION: REGION,
-    IMAGE_STORE_ACCESS_KEY_ID: ACCESS,
-    IMAGE_STORE_SECRET_ACCESS_KEY: SECRET,
+    ENTITY_DOCS_REGION: REGION,
+    ENTITY_DOCS_ACCESS_KEY_ID: ACCESS,
+    ENTITY_DOCS_SECRET_ACCESS_KEY: SECRET,
   };
-  return { objects, env, setClock: (f) => (clock = f), close: () => new Promise((r) => server.close(r)) };
+  return { objects, env, address, setClock: (f) => (clock = f), close: () => new Promise((r) => server.close(r)) };
 }
 
 // A stand-in ClamAV daemon: answers INSTREAM the way clamd does, finding "something" in bytes holding a marker.
@@ -126,10 +130,18 @@ async function clamd() {
   return { setting: `clamd:127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
-test("the document store needs its own bucket on the image store's storage; limits come from the settings and are bounded", () => {
+test("the document store needs its own bucket and its own access key; limits come from the settings and are bounded", () => {
   assert.equal(documentStoreFromEnv({}), null);
-  assert.deepEqual(documentStoreMissing({}), ["IMAGE_STORE_ENDPOINT", "ENTITY_DOCS_BUCKET", "IMAGE_STORE_ACCESS_KEY_ID", "IMAGE_STORE_SECRET_ACCESS_KEY"]);
-  assert.deepEqual(documentStoreMissing({ IMAGE_STORE_ENDPOINT: "https://objects.example", IMAGE_STORE_BUCKET: "images", IMAGE_STORE_ACCESS_KEY_ID: ACCESS, IMAGE_STORE_SECRET_ACCESS_KEY: SECRET }), ["ENTITY_DOCS_BUCKET"]);
+  assert.deepEqual(documentStoreMissing({}), ["ENTITY_DOCS_ENDPOINT", "ENTITY_DOCS_BUCKET", "ENTITY_DOCS_ACCESS_KEY_ID", "ENTITY_DOCS_SECRET_ACCESS_KEY"]);
+  // The image store fully set up gives the documents its address (and region), never its key.
+  const images = { IMAGE_STORE_ENDPOINT: "https://objects.example", IMAGE_STORE_BUCKET: "images", IMAGE_STORE_ACCESS_KEY_ID: IMAGE_ACCESS, IMAGE_STORE_SECRET_ACCESS_KEY: IMAGE_SECRET };
+  assert.deepEqual(documentStoreMissing(images), ["ENTITY_DOCS_BUCKET", "ENTITY_DOCS_ACCESS_KEY_ID", "ENTITY_DOCS_SECRET_ACCESS_KEY"]);
+  assert.deepEqual(documentStoreMissing({ ...images, ENTITY_DOCS_BUCKET: BUCKET }), ["ENTITY_DOCS_ACCESS_KEY_ID", "ENTITY_DOCS_SECRET_ACCESS_KEY"]);
+  assert.equal(documentStoreFromEnv({ ...images, ENTITY_DOCS_BUCKET: BUCKET }), null, "no store with only the image store's key");
+  assert.deepEqual(documentStoreMissing({ ...images, ENTITY_DOCS_BUCKET: BUCKET, ENTITY_DOCS_ACCESS_KEY_ID: ACCESS }), ["ENTITY_DOCS_SECRET_ACCESS_KEY"]);
+  assert.deepEqual(documentStoreMissing({ ...images, ENTITY_DOCS_BUCKET: BUCKET, ENTITY_DOCS_ACCESS_KEY_ID: ACCESS, ENTITY_DOCS_SECRET_ACCESS_KEY: SECRET }), []);
+  // Its own address needs no image store at all.
+  assert.deepEqual(documentStoreMissing({ ENTITY_DOCS_ENDPOINT: "https://docs.example", ENTITY_DOCS_BUCKET: BUCKET, ENTITY_DOCS_ACCESS_KEY_ID: ACCESS, ENTITY_DOCS_SECRET_ACCESS_KEY: SECRET }), []);
   assert.equal(documentMaxBytes({}), 25 * 1024 * 1024);
   assert.equal(documentMaxBytes({ ENTITY_DOCS_MAX_MB: "5000" }), 200 * 1024 * 1024);
   assert.equal(documentLinkSeconds({}), 300);
@@ -183,6 +195,42 @@ test("an upload link stores one object for minutes; a download link reads it und
   }
 });
 
+test("the documents' own key, never the image store's: with only the image store's key nothing is signed; with its own, links are signed with it", async () => {
+  const s = await standIn();
+  try {
+    // Only the image store set up (its address, region, bucket and key), plus the documents' bucket.
+    const imagesOnly = { IMAGE_STORE_ENDPOINT: s.address, IMAGE_STORE_REGION: REGION, IMAGE_STORE_BUCKET: "mynt-images-test", IMAGE_STORE_ACCESS_KEY_ID: IMAGE_ACCESS, IMAGE_STORE_SECRET_ACCESS_KEY: IMAGE_SECRET, ENTITY_DOCS_BUCKET: BUCKET };
+    assert.equal(documentStoreFromEnv(imagesOnly), null);
+    assert.deepEqual(documentStoreMissing(imagesOnly), ["ENTITY_DOCS_ACCESS_KEY_ID", "ENTITY_DOCS_SECRET_ACCESS_KEY"]);
+    // With its own key, and its address and region falling back to the image store's: every link carries the
+    // documents' key and the stand-in (which checks the signature with the documents' secret) accepts it.
+    const docs = documentStoreFromEnv({ ...imagesOnly, ENTITY_DOCS_ACCESS_KEY_ID: ACCESS, ENTITY_DOCS_SECRET_ACCESS_KEY: SECRET });
+    const key = versionKey(randomUUID(), randomUUID(), 1, randomUUID());
+    const put = new URL(await docs.uploadUrl(key, 300));
+    assert.equal(put.origin, s.address, "the image store's address, as the documents' own isn't set");
+    assert.equal(put.pathname.split("/")[1], BUCKET, "the documents' own bucket");
+    const [access, , region] = put.searchParams.get("X-Amz-Credential").split("/");
+    assert.equal(access, ACCESS, "the documents' own access key id");
+    assert.equal(region, REGION, "the image store's region, as the documents' own isn't set");
+    assert.ok(!put.href.includes(IMAGE_ACCESS) && !put.href.includes(IMAGE_SECRET) && !put.href.includes(SECRET));
+    assert.equal((await fetch(put, { method: "PUT", body: PDF, headers: { "Content-Type": "application/pdf" } })).status, 200);
+    assert.deepEqual(await docs.head(key), { size: PDF.length, content_type: "application/pdf" });
+    // The documents' own address and region, when set, win over the image store's.
+    const own = documentStoreFromEnv({ ...imagesOnly, IMAGE_STORE_ENDPOINT: "https://objects.example", IMAGE_STORE_REGION: "auto", ENTITY_DOCS_ENDPOINT: s.address, ENTITY_DOCS_REGION: REGION, ENTITY_DOCS_ACCESS_KEY_ID: ACCESS, ENTITY_DOCS_SECRET_ACCESS_KEY: SECRET });
+    const get = new URL(await own.downloadUrl(key, 300));
+    assert.equal(get.origin, s.address);
+    assert.equal(get.searchParams.get("X-Amz-Credential").split("/")[2], REGION);
+    assert.equal((await fetch(get)).status, 200);
+    // Neither address nor region set anywhere: the address is named by the documents' setting, the region defaults.
+    const bare = { ENTITY_DOCS_BUCKET: BUCKET, ENTITY_DOCS_ACCESS_KEY_ID: ACCESS, ENTITY_DOCS_SECRET_ACCESS_KEY: SECRET };
+    assert.deepEqual(documentStoreMissing(bare), ["ENTITY_DOCS_ENDPOINT"]);
+    const fallbackRegion = documentStoreFromEnv({ ...bare, ENTITY_DOCS_ENDPOINT: s.address });
+    assert.equal(new URL(await fallbackRegion.uploadUrl(key, 60)).searchParams.get("X-Amz-Credential").split("/")[2], "us-east-1");
+  } finally {
+    await s.close();
+  }
+});
+
 test("the malware scan: clean, found, unreachable, or no scanner at all (then 'not_scanned', never 'clean')", async () => {
   const c = await clamd();
   try {
@@ -200,7 +248,8 @@ test("the malware scan: clean, found, unreachable, or no scanner at all (then 'n
 test("through the tools on real object storage: an upload is checked, scanned and recorded; an infected one is removed and audited", async () => {
   const s = await standIn();
   const c = await clamd();
-  Object.assign(process.env, s.env, { ENTITY_DOCS_SCANNER: c.setting, ENTITY_DOCS_LINK_MINUTES: "2" });
+  // The image store's key is set too, as on a server with both: the documents still sign with their own.
+  Object.assign(process.env, s.env, { IMAGE_STORE_ACCESS_KEY_ID: IMAGE_ACCESS, IMAGE_STORE_SECRET_ACCESS_KEY: IMAGE_SECRET, ENTITY_DOCS_SCANNER: c.setting, ENTITY_DOCS_LINK_MINUTES: "2" });
   try {
     const pg = new PGlite();
     const store = await Store.open({ query: (q, p) => pg.query(q, p), exec: (q) => pg.exec(q), close: () => pg.close() }, CATALOG);
