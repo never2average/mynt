@@ -230,6 +230,27 @@ export const PLATFORM_KEY_TYPES: readonly PlatformKeyType[] = [
     needs_restart: false,
     check: token(16),
   },
+  // Legal entities' document store (document-store.ts): an access key of its own, for the documents bucket only. Never
+  // the image store's key, and the image store never uses this one, so each key reaches one bucket. It stays on Mynt's
+  // server: a person is handed a link to one document that expires, never this key.
+  {
+    key: "ENTITY_DOCS_ACCESS_KEY_ID",
+    label: "Entity documents access key id",
+    purpose: "Names the access key Mynt signs its requests to the entity documents bucket with (with the bucket and the store's address, which are operational settings). Its own key, scoped to that bucket: never the image store's",
+    used_by: "Legal entities' document drives",
+    validation: "One line of 8 to 200 characters, without spaces",
+    needs_restart: false,
+    check: token(8, 200),
+  },
+  {
+    key: "ENTITY_DOCS_SECRET_ACCESS_KEY",
+    label: "Entity documents secret access key",
+    purpose: "Signs Mynt's requests to the entity documents bucket, and the short-lived links it hands out to upload or read one document. Never sent to a browser, a sandbox or a machine that runs an app",
+    used_by: "Legal entities' document drives",
+    validation: "One line of 16 to 500 characters, without spaces",
+    needs_restart: false,
+    check: token(16),
+  },
   {
     key: "MYNT_PSEUDONYM_SECRET",
     label: "Product-request pseudonym key",

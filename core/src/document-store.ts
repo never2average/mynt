@@ -1,6 +1,9 @@
 // Where legal entities' documents are kept (entity-drive.ts): S3-compatible object storage, through the same adapter
-// as the image store (image-stores/object-storage.ts) and the same address, region and access key, but a bucket of
-// its own (ENTITY_DOCS_BUCKET), used for nothing else. Provider names appear only in the adapter.
+// as the image store (image-stores/object-storage.ts), in a bucket of its own (ENTITY_DOCS_BUCKET) used for nothing
+// else, reached with an access key of its own (ENTITY_DOCS_ACCESS_KEY_ID, ENTITY_DOCS_SECRET_ACCESS_KEY in the key
+// vault). The image store's access key is never used here, and this one is never used for images. The address and
+// region (ENTITY_DOCS_ENDPOINT, ENTITY_DOCS_REGION) fall back to the image store's when not set, since one object
+// storage account is the common case; the keys never fall back. Provider names appear only in the adapter.
 //
 // Inside the bucket every object's key is made by Mynt from database ids, never from a name someone typed:
 // `entities/<entity id>/files/<file id>/v<version>-<upload id>`. A key is checked against its entity's prefix before
@@ -14,7 +17,6 @@
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import { ObjectStorageImageStore } from "./image-stores/object-storage.js";
-import { IMAGE_STORE_KEYS, IMAGE_STORE_SETTINGS } from "./image-store.js";
 import { operationalSetting } from "./platform-settings.js";
 import { platformSecret } from "./platform-keys.js";
 
@@ -41,7 +43,14 @@ export const FILE_TYPES: Record<string, { content_type: string; magic: number[][
 };
 export const DEFAULT_FILE_TYPES = "pdf,png,jpg,jpeg,docx,xlsx,csv,txt";
 
-export const ENTITY_DOCS_SETTINGS = ["IMAGE_STORE_ENDPOINT", "ENTITY_DOCS_BUCKET"] as const;
+// The documents' own access key, in the key vault. Never the image store's: there is no fallback to it.
+export const ENTITY_DOCS_KEYS = ["ENTITY_DOCS_ACCESS_KEY_ID", "ENTITY_DOCS_SECRET_ACCESS_KEY"] as const;
+
+const setting = (key: string, env: NodeJS.ProcessEnv) => (operationalSetting(key, env) ?? "").trim();
+/** The documents store's address: its own (ENTITY_DOCS_ENDPOINT), else the image store's; "" when neither is set. */
+const documentEndpoint = (env: NodeJS.ProcessEnv) => setting("ENTITY_DOCS_ENDPOINT", env) || setting("IMAGE_STORE_ENDPOINT", env);
+/** The region its requests are signed for: its own (ENTITY_DOCS_REGION), else the image store's, else us-east-1. */
+const documentRegion = (env: NodeJS.ProcessEnv) => setting("ENTITY_DOCS_REGION", env) || setting("IMAGE_STORE_REGION", env) || "us-east-1";
 
 /** The extension of a file name, lower case, or "" when it has none. */
 export const extensionOf = (name: string) => (/\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1] ?? "").toLowerCase();
@@ -64,20 +73,28 @@ export function documentLinkSeconds(env: NodeJS.ProcessEnv = process.env): numbe
   return (Number.isFinite(m) && m >= 1 ? Math.min(Math.floor(m), 15) : 5) * 60;
 }
 
-/** What is missing for entity documents to be stored, by name (settings first, then keys); empty when configured. */
+/**
+ * What is missing for entity documents to be stored, by name (settings first, then keys); empty when configured. The
+ * address is missing only when neither ENTITY_DOCS_ENDPOINT nor the image store's address is set, and is then named by
+ * the documents' own setting. The keys are only ever the documents' own.
+ */
 export function documentStoreMissing(env: NodeJS.ProcessEnv = process.env): string[] {
-  return [...ENTITY_DOCS_SETTINGS.filter((k) => !(operationalSetting(k, env) ?? "").trim()), ...IMAGE_STORE_KEYS.filter((k) => !platformSecret(k, env))];
+  return [
+    ...(documentEndpoint(env) ? [] : ["ENTITY_DOCS_ENDPOINT"]),
+    ...(setting("ENTITY_DOCS_BUCKET", env) ? [] : ["ENTITY_DOCS_BUCKET"]),
+    ...ENTITY_DOCS_KEYS.filter((k) => !platformSecret(k, env)),
+  ];
 }
 
 /** The document store this server is set up with, or null (then nothing can be uploaded, and every answer says so). */
 export function documentStoreFromEnv(env: NodeJS.ProcessEnv = process.env): DocumentStore | null {
   if (documentStoreMissing(env).length) return null;
   const store = new ObjectStorageImageStore({
-    endpoint: operationalSetting(IMAGE_STORE_SETTINGS[0], env)!.trim(),
-    bucket: operationalSetting("ENTITY_DOCS_BUCKET", env)!.trim(),
-    region: (operationalSetting("IMAGE_STORE_REGION", env) ?? "").trim() || "us-east-1",
-    accessKeyId: platformSecret("IMAGE_STORE_ACCESS_KEY_ID", env)!,
-    secretAccessKey: platformSecret("IMAGE_STORE_SECRET_ACCESS_KEY", env)!,
+    endpoint: documentEndpoint(env),
+    bucket: setting("ENTITY_DOCS_BUCKET", env),
+    region: documentRegion(env),
+    accessKeyId: platformSecret("ENTITY_DOCS_ACCESS_KEY_ID", env)!,
+    secretAccessKey: platformSecret("ENTITY_DOCS_SECRET_ACCESS_KEY", env)!,
   });
   return store;
 }

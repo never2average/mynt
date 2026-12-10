@@ -15851,6 +15851,8 @@
               "SIGNWELL_WEBHOOK_ID",
               "IMAGE_STORE_ACCESS_KEY_ID",
               "IMAGE_STORE_SECRET_ACCESS_KEY",
+              "ENTITY_DOCS_ACCESS_KEY_ID",
+              "ENTITY_DOCS_SECRET_ACCESS_KEY",
               "MYNT_PSEUDONYM_SECRET"
             ]
           },
@@ -18925,6 +18927,8 @@
               "SIGNWELL_WEBHOOK_ID",
               "IMAGE_STORE_ACCESS_KEY_ID",
               "IMAGE_STORE_SECRET_ACCESS_KEY",
+              "ENTITY_DOCS_ACCESS_KEY_ID",
+              "ENTITY_DOCS_SECRET_ACCESS_KEY",
               "MYNT_PSEUDONYM_SECRET"
             ]
           },
@@ -19003,7 +19007,9 @@
               "IMAGE_KEEP_DAYS",
               "WORKSPACE_IDLE_PAUSE_MINUTES",
               "WORKSPACE_IDLE_DELETE_HOURS",
+              "ENTITY_DOCS_ENDPOINT",
               "ENTITY_DOCS_BUCKET",
+              "ENTITY_DOCS_REGION",
               "ENTITY_DOCS_MAX_MB",
               "ENTITY_DOCS_TYPES",
               "ENTITY_DOCS_LINK_MINUTES",

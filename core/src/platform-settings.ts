@@ -235,15 +235,33 @@ export const PLATFORM_SETTINGS: readonly PlatformSettingSpec[] = [
     used_by: "App workspaces",
     check: { type: "number", min: 1, max: 720, integer: true },
   },
-  // Legal entities' document drives (entity-drive.ts, document-store.ts): a bucket of their own on the image store's
-  // object storage (same address, region and access key), never public. Until it is set, nothing can be uploaded.
+  // Legal entities' document drives (entity-drive.ts, document-store.ts): a bucket of their own, reached with an access
+  // key of their own (two keys in the key vault, never the image store's), never public. The address and region fall
+  // back to the image store's when not set, as the same object storage account is the common case; the keys never do.
+  // Until the bucket and its keys are set, nothing can be uploaded.
+  {
+    key: "ENTITY_DOCS_ENDPOINT",
+    default: "",
+    kind: "text",
+    description: "The entity documents store's address: the https address of an S3-compatible object storage service, without a path or the bucket's name. Not set: the image store's address (IMAGE_STORE_ENDPOINT) is used; the access key is always the documents' own",
+    used_by: ENTITY_DOCS,
+    check: { type: "text", pattern: /^https:\/\/[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?\/?$/, words: "an https address without a path, such as the one your storage provider gives for its S3-compatible API", max: 200 },
+  },
   {
     key: "ENTITY_DOCS_BUCKET",
     default: "",
     kind: "text",
-    description: "The bucket legal entities' documents are kept in, on the image store's object storage and reachable with its access key: one used for nothing else, private, without public access. Not set: nothing can be uploaded",
+    description: "The bucket legal entities' documents are kept in, reached with the entity documents access key (two keys in the key vault): one used for nothing else, private, without public access. Not set: nothing can be uploaded",
     used_by: ENTITY_DOCS,
     check: { type: "text", pattern: /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, words: "a bucket name: 3 to 63 lower-case letters, digits, dots and dashes", max: 63 },
+  },
+  {
+    key: "ENTITY_DOCS_REGION",
+    default: "",
+    kind: "text",
+    description: "The region requests to the entity documents store are signed for, as the storage provider names it (some take any value; one names it auto). Not set: the image store's region (IMAGE_STORE_REGION) is used",
+    used_by: ENTITY_DOCS,
+    check: { type: "text", pattern: /^[a-z0-9][a-z0-9-]{1,39}$/, words: "a region name: lower-case letters, digits and dashes", max: 40 },
   },
   { key: "ENTITY_DOCS_MAX_MB", default: "25", kind: "megabytes", description: "The largest one document (one version) may be", used_by: ENTITY_DOCS, check: { type: "number", min: 1, max: 200, integer: true } },
   {

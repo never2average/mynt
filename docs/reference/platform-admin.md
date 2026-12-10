@@ -699,6 +699,8 @@ The row's actions menu has **View details**, then:
 | `MYNT_PSEUDONYM_SECRET` | The key that turns product requesters into pseudonyms. Changing it changes every pseudonym | Product requests | At once |
 | `IMAGE_STORE_ACCESS_KEY_ID` | The id of the access key for the image store's bucket | Build verification and hosting | At once |
 | `IMAGE_STORE_SECRET_ACCESS_KEY` | That access key's secret. It signs Mynt's requests to the store and the short-lived links a machine gets; it never leaves Mynt's server | Build verification and hosting | At once |
+| `ENTITY_DOCS_ACCESS_KEY_ID` | The id of the entity documents bucket's own access key, scoped to that bucket. Never the image store's | Legal entities' document drives | At once |
+| `ENTITY_DOCS_SECRET_ACCESS_KEY` | That access key's secret. It signs Mynt's requests to the documents bucket and the short-lived links to upload or read one document; it never leaves Mynt's server | Legal entities' document drives | At once |
 | `FREESTYLE_API_KEY` | The hosting and sandbox provider's key | Hosting and agent sandboxes | After a restart |
 | `BOAT_API_KEY` | The agent sandbox provider's key | Agent sandboxes | After a restart |
 | `HOSTING_DO_TOKEN` | The VM hosting provider's token | Hosting | After a restart |
@@ -773,13 +775,15 @@ The settings that aren't secrets (`core/src/platform-settings.ts`), one row each
 | `IMAGE_KEEP_DAYS` | 14 | A whole number from 1 to 365 |
 | `WORKSPACE_IDLE_PAUSE_MINUTES` | 10 | A whole number from 1 to 240 |
 | `WORKSPACE_IDLE_DELETE_HOURS` | 24 | A whole number from 1 to 720 |
+| `ENTITY_DOCS_ENDPOINT` | Not set (the image store's address is used) | An https address without a path |
 | `ENTITY_DOCS_BUCKET` | Not set | A bucket name: 3 to 63 lower-case letters, digits, dots and dashes |
+| `ENTITY_DOCS_REGION` | Not set (the image store's region is used) | A region name: lower-case letters, digits and dashes |
 | `ENTITY_DOCS_MAX_MB` | 25 | A whole number from 1 to 200 |
 | `ENTITY_DOCS_TYPES` | `pdf,png,jpg,jpeg,docx,xlsx,csv,txt` | Extensions separated by commas, from those eight |
 | `ENTITY_DOCS_LINK_MINUTES` | 5 | A whole number from 1 to 15 |
 | `ENTITY_DOCS_SCANNER` | Not set | `clamd:` and the daemon's socket path, or `clamd:127.0.0.1:` and its port; or `none` |
 
-The five `ENTITY_DOCS_` settings run [legal entities' document drives](entities.md#storage). With `ENTITY_DOCS_BUCKET` set (and the image store's address and keys), documents can be uploaded; with `ENTITY_DOCS_SCANNER` set, each upload is scanned by ClamAV first, and without it every document is recorded as not scanned.
+The seven `ENTITY_DOCS_` settings run [legal entities' document drives](entities.md#storage). With `ENTITY_DOCS_BUCKET` and the documents' own two keys in the key vault set, documents can be uploaded (the address and region fall back to the image store's when not set; the keys never do); with `ENTITY_DOCS_SCANNER` set, each upload is scanned by ClamAV first, and without it every document is recorded as not scanned.
 
 The five `IMAGE_` settings, with the two image store keys in the key vault, turn on [build once, deploy by digest](apps-and-builds.md#build-once-the-release): with the address, the bucket and both keys set, the next build's images are stored and signed and hosting stops building on machines. Half set up counts as not set up, and `ops_status` names what is missing.
 

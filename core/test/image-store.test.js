@@ -190,4 +190,8 @@ test("the image store is set up only when its address, bucket and both keys are;
   assert.deepEqual(imageStoreMissing(half), ["IMAGE_STORE_ACCESS_KEY_ID", "IMAGE_STORE_SECRET_ACCESS_KEY"]);
   const store = imageStoreFromEnv({ ...half, IMAGE_STORE_ACCESS_KEY_ID: ACCESS, IMAGE_STORE_SECRET_ACCESS_KEY: SECRET });
   assert.deepEqual([store.kind, store.host], ["object-storage", "objects.example"]);
+  // The entity documents' own key and address are theirs alone: they never set up the image store.
+  const docsOnly = { ...half, ENTITY_DOCS_ENDPOINT: "https://docs.example", ENTITY_DOCS_ACCESS_KEY_ID: ACCESS, ENTITY_DOCS_SECRET_ACCESS_KEY: SECRET };
+  assert.equal(imageStoreFromEnv(docsOnly), null);
+  assert.deepEqual(imageStoreMissing(docsOnly), ["IMAGE_STORE_ACCESS_KEY_ID", "IMAGE_STORE_SECRET_ACCESS_KEY"]);
 });
